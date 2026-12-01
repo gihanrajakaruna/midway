@@ -1,0 +1,418 @@
+"""midway: the command line for an install. `midway -h` lists the commands."""
+import argparse
+import getpass
+import json
+import sys
+
+from .home import HOME, ROOT
+
+
+def table(rows: list[dict]):
+    if not rows:
+        print("(nothing)")
+        return
+    cols = list(rows[0])
+    if any(len(str(v)) > 60 for r in rows for v in r.values()):  # long text reads in full, one record at a time
+        print("\n\n".join("\n".join(f"{c}: {r.get(c, '')}" for c in cols if r.get(c)) for r in rows))
+        return
+    width = {c: max(len(c), *(len(str(r.get(c, ""))) for r in rows)) for c in cols}
+    print("  ".join(c.ljust(width[c]) for c in cols))
+    for r in rows:
+        print("  ".join(str(r.get(c, "")).ljust(width[c]) for c in cols))
+
+
+def know(args):
+    from .ontology import Ontology, graph
+    reading = args.action in ("sparql", "run", "find", "show", "stats", "validate")
+    if args.scope and not reading:
+        sys.exit("--scope narrows what is read. To choose where a fact goes, name its --graph.")
+    o, words = Ontology(args.scope), " ".join(args.words)
+    if args.action == "sparql":
+        text = sys.stdin.read() if words in ("", "-") else words
+        result = o.query(text)
+        if isinstance(result, bool) or type(result).__name__ == "QueryBoolean":
+            print(bool(result))
+        elif hasattr(result, "variables"):
+            table(o.select(text))
+        else:
+            import pyoxigraph as ox
+            print(ox.serialize(result, format=ox.RdfFormat.TURTLE).decode())
+    elif args.action == "run":
+        name, *pairs = args.words
+        table(o.run(name, **dict(p.split("=", 1) for p in pairs)))
+    elif args.action == "find":
+        table(o.run("find", text=words))
+    elif args.action == "show":
+        table(o.run("describe", thing=words))
+    elif args.action == "queries":
+        table([{"query": k, "what": v} for k, v in o.named_queries().items()])
+    elif args.action == "stats":
+        table(o.stats())
+    elif args.action == "share":
+        from . import org
+        print(org.share([args.graph] if args.graph_given else None, args.title))
+    elif args.action == "retire":
+        from .ontology import NS
+        def iri(word: str) -> str:
+            return word if word.startswith("urn:") else NS["id"] + word.removeprefix("id:")
+        if len(args.words) != 1:
+            sys.exit("Name the one thing to retire, such as `midway know retire id:lesson-old --by id:lesson-new`.")
+        old, new = iri(args.words[0]), iri(args.by) if args.by else None
+        for thing in filter(None, (old, new)):
+            if not o.graph_of(thing):
+                sys.exit(f"The ontology knows nothing about {thing}: check the id with `midway know find`.")
+        # the fact goes to the graph that holds the thing (a held copy counts as its shared graph); a supersedes link to
+        # the new thing's, and the reasoner retires the old one from it
+        about = new or old
+        held = [g.removeprefix("held-").removeprefix("raised-") for g in o.graph_of(about)]
+        target = next((g for g in held if g != "install"), held[0])
+        text = f"<{new}> mw:supersedes <{old}> ." if new else f"<{old}> mw:retired true ."
+        return know(argparse.Namespace(**{**vars(args), "action": "add", "graph": args.graph if args.graph_given else target,
+                                          "words": [], "text": text, "replace": False, "propose": False}))
+    elif args.action in ("add", "accept"):
+        from . import org
+        proposal = HOME / "proposed" / f"{args.graph}.ttl"
+        if args.action == "accept" and not proposal.exists():
+            sys.exit(f"Nothing is proposed for the {args.graph} graph: {proposal} does not exist.")
+        text = (proposal.read_text() if args.action == "accept" else getattr(args, "text", None)
+                or (sys.stdin.read() if words in ("", "-") else open(words).read()))
+        mine = org.joined() and org.maintainer() and org.business(args.graph)
+        if args.replace and (graph(args.graph) in o.shared or mine):  # a refresh of a shared graph: only a maintainer's install does it
+            if not text.strip():
+                sys.exit(f"Refused: no facts were given, and an empty {args.graph} graph would replace the shared one.")
+            o.store.clear_graph(graph(args.graph))
+            import pyoxigraph as ox
+            from .ontology import TURTLE_PREFIXES
+            o.store.load(input=TURTLE_PREFIXES + text, format=ox.RdfFormat.TURTLE, to_graph=graph(args.graph))
+            o.reason()
+            ok, report = o.validate()
+            if not ok:
+                sys.exit("Refused, the facts do not fit the shapes:\n" + report)
+            if args.propose:  # checked, and held for the principal: nothing reaches the shared repository yet
+                proposal.parent.mkdir(parents=True, exist_ok=True)
+                proposal.write_text(text)
+                print(f"Proposed in {proposal}. `midway know accept --graph {args.graph} --replace` shares it.")
+                return
+            print(org.replace(args.graph, text))
+            if args.action == "accept":
+                proposal.unlink()
+            return
+        if org.joined() and org.business(args.graph):
+            import pyoxigraph as ox
+            from .ontology import TURTLE_PREFIXES
+            own = org.own_things(o)
+            refused = org.problems([ox.Triple(q.subject, q.predicate, q.object) for q in
+                                    ox.parse(TURTLE_PREFIXES + text, format=ox.RdfFormat.TURTLE)], own)
+            if refused:
+                sys.exit(f"Refused: the {args.graph} graph is the business's, and these are personal or secret. Add a personal fact "
+                         "to the principal graph (--graph principal), and keep a secret in the keychain:\n- " + "\n- ".join(refused))
+        written = o.add(text, args.graph, replace=args.replace)
+        ok, report = o.validate()
+        if not ok:
+            sys.exit("Refused, the facts do not fit the shapes:\n" + report)
+        if args.propose:  # held outside the live ontology until the principal confirms it
+            proposal.parent.mkdir(parents=True, exist_ok=True)
+            proposal.write_text(text)
+            print(f"Proposed in {proposal}. `midway know accept --graph {args.graph}{' --replace' * args.replace}` makes it live.")
+            return
+        o.save(f"{'Replace' if args.replace else 'Add to'} {args.graph}")
+        if args.action == "accept":
+            proposal.unlink()
+        if written == args.graph:
+            print(f"Saved to the {args.graph} graph.")
+            return
+        if not org.maintainer() or args.hold:
+            print(f"The {args.graph} graph is the organisation's, so these facts are held here in {written} until it shares them.")
+        if args.hold:
+            print("`midway know share` proposes them.")
+            return
+        try:
+            print(org.share([args.graph], args.title))
+        except SystemExit as e:
+            sys.exit(f"{e}\nThey stay held; `midway know share` tries again.")
+    elif args.action == "validate":
+        if args.scope == "personal":
+            sys.exit("Personal facts refer to the business's, so validate both together, or the business's alone.")
+        ok, report = o.validate()
+        print("Valid." if ok else report)
+
+
+CONTEXT_LIMIT = 9500  # characters; Claude Code keeps about the first 10,000 of a session-start hook's output
+
+
+def context(_):
+    from . import org
+    from .ontology import Ontology
+    try:  # the stable `midway` outside sessions, refreshed to name this plugin copy; never fail the session for it
+        from . import launcher
+        launcher.ensure()
+    except OSError:
+        pass
+    synced = org.maybe_sync() if org.joined() else ""
+    o = Ontology()
+    who = o.run("principal")
+    guide = (ROOT / "context" / "guide.md").read_text()
+    if not who:
+        from .launcher import LAUNCHER
+        print(f"Midway is installed but not set up. The principal sets it up by running `{LAUNCHER} setup` in a terminal "
+              "(or `midway setup`, once `midway launcher --link` has put it on their PATH).")
+        return
+    w = who[0]
+    name = w.get("callName") or w["principalName"]
+    guide = guide.format(orchestrator=w["orchestratorName"], principal=name,
+                         pronouns=w.get("pronouns") or "they/them", organisation=w.get("organisationName") or "the organisation")
+
+    rules = o.select("""SELECT ?r (SAMPLE(?s) AS ?statement) (SAMPLE(?a) AS ?area) (MAX(?on) AS ?always) WHERE {
+        ?i a mw:Installation ; mw:principal ?p . ?r mw:appliesTo ?p ; mw:statement ?s .
+        FILTER NOT EXISTS { ?r mw:retired true } OPTIONAL { ?r mw:area ?a }
+        BIND(EXISTS { ?r mw:appliesAt "always" } AS ?on) } GROUP BY ?r ORDER BY ?area ?r""")
+    always = [r for r in rules if r["always"] == "true"]
+    how = ""
+    if rules:  # the rules the principal wants in every session, in full; the rest are read when work reaches them
+        how = f"\n## How {name} works\n"
+        if always:
+            how += "These apply in every session:\n" + "\n".join(f"- {r['statement']}" for r in always) + "\n\n"
+        how += (f"{len(rules) - len(always)} more rules apply to {name} by topic. Read them with `midway know run principal-rules` "
+                "before you act on an approval, a sign-in, a release, a message or anything outward-facing, and find one by topic "
+                "with `midway know run rules-for text=<topic>` or `midway know find <words>`.")
+
+    shared = [""]
+    if not org.joined() and org.unsplit():
+        shared = ["\n\n## Personal and business knowledge\nThey are still in one store on this install. `midway org start --name "
+                  "<organisation>` moves the business's into its own repository; offer it to the principal."]
+    elif org.joined():
+        note = f"\n{synced}" if synced else ""
+        kept = (f"\n\n## Personal and business knowledge\nKept apart. Personal ({name}, you, how {name} works) is this install's own, in the graphs "
+                "principal and install. Business (the organisation, its systems, tools and rules) is the organisation's, for every "
+                "colleague. Queries read both; `--scope personal` or `--scope business` reads one.")
+        local = [kept + f"\nThe business's repository is {org.ORG}, on this machine only. A fact added to any other graph is committed there."]
+        shared = local if not org.remote() else [kept + f"\nThe business's repository is {org.remote()}: the "
+                  f"graphs {', '.join(org.files())}. A fact added to one of them is held here, where you can use it at once, and "
+                  "shared by merge request; the repository's approvers decide what every install gets. `midway org status` shows "
+                  "what is held and in review." + note,
+                  kept + "\nA fact added to a shared graph goes to its approvers by merge request; `midway org status` shows what is held "
+                  "and in review." + note,
+                  "\n\n## Shared knowledge\nShared graphs go to their approvers by merge request (`midway org status`)." + note]
+
+    from . import memory
+    open_threads = [t for t in memory.threads() if memory.is_open(t)]
+
+    def listed(lines: list[str], shown: int) -> str:
+        extra = f"\n- and {len(open_threads) - shown} more: midway memory threads" if len(open_threads) > shown else ""
+        return ("\n".join(lines) or "None.") + extra
+
+    threads = ["\n\n## Your open threads at session start\n"
+               + listed([f"- {memory.one_line(t, note_limit=120)}" for t in open_threads[:12]], 12)
+               + "\nWhat you did lately: midway memory recent.",
+               "\n\n## Your open threads at session start\n"
+               + listed([f"- {t['id']} {t['title']} · {t.get('state', '')}" for t in open_threads[:8]], 8)
+               + "\nWhat you did lately: midway memory recent.",
+               f"\n\n## Your open threads at session start\n{len(open_threads)} open: `midway memory threads` lists them, "
+               "`midway memory recent` says what you did lately."]
+    named = o.named_queries()
+    queries = ["\n\n## Named queries (`midway know run <name> key=value`)\n" + "\n".join(f"- {k}: {v}" for k, v in named.items()),
+               "\n\n## Named queries\n`midway know run <name> key=value`: " + ", ".join(named)
+               + ". `midway know queries` says what each does."]
+    holds = ["\n\n## What the ontology holds\n" + ", ".join(f"{r['things']} {r['class'].split(':')[1]}" for r in o.stats()), ""]
+
+    # Claude Code keeps only about the first 10,000 characters of a session-start hook's output, so the guide and the
+    # principal's rules come first, and the least needed parts shorten or drop until the whole fits.
+    parts = {"shared": shared, "threads": threads, "queries": queries, "holds": holds}
+    pick = {k: 0 for k in parts}
+
+    def text() -> str:
+        return guide.rstrip("\n") + "\n" + how + "".join(parts[k][pick[k]] for k in ("shared", "threads", "queries", "holds"))
+
+    for k in ("holds", "queries", "threads", "shared"):
+        while len(text()) > CONTEXT_LIMIT and pick[k] < len(parts[k]) - 1:
+            pick[k] += 1
+    print(text())
+
+
+def remember(args):
+    from . import memory
+    if args.memory == "open":
+        print(f"{memory.open_thread(args.title, session=args.session, note=args.note)['id']} opened.")
+    elif args.memory == "update":
+        print(memory.one_line(memory.update(args.id, state=args.state, session=args.session, note=args.note)))
+    elif args.memory == "close":
+        memory.update(args.id, state=memory.CLOSED, note=args.note)
+        print(f"{args.id} closed.")
+    elif args.memory == "log":
+        print(memory.log(args.text, args.thread))
+    elif args.memory == "threads":
+        listed = [t for t in memory.threads() if args.all or memory.is_open(t)]
+        print("\n".join(memory.one_line(t) for t in listed) or "No open threads.")
+    elif args.memory == "recent":
+        print("\n".join(memory.recent(args.hours)) or f"Nothing logged in the last {args.hours:g} hours.")
+
+
+def secret(args):
+    import keyring
+    from . import secrets
+    if args.action == "pull":
+        return print(secrets.pull(args.names, args.dry_run))
+    if args.action == "push":
+        if not args.names:
+            sys.exit("Name the keychain entries to share, such as DATABASE_PASSWORD.")
+        return print(secrets.push(args.names))
+    if len(args.names) != 1:
+        sys.exit(f"`midway secret {args.action}` takes one name.")
+    name = args.names[0]
+    if args.action == "set":
+        keyring.set_password("midway", name, getpass.getpass(f"Value for {name}: "))
+        print(f"Stored {name} in the keychain.")
+    else:
+        print("set" if keyring.get_password("midway", name) else "not set")
+
+
+def main():
+    p = argparse.ArgumentParser(prog="midway", description="Midway: an ontology-driven delivery framework.")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    k = sub.add_parser("know", help="query and change the ontology")
+    k.add_argument("action", choices=["sparql", "run", "find", "show", "queries", "stats", "add", "accept", "retire", "share", "validate"])
+    k.add_argument("words", nargs="*")
+    k.add_argument("--graph", help="the source graph to add to (default interview, the business's; principal is personal); "
+                                   "for share, only its held facts")
+    k.add_argument("--scope", choices=["personal", "business"], help="read only what is personal, or only what is the business's")
+    k.add_argument("--replace", action="store_true", help="replace the whole graph")
+    k.add_argument("--propose", action="store_true", help="check the facts and hold them for the principal to accept")
+    k.add_argument("--hold", action="store_true", help="for a shared graph: hold the facts here and share them later")
+    k.add_argument("--title", help="the merge request's title when sharing")
+    k.add_argument("--by", help="for retire: the id of the thing that replaces it (it then supersedes the old one)")
+    k.set_defaults(fn=lambda a: know(argparse.Namespace(**{**vars(a), "graph_given": a.graph is not None,
+                                                          "graph": a.graph or "interview"})))
+
+    og = sub.add_parser("org", help="the organisation's shared knowledge").add_subparsers(dest="org", required=True)
+    oj = og.add_parser("join", help="read an organisation's shared knowledge from its git repository")
+    oj.add_argument("repository", help="the repository's clone URL")
+    oj.add_argument("--replace-local", action="store_true", help="read the shared copy of graphs this install also has")
+    oj.add_argument("--maintainer", action="store_true", help="this install shares straight to the main branch and runs the refresh jobs")
+    oj.set_defaults(fn=lambda a: print(__import__("midway.org", fromlist=["join"]).join(a.repository, a.replace_local, a.maintainer)))
+    os_ = og.add_parser("start", help="start the business's knowledge as its own repository, with the business facts this install holds")
+    os_.add_argument("--name", default="", help="the organisation's name")
+    os_.set_defaults(fn=lambda a: print(__import__("midway.org", fromlist=["start"]).start(a.name)))
+    op = og.add_parser("publish", help="put a business repository started here where colleagues can join it")
+    op.add_argument("repository", help="an empty repository's URL")
+    op.set_defaults(fn=lambda a: print(__import__("midway.org", fromlist=["publish_to"]).publish_to(a.repository)))
+    og.add_parser("sync", help="bring the shared knowledge up to date").set_defaults(
+        fn=lambda a: print(__import__("midway.org", fromlist=["sync"]).sync()))
+    og.add_parser("status", help="where the shared knowledge comes from, and what is held and in review").set_defaults(
+        fn=lambda a: print(__import__("midway.org", fromlist=["status"]).status()))
+    od = og.add_parser("drop", help="drop what is held about a thing, so it is not shared")
+    od.add_argument("thing", help="its id, such as id:lesson-...")
+    od.set_defaults(fn=lambda a: print(__import__("midway.org", fromlist=["drop"]).drop(a.thing)))
+    oe = og.add_parser("export", help="write this install's graphs as the shared repository's files (for its maintainers)")
+    oe.add_argument("graphs", nargs="+")
+    oe.add_argument("--to", required=True, help="the repository's checkout")
+    oe.add_argument("--folder", action="store_true", help="one file per thing, for a graph many people add to")
+    oe.set_defaults(fn=lambda a: print("\n".join(__import__("midway.org", fromlist=["export"]).export(
+        a.graphs, __import__("pathlib").Path(a.to).expanduser(), a.folder))))
+    og.add_parser("check", help="check the shared repository: parses, fits the shapes, nothing personal or secret (its CI)").set_defaults(
+        fn=lambda a: sys.exit(__import__("midway.org", fromlist=["check"]).check()))
+
+    sub.add_parser("context", help="the orchestrator's session-start context").set_defaults(fn=context)
+    sub.add_parser("prompt-hook", help="note a plugin command the principal typed (the hook; reads the event on stdin)").set_defaults(
+        fn=lambda a: __import__("midway.memory", fromlist=["prompt_hook"]).prompt_hook(sys.stdin.read()))
+
+    mem = sub.add_parser("memory", help="the orchestrator's log and open threads").add_subparsers(dest="memory", required=True)
+    o = mem.add_parser("open", help="open a thread of work")
+    o.add_argument("--title", required=True)
+    o.add_argument("--session", help="the session doing the work (its local_ id)")
+    o.add_argument("--note")
+    u = mem.add_parser("update", help="change a thread's state, session or note")
+    u.add_argument("id")
+    u.add_argument("--state")
+    u.add_argument("--session")
+    u.add_argument("--note")
+    c = mem.add_parser("close", help="close a thread once its work is verified or dropped")
+    c.add_argument("id")
+    c.add_argument("--note")
+    lg = mem.add_parser("log", help="add a line to today's log")
+    lg.add_argument("text")
+    lg.add_argument("--thread")
+    th = mem.add_parser("threads", help="open threads")
+    th.add_argument("--all", action="store_true", help="closed ones too")
+    rc = mem.add_parser("recent", help="the log for the last few hours")
+    rc.add_argument("--hours", type=float, default=24)
+    for parser in (o, u, c, lg, th, rc):
+        parser.set_defaults(fn=remember)
+
+    s = sub.add_parser("secret", help="keep secrets in the keychain, and copy shared ones from the organisation's store")
+    s.add_argument("action", choices=["set", "check", "pull", "push"],
+                   help="set or check one; pull the shared ones (or those named) into the keychain; push named ones to the shared store")
+    s.add_argument("names", nargs="*")
+    s.add_argument("--dry-run", action="store_true", help="for pull: list what is shared, reading no values")
+    s.set_defaults(fn=secret)
+
+    st = sub.add_parser("setup", help="open the setup page")
+    st.add_argument("--no-open", action="store_true")
+    st.set_defaults(fn=lambda a: __import__("midway.setup_server", fromlist=["serve"]).serve(open_browser=not a.no_open))
+
+    sub.add_parser("discover", help="what this machine has: connectors, tools, repositories").set_defaults(
+        fn=lambda a: print(json.dumps(__import__("midway.tools", fromlist=["discover"]).discover(), indent=2)))
+
+    t = sub.add_parser("tool", help="which tool, and which way to reach it, for a capability")
+    t.add_argument("capability", nargs="+")
+    t.set_defaults(fn=lambda a: table(__import__("midway.tools", fromlist=["resolve"]).resolve(" ".join(a.capability))))
+
+    a = sub.add_parser("approve", help="approve a merge request (GitLab) or pull request (GitHub) as a review account the ontology names")
+    a.add_argument("project", help="group/project on GitLab, owner/repo on GitHub")
+    a.add_argument("iid", help="the merge request's iid, or the pull request's number")
+    a.add_argument("--as", dest="account", required=True, help="the review account, such as claude-review-bot")
+    a.add_argument("--sha", required=True, help="the head you reviewed")
+    a.set_defaults(fn=lambda a: __import__("midway.merges", fromlist=["approve"]).approve(a.project, a.iid, a.account, a.sha))
+
+    m = sub.add_parser("merge", help="merge a clean merge request (GitLab) or pull request (GitHub) as the principal")
+    m.add_argument("project", help="group/project on GitLab, owner/repo on GitHub")
+    m.add_argument("iid", help="the merge request's iid, or the pull request's number")
+    m.add_argument("--sha", required=True, help="the head that was reviewed and approved")
+    m.set_defaults(fn=lambda a: __import__("midway.merges", fromlist=["merge"]).merge(a.project, a.iid, a.sha))
+
+    ch = sub.add_parser("change", help="read a change request, or close it as Completed or Failed")
+    ch.add_argument("action", choices=["show", "close"])
+    ch.add_argument("change", help="the change's id, such as CHG-1510")
+    ch.add_argument("--as", dest="status", choices=["Completed", "Failed"], help="how it closed")
+    ch.add_argument("--reason", help="why it failed")
+    ch.set_defaults(fn=lambda a: __import__("midway.changes", fromlist=["main"]).main(a.action, a.change, a.status, a.reason))
+
+    mr = sub.add_parser("mcp-run", help="start a local MCP connector with its secrets from the keychain (Claude Code runs this)")
+    mr.add_argument("server")
+    mr.set_defaults(fn=lambda a: __import__("midway.tools", fromlist=["mcp_run"]).mcp_run(a.server))
+
+    c = sub.add_parser("connect", help="add the MCP connectors the ontology names that this machine lacks")
+    c.add_argument("--scope", choices=["user", "project", "local"], default="user", help="project: only in this folder")
+    c.set_defaults(fn=lambda a: print("\n".join(__import__("midway.tools", fromlist=["connect"]).connect(a.scope))))
+
+    j = sub.add_parser("jobs", help="the refresh jobs that keep the ontology current")
+    j.add_argument("action", choices=["list", "install", "run"])
+    j.add_argument("job", nargs="?")
+    j.set_defaults(fn=lambda a: __import__("midway.jobs", fromlist=["main"]).main(a.action, a.job))
+
+    r = sub.add_parser("journeys", help="run journeys as each persona")
+    r.add_argument("--environment", default="test")
+    r.add_argument("--persona")
+    r.add_argument("--grep", help="only journeys with this tag")
+    r.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="a setting passed to the suite for this run, such as a preview's address")
+    r.set_defaults(fn=lambda a: __import__("midway.journeys", fromlist=["run"]).run(a.environment, a.persona, a.grep, dict(s.split("=", 1) for s in a.set)))
+
+    w = sub.add_parser("walk", help="walk the applications as each persona: the screens that exist, and who reaches each")
+    w.add_argument("--environment", default="test")
+    w.add_argument("--persona")
+    w.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="a setting passed to the suite, such as MIDWAY_WALK_APPS=crm")
+    w.set_defaults(fn=lambda a: __import__("midway.journeys", fromlist=["walk"]).walk(a.environment, a.persona, dict(s.split("=", 1) for s in a.set)))
+
+    ln = sub.add_parser("launcher", help="the stable `midway` connectors, jobs and your shell run; where it is and what it runs")
+    ln.add_argument("--pin", metavar="CHECKOUT", help="run this Midway checkout instead of the installed plugin (for developing Midway)")
+    ln.add_argument("--unpin", action="store_true", help="run the installed plugin again")
+    ln.add_argument("--link", action="store_true", help="put `midway` on your PATH through ~/.local/bin")
+    ln.set_defaults(fn=lambda a: __import__("midway.launcher", fromlist=["main"]).main(a.pin, a.unpin, a.link))
+    sub.add_parser("root", help="the plugin folder this command runs from").set_defaults(fn=lambda a: print(ROOT))
+
+    d = sub.add_parser("diagram", help="draw the architecture and the ontology")
+    d.add_argument("--out", help="where to write the page (default: midway.html in the Midway home)")
+    d.set_defaults(fn=lambda a: __import__("midway.diagram", fromlist=["build"]).build(a.out))
+
+    args = p.parse_args()
+    args.fn(args)

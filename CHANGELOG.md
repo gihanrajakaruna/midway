@@ -1,0 +1,16 @@
+# Changelog
+
+Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
+
+## 0.1.0
+
+The first public release.
+
+- An orchestrator that works for a principal and knows the organisation through an OWL ontology, validated with SHACL and queried in SPARQL.
+- Personal and business knowledge kept apart, with the business's shared through a git repository and changed by merge request.
+- A setup page with one conversation, by voice or typing, and a Knowledge step to read, change and delete every entry.
+- Skills to ask, write tickets, deliver changes, review a colleague's change, run journeys as each persona and keep knowledge current.
+- Tools reached by capability: MCP connector first, then command line, then API.
+- Shared secrets and change management through operations the ontology defines, so any store or system fits.
+- Refresh jobs with read-only access, scheduled on macOS and Linux.
+- Works in Claude Code in a terminal; the Claude desktop app adds a home session, check-ins and push notifications.

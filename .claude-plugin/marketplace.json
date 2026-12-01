@@ -1,0 +1,6 @@
+{
+  "name": "midway",
+  "owner": { "name": "Gihan Rajakaruna", "url": "https://github.com/gihanrajakaruna" },
+  "description": "Midway, an ontology-driven software factory for Claude Code, by Gihan Rajakaruna.",
+  "plugins": [{ "name": "midway", "source": "./", "description": "An ontology-driven software factory: an AI orchestrator that knows your organisation and takes work from intent to production.", "category": "development-tools" }]
+}

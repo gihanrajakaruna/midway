@@ -1,0 +1,6 @@
+# Everyone in the reporting line of $name (pass name=...)
+SELECT DISTINCT ?name ?title WHERE {
+  ?boss rdfs:label ?bossName . FILTER(LCASE(?bossName) = LCASE($name))
+  ?person mw:inReportingLineOf ?boss ; rdfs:label ?name .
+  OPTIONAL { ?person mw:jobTitle ?title }
+} ORDER BY ?name

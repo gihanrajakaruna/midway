@@ -1,0 +1,14 @@
+# Tools for a capability, and the ways to reach each one, best first (pass capability=..., such as code host)
+SELECT ?tool ?name ?provider ?mode ?mcpServer ?command ?baseUrl ?tokenName WHERE {
+  ?tool a mw:Tool ; rdfs:label ?name ; mw:provides ?cap . ?cap rdfs:label ?capName .
+  FILTER(CONTAINS(LCASE(?capName), LCASE($capability)))
+  FILTER NOT EXISTS { ?tool mw:retired true }
+  OPTIONAL { ?tool mw:provider ?provider }
+  OPTIONAL { ?tool mw:reachedBy ?b . ?b mw:mode ?mode . FILTER NOT EXISTS { ?b mw:retired true }
+             OPTIONAL { ?b mw:priority ?prio }
+             OPTIONAL { ?b mw:mcpServer ?mcpServer } OPTIONAL { ?b mw:command ?command }
+             OPTIONAL { ?b mw:baseUrl|mw:url ?baseUrl } OPTIONAL { ?b mw:tokenName ?tokenName } }
+  # a stated priority first (lower is better), then MCP, the command line, an API and a web console, in that order
+  BIND(COALESCE(?prio, 1000) AS ?rank)
+  BIND(IF(?mode = "mcp", 0, IF(?mode = "cli", 1, IF(?mode = "api", 2, 3))) AS ?modeRank)
+} ORDER BY ?name ?rank ?modeRank

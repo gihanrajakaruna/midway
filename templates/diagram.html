@@ -1,0 +1,261 @@
+<title>Midway Architecture</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column; diagrams and the graph explorer break out to full width. */
+:root {
+  --bg: #f4f6f3; --surface: #ffffff; --ink: #16201c; --muted: #56635d; --line: #d9dfd9;
+  --accent: #1d6b57; --accent-soft: #e2efe9; --warm: #b9601a;
+  --font-display: "Space Grotesk", "Helvetica Neue", Arial, sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #101513; --surface: #171e1b; --ink: #e5ece8; --muted: #9aa8a1; --line: #2a3430;
+    --accent: #5cc0a2; --accent-soft: #1b2d27; --warm: #f0a352; color-scheme: dark; }
+}
+:root[data-theme="dark"] { --bg: #101513; --surface: #171e1b; --ink: #e5ece8; --muted: #9aa8a1; --line: #2a3430;
+  --accent: #5cc0a2; --accent-soft: #1b2d27; --warm: #f0a352; color-scheme: dark; }
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 15.5px; line-height: 1.6;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 40px 72px; }
+main { max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 48px; }
+h1, h2, h3 { font-family: var(--font-display); line-height: 1.2; text-wrap: balance; margin: 0; }
+h1 { font-size: 46px; font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 24px; font-weight: 600; }
+h3 { font-size: 16px; font-weight: 600; }
+p { margin: 0; max-width: 72ch; }
+code { font-family: var(--font-mono); font-size: 0.86em; background: var(--accent-soft); padding: 1px 5px; border-radius: 4px; }
+section { display: flex; flex-direction: column; gap: 14px; }
+.eyebrow { font-size: 12px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); font-weight: 600; }
+.lede { font-size: 18px; max-width: 66ch; }
+.muted { color: var(--muted); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.stat { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.stat b { display: block; font-family: var(--font-display); font-size: 26px; font-variant-numeric: tabular-nums; }
+.stat span { font-size: 13px; color: var(--muted); }
+.frame { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px; overflow-x: auto; }
+.seqs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.seqs .frame { display: flex; flex-direction: column; gap: 8px; }
+pre.mermaid { margin: 0; background: transparent; }
+.explorer { display: grid; grid-template-columns: 220px 1fr; gap: 12px; }
+.filters { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 6px; max-height: 620px; overflow-y: auto; }
+.filters label { display: flex; align-items: center; gap: 8px; font-size: 13.5px; cursor: pointer; }
+.swatch { width: 11px; height: 11px; border-radius: 50%; flex: none; }
+.filters input[type="search"] { font: inherit; font-size: 14px; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); margin-bottom: 6px; }
+#network { height: 620px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; min-width: 0; }
+#picked { font-size: 13.5px; color: var(--muted); min-height: 1.6em; }
+.tbl-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 8px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+th { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; }
+td.n { font-variant-numeric: tabular-nums; text-align: right; width: 70px; }
+td code { white-space: nowrap; }
+pre.cmds { margin: 0; font-family: var(--font-mono); font-size: 13px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; overflow-x: auto; }
+@media (max-width: 760px) { h1 { font-size: 36px; } .seqs, .explorer { grid-template-columns: 1fr; } .filters { max-height: 220px; } #network { height: 460px; } }
+</style>
+
+<main>
+  <header style="display:flex;flex-direction:column;gap:14px">
+    <div class="eyebrow" id="eyebrow">What is built</div>
+    <h1>Midway</h1>
+    <p class="lede">An ontology-driven delivery framework any organisation can use. The orchestrator knows the organisation through an OWL ontology it queries in SPARQL, and acts through the organisation's own tools. Below: the architecture, the ontology as designed, how the parts talk, and the live ontology of this install.</p>
+  </header>
+
+  <section>
+    <h2>This install</h2>
+    <div class="stats" id="stats"></div>
+  </section>
+
+  <section>
+    <h2>Architecture</h2>
+    <p class="muted">The framework holds no organisation. Everything specific lives in the install's ontology, in the user's Midway home.</p>
+    <div class="frame"><pre class="mermaid">
+flowchart LR
+  P(["Principal"]) <-->|requests, reports| O
+  subgraph CC["Claude Code session"]
+    O["Orchestrator<br/>guide, skills, agents"]
+  end
+  subgraph MW["Midway"]
+    CLI["midway CLI"]
+    ONT[("Ontology<br/>OWL schema, SHACL shapes<br/>Oxigraph store, SPARQL")]
+    SETUP["Setup page<br/>on localhost"]
+    JOBS["Refresh jobs<br/>wiki, application, code, people"]
+    RUN["Journey runner"]
+  end
+  HOME[("Midway home<br/>ontology.trig in git<br/>settings, runs, job digests")]
+  O -->|"named queries and SPARQL"| CLI --> ONT
+  ONT <--> HOME
+  P -->|"voice or typing"| SETUP
+  SETUP -->|"speech to text, read aloud"| EL["ElevenLabs"]
+  SETUP -->|"words to facts"| CL["Claude, headless"]
+  SETUP -->|"confirmed facts"| ONT
+  JOBS -->|"each replaces its own graph"| ONT
+  RUN -->|"passwords"| KC[("Keychain")]
+  RUN -->|"signs in as each persona"| E2E["Journey suite"]
+  O -->|"midway tool capability"| T["Organisation's tools<br/>MCP, then CLI, then API, or web console"]
+</pre></div>
+  </section>
+
+  <section>
+    <h2>The ontology, as designed</h2>
+    <p class="muted">Generated from <code>ontology/midway.ttl</code>. Classes are aligned to W3C ORG, FOAF, PROV-O, SKOS, DOAP and Dublin Core; SHACL shapes in <code>ontology/shapes.ttl</code> check every write. OWL RL rules (sub-classes, sub-properties, inverse, symmetric and transitive properties) are materialised after each change.</p>
+    <div class="frame"><pre class="mermaid">
+{{CLASS_DIAGRAM}}
+</pre></div>
+  </section>
+
+  <section>
+    <h2>How the parts talk</h2>
+    <div class="seqs">
+      <div class="frame"><h3>Setting up by voice</h3><pre class="mermaid">
+sequenceDiagram
+  actor P as Principal
+  participant S as Setup page
+  participant E as ElevenLabs
+  participant C as Claude
+  participant O as Ontology
+  S->>E: the question
+  E-->>S: spoken question
+  P->>S: answers by voice
+  S->>E: audio
+  E-->>S: transcript
+  S->>C: transcript, schema, known things
+  C-->>S: facts as Turtle
+  P->>S: confirms the cards
+  S->>O: add to the interview graph
+  O-->>S: SHACL valid, committed
+</pre></div>
+      <div class="frame"><h3>Answering from the ontology</h3><pre class="mermaid">
+sequenceDiagram
+  actor P as Principal
+  participant M as Orchestrator
+  participant O as Ontology
+  participant T as Tool
+  P->>M: which journeys does this change touch?
+  M->>O: journeys-for-repo (SPARQL)
+  O-->>M: journeys and personas
+  M->>O: tools for the code host
+  O-->>M: MCP first, then CLI, then API
+  M->>T: read the change
+  M-->>P: answer with sources
+</pre></div>
+      <div class="frame"><h3>A refresh job</h3><pre class="mermaid">
+sequenceDiagram
+  participant L as Scheduler, local or cloud
+  participant J as Job, headless Claude
+  participant W as Wiki, app or code host
+  participant O as Ontology
+  L->>J: weekly or nightly
+  J->>O: last run, tool for the capability
+  J->>W: what changed since
+  W-->>J: pages, screens, repositories
+  J->>O: replace its own graph
+  O-->>J: SHACL valid, committed
+  J-->>L: three-line digest
+</pre></div>
+      <div class="frame"><h3>Journeys as every persona</h3><pre class="mermaid">
+sequenceDiagram
+  participant R as midway journeys
+  participant O as Ontology
+  participant K as Keychain
+  participant S as Journey suite
+  R->>O: personas with accounts here
+  R->>K: password, never printed
+  R->>S: sign in once
+  R->>S: run the journeys
+  S-->>R: JSON report
+  R-->>R: persona by journey grid
+</pre></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Explore this install's ontology</h2>
+    <p class="muted">Every named thing and the links between them, as asserted. Search, switch classes on and off, and click a node to see its links.</p>
+    <div class="explorer">
+      <div class="filters" id="filters"><input type="search" id="find" placeholder="Find a thing" aria-label="Find a thing"></div>
+      <div id="network" role="img" aria-label="Graph of the ontology"></div>
+    </div>
+    <div id="picked"></div>
+  </section>
+
+  <section>
+    <h2>The code</h2>
+    <p class="muted">Every file in the plugin, with its length.</p>
+    <div class="tbl-wrap"><table><thead><tr><th>File</th><th style="text-align:right">Lines</th></tr></thead><tbody id="files"></tbody></table></div>
+  </section>
+
+  <section>
+    <h2>Try it</h2>
+<pre class="cmds">midway setup                                  # the setup page, by voice or typing
+midway know run principal                     # who this install works for
+midway know run journeys-for-repo repo=&lt;repository&gt;
+midway know sparql "SELECT ?name WHERE { ?p a mw:Person ; rdfs:label ?name }"
+midway tool code host                         # which tool, and which way to reach it
+midway journeys --environment test --grep &lt;tag&gt;
+midway jobs list</pre>
+  </section>
+</main>
+
+<script src="https://unpkg.com/vis-network@9.1.9/standalone/umd/vis-network.min.js"></script>
+<script>
+(function () {
+  var data = /*DATA*/null;
+  var hidden = { "mw:Document": true, "mw:Feature": true, "mw:Screen": true };
+  var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
+  document.getElementById("eyebrow").textContent = "What is built · " + data.date + " · " + data.install.organisation + ", for " + data.install.principal + " with " + data.install.orchestrator;
+
+  var count = {};
+  data.stats.forEach(function (r) { count[r["class"]] = +r.things; });
+  var tiles = [[data.triples, "facts"], [data.graph.nodes.length, "named things"], [count["mw:Person"] || 0, "people"],
+    [count["mw:Repository"] || 0, "repositories"], [count["mw:Journey"] || 0, "journeys"], [count["mw:Persona"] || 0, "personas"],
+    [count["mw:Tool"] || 0, "tools"], [count["mw:Rule"] || 0, "rules and lessons"]];
+  document.getElementById("stats").innerHTML = tiles.map(function (t) { return '<div class="stat"><b>' + Number(t[0]).toLocaleString("en-AU") + "</b><span>" + t[1] + "</span></div>"; }).join("");
+  document.getElementById("files").innerHTML = data.files.map(function (f) { return "<tr><td><code>" + esc(f.file) + '</code></td><td class="n">' + f.lines + "</td></tr>"; }).join("");
+
+  var classes = Array.from(new Set(data.graph.nodes.map(function (n) { return n["class"]; }))).sort();
+  var colour = {};
+  classes.forEach(function (c, i) { colour[c] = "hsl(" + Math.round(i * 360 / classes.length) + ", 55%, 52%)"; });
+  var filters = document.getElementById("filters");
+  classes.forEach(function (c) {
+    var n = data.graph.nodes.filter(function (x) { return x["class"] === c; }).length;
+    var l = document.createElement("label");
+    l.innerHTML = '<input type="checkbox" ' + (hidden[c] ? "" : "checked") + '><span class="swatch" style="background:' + colour[c] + '"></span>' + esc(c.replace("mw:", "")) + ' <span class="muted">' + n + "</span>";
+    l.querySelector("input").addEventListener("change", function (e) { hidden[c] = !e.target.checked; draw(); });
+    filters.appendChild(l);
+  });
+
+  var ink = getComputedStyle(document.documentElement).getPropertyValue("--ink").trim() || "#16201c";
+  var muted = getComputedStyle(document.documentElement).getPropertyValue("--muted").trim() || "#56635d";
+  var network;
+  function draw() {
+    if (!window.vis) { document.getElementById("network").textContent = "The graph library did not load."; return; }
+    var nodes = data.graph.nodes.filter(function (n) { return !hidden[n["class"]]; });
+    var keep = new Set(nodes.map(function (n) { return n.id; }));
+    var edges = data.graph.edges.filter(function (e) { return keep.has(e.from) && keep.has(e.to); });
+    network = new vis.Network(document.getElementById("network"), {
+      nodes: new vis.DataSet(nodes.map(function (n) { return { id: n.id, label: n.label.length > 32 ? n.label.slice(0, 30) + "…" : n.label, title: n.label + " (" + n["class"].replace("mw:", "") + ")", color: colour[n["class"]], shape: "dot", size: 9, font: { color: ink, size: 12 } }; })),
+      edges: new vis.DataSet(edges.map(function (e, i) { return { id: i, from: e.from, to: e.to, title: e.label, color: { color: muted, opacity: 0.35 }, arrows: { to: { enabled: true, scaleFactor: 0.4 } } }; }))
+    }, { physics: { barnesHut: { gravitationalConstant: -9000, springLength: 110 }, stabilization: { iterations: 180 } }, interaction: { hover: true } });
+    network.once("stabilizationIterationsDone", function () { network.setOptions({ physics: false }); });
+    network.on("click", function (p) {
+      if (!p.nodes.length) return;
+      var id = p.nodes[0], n = data.graph.nodes.find(function (x) { return x.id === id; });
+      var links = data.graph.edges.filter(function (e) { return e.from === id || e.to === id; }).slice(0, 12).map(function (e) {
+        var other = data.graph.nodes.find(function (x) { return x.id === (e.from === id ? e.to : e.from); });
+        return (e.from === id ? e.label + " → " : "← " + e.label + " ") + (other ? other.label : "");
+      });
+      document.getElementById("picked").innerHTML = "<b>" + esc(n.label) + "</b> (" + esc(n["class"].replace("mw:", "")) + "): " + esc(links.join(" · ") || "no links");
+    });
+  }
+  document.getElementById("find").addEventListener("input", function (e) {
+    var q = e.target.value.toLowerCase(), hit = q && data.graph.nodes.find(function (n) { return !hidden[n["class"]] && n.label.toLowerCase().indexOf(q) >= 0; });
+    if (hit && network) { network.selectNodes([hit.id]); network.focus(hit.id, { scale: 1.2, animation: { duration: 300 } }); }
+  });
+  draw();
+})();
+</script>

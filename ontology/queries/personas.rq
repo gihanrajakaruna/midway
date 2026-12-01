@@ -1,0 +1,8 @@
+# Personas, their unit and access, and their accounts per environment
+SELECT ?persona ?unit ?access ?environment ?username ?production WHERE {
+  ?p a mw:Persona ; rdfs:label ?persona .
+  OPTIONAL { ?p mw:inUnit ?u . ?u rdfs:label ?unit }
+  OPTIONAL { ?p mw:access ?access }
+  OPTIONAL { ?p mw:hasAccount ?a . ?a mw:username ?username ; mw:forEnvironment ?e . ?e rdfs:label ?environment
+             OPTIONAL { ?a mw:approvedForProduction ?production } }
+} ORDER BY ?persona ?environment

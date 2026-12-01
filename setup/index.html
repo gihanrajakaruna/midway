@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Midway setup</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
+  <link rel="stylesheet" href="style.css?6">
+  <script src="https://unpkg.com/vis-network@9.1.9/standalone/umd/vis-network.min.js" defer></script>
+  <script src="app.js?6" defer></script>
+</head>
+<body>
+  <aside class="rail">
+    <div class="brand"><span class="mark" aria-hidden="true"></span>Midway</div>
+    <p class="tagline">Tell it how your organisation works. It keeps what you confirm.</p>
+    <ol id="steps" aria-label="Setup steps"></ol>
+    <div class="progress">
+      <div class="bar"><span id="progress"></span></div>
+      <p id="progress-text">Getting started</p>
+    </div>
+    <p id="made-by" class="made-by" hidden></p>
+  </aside>
+
+  <main>
+    <section id="you" data-title="You">
+      <header>
+        <p class="eyebrow"></p>
+        <h1>Who is this for?</h1>
+        <p class="lede">Midway works for one person through an AI orchestrator that takes their requests and gets them done. Start with the two of you.</p>
+      </header>
+      <details id="join" class="card">
+        <summary>Joining colleagues who already use Midway?</summary>
+        <form id="org-form" class="grid">
+          <label class="wide">Their repository<input name="repository" id="org-repository" inputmode="url" autocomplete="url" placeholder="https://gitlab.com/your-group/midway-knowledge.git"></label>
+          <p class="hint wide">You start with everything they know, and setup only asks about you. Your git sign-in is used to read it, and nothing about you is ever written there.</p>
+          <div class="actions wide"><button class="primary">Join</button></div>
+        </form>
+      </details>
+      <div id="org-status" class="card" hidden></div>
+      <form id="you-form" class="card grid">
+        <label>Your full name<input name="principal" required autocomplete="name"></label>
+        <label>What should I call you?<input name="call_name" required autocomplete="given-name"></label>
+        <label>Your job title<input name="job_title" autocomplete="organization-title"></label>
+        <label>Your organisation<input name="organisation" autocomplete="organization"></label>
+        <label>Your orchestrator's name<input name="orchestrator" required placeholder="For example, Alex"></label>
+        <label>Its pronouns<input name="pronouns" placeholder="she/her, he/him or they/them"></label>
+        <div class="actions wide"><button class="primary">Save and continue</button></div>
+      </form>
+    </section>
+
+    <section id="voice" data-title="Voice">
+      <header>
+        <p class="eyebrow"></p>
+        <h1>How should we talk?</h1>
+        <p class="lede">Speak your answers and hear each question read aloud, or keep it to typing. Everything works either way.</p>
+      </header>
+      <form id="voice-form" class="card grid">
+        <fieldset class="wide segmented">
+          <legend>Voice</legend>
+          <label><input type="radio" name="provider" value="elevenlabs"><span>ElevenLabs</span></label>
+          <label><input type="radio" name="provider" value="off"><span>Off, I'll type</span></label>
+        </fieldset>
+        <label class="wide when-voice">ElevenLabs API key
+          <input name="key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key">
+          <small id="key-status" class="hint"></small>
+        </label>
+        <label class="when-voice">Voice ID<input name="voice_id" spellcheck="false"></label>
+        <label class="when-voice toggle"><input type="checkbox" name="speak"><span>Read questions aloud</span></label>
+        <p class="hint wide when-voice">Your key goes straight to the system keychain. It is never written to a file or shown again.</p>
+        <div class="actions wide">
+          <button class="primary">Save</button>
+          <button type="button" id="test-voice" class="ghost when-voice">Test voice</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="talk" data-title="Talk">
+      <header>
+        <p class="eyebrow"></p>
+        <h1>Let's talk</h1>
+        <p class="lede">Answer in your own words, in any order. If I get something wrong, just say so. "Not yet" is a fine answer.</p>
+      </header>
+      <div class="conversation">
+        <div class="chat">
+          <div id="log" class="log" role="log" aria-live="polite" aria-label="Conversation"></div>
+          <div id="notes" class="notes" hidden>
+            <div class="notes-head"><strong>Noted</strong><span class="hint">Kept when you reply. Tell me if anything is off.</span></div>
+            <div class="problems" hidden></div>
+            <div class="proposed"></div>
+          </div>
+          <div id="options" class="options"></div>
+          <form id="composer" class="composer">
+            <button type="button" class="mic" aria-label="Speak your answer" title="Speak your answer">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+            </button>
+            <textarea rows="1" aria-label="Your answer" placeholder="Type your answer"></textarea>
+            <button class="primary send">Send</button>
+          </form>
+          <div class="under">
+            <button type="button" id="skip" class="link">Skip for now</button>
+            <button type="button" id="finish" class="link">That's enough, save it</button>
+            <label class="when-mic"><input type="checkbox" id="hands-free"> Send when I stop speaking</label>
+            <label class="when-mic"><input type="checkbox" id="aloud"> Read replies aloud</label>
+          </div>
+        </div>
+        <aside class="topics" aria-label="What we've covered">
+          <div id="topics"></div>
+          <details id="machine"><summary>Found on this machine</summary><div id="found"><p class="hint">Looking around. This can take a minute.</p></div></details>
+        </aside>
+      </div>
+    </section>
+
+    <section id="personas" data-title="Sign-ins">
+      <header>
+        <p class="eyebrow"></p>
+        <h1>Test sign-ins</h1>
+        <p class="lede">A sign-in for each kind of user, so every change can be tested as them. Passwords go to the keychain, never into the ontology. Nothing to test yet? Move on.</p>
+      </header>
+      <div id="accounts"></div>
+      <datalist id="environments"></datalist>
+    </section>
+
+    <section id="knowledge" data-title="Knowledge">
+      <header>
+        <p class="eyebrow"></p>
+        <h1>What Midway knows</h1>
+        <p class="lede">Every entry, to read, change or delete. Anything you delete can be put back straight away, and stays in the history.</p>
+      </header>
+      <div class="graph-tools">
+        <input id="entry-search" type="search" placeholder="Find an entry" aria-label="Find an entry">
+        <div id="scope" class="scope" role="group" aria-label="Whose knowledge">
+          <button type="button" data-scope="" aria-pressed="true">All</button>
+          <button type="button" data-scope="business" aria-pressed="false">Business</button>
+          <button type="button" data-scope="personal" aria-pressed="false">Personal</button>
+        </div>
+        <button type="button" id="add-entry" class="primary">Add an entry</button>
+      </div>
+      <p id="entry-count" class="hint" role="status"></p>
+      <div id="entries"></div>
+      <details id="knows">
+        <summary>See it as a graph</summary>
+        <ul id="places" class="result"></ul>
+        <div id="stats" class="stats"></div>
+        <div class="graph-tools">
+          <input id="graph-search" type="search" placeholder="Find a person, system or rule" aria-label="Find in the graph">
+          <select id="class-filter" aria-label="Show one class"></select>
+        </div>
+        <div id="graph" class="graph"></div>
+        <div id="legend" class="legend"></div>
+      </details>
+    </section>
+
+    <section id="end" data-title="Finish">
+      <header>
+        <p class="eyebrow"></p>
+        <h1 id="end-title">Ready to finish?</h1>
+        <p id="end-lede" class="lede"></p>
+      </header>
+      <div id="unfinished">
+        <ul id="checklist" class="checklist"></ul>
+        <div class="card">
+          <fieldset class="choices three">
+            <legend>Refresh jobs reread your code, wiki and apps in the background, to keep the facts current</legend>
+            <label><input type="radio" name="jobs" value="off"><span><strong>Not yet</strong>Nothing runs in the background.</span></label>
+            <label><input type="radio" name="jobs" value="local"><span><strong>On this machine</strong>On a schedule, while it's awake.</span></label>
+            <label><input type="radio" name="jobs" value="cloud"><span><strong>In the cloud</strong>Your orchestrator sets them up.</span></label>
+          </fieldset>
+          <div class="problems" hidden></div>
+          <div class="actions"><button id="finish-setup" class="primary big">Finish setup</button><span id="finish-hint" class="hint"></span></div>
+        </div>
+      </div>
+      <div id="finished" hidden>
+        <div class="complete"><svg viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="24"/><path d="M15 27l8 8 15-17"/></svg>
+          <div><strong>Everything is saved.</strong><span id="finished-when"></span></div></div>
+        <ul id="finished-list" class="checklist"></ul>
+        <h2>What to do now</h2>
+        <ol id="next-steps" class="next-steps"></ol>
+        <p id="stopped" class="hint" hidden>Setup has closed itself, so you can close this tab. Run midway setup to open it again.</p>
+        <div class="actions"><button id="close-setup" class="primary big">Close setup</button><button id="change" type="button" class="ghost">Read or change what it knows</button></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <template id="fact">
+    <article class="fact">
+      <p class="fact-text"></p>
+      <div class="about" role="group" aria-label="Whose knowledge this is">
+        <button type="button" data-about="business" title="For everyone at your organisation">Business</button>
+        <button type="button" data-about="personal" title="Yours alone: never shared">Personal</button>
+        <button type="button" class="drop" aria-label="Remove this note">Remove</button>
+      </div>
+      <details><summary>Details</summary><pre></pre></details>
+    </article>
+  </template>
+
+  <template id="account">
+    <details class="card account">
+      <summary></summary>
+      <form class="grid">
+        <label>Environment<input name="environment" list="environments" required placeholder="test"></label>
+        <label>Username<input name="username" required autocomplete="off" spellcheck="false"></label>
+        <label class="wide">Password<input name="password" type="password" autocomplete="new-password"></label>
+        <label class="wide toggle"><input type="checkbox" name="approved"><span>Approved for production</span></label>
+        <label class="wide words" hidden>Your words of approval<input name="words" placeholder="For example, this account may run read-only journeys in production"></label>
+        <div class="actions wide"><button class="primary">Add sign-in</button></div>
+      </form>
+    </details>
+  </template>
+</body>
+</html>

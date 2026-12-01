@@ -1,0 +1,3 @@
+# How the principal works: every live rule that applies to them (read before acting on approvals, sign-ins, releases or messages)
+SELECT ?rule ?statement WHERE { ?i a mw:Installation ; mw:principal ?p .
+  ?rule mw:appliesTo ?p ; mw:statement ?statement . FILTER NOT EXISTS { ?rule mw:retired true } } ORDER BY ?rule

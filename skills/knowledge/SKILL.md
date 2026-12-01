@@ -1,0 +1,79 @@
+---
+name: knowledge
+description: Query the organisation's ontology before acting, and add, correct or retire a fact in it; use whenever work needs a fact about the organisation, a fact is missing or wrong, or a lesson is worth keeping.
+---
+
+# Knowledge
+
+The ontology holds the organisation: people, teams, systems, repositories, environments, tools, rules, journeys and personas. It is OWL in a triple store, checked against SHACL shapes on every write and queried with SPARQL. Facts live in named graphs, one per source. The schema is `ontology/midway.ttl`.
+
+## Personal and business are kept apart
+| | Personal | Business |
+|---|---|---|
+| What | the principal, their orchestrator, how they work, what the orchestrator may do for them, how their messages are written | what any colleague should know, such as a new hire: the organisation, its people, products, systems, tools, environments, and how it builds and ships |
+| Graphs | `principal` (rules), `install` (who this install is for) | every other graph |
+| Where | the Midway home, `ontology.trig`; never shared | the organisation's repository, `midway org status` |
+
+Ask of each fact: would a new hire need it? Then it is business. Is it about the principal alone? Then it is personal. A fact that is both is two facts. A business write that names the principal or the orchestrator is refused.
+
+## Query first
+- `midway know queries` lists the named queries; `midway know run <name> key=value` runs one, such as `midway know run rules-for text=release`.
+- `midway know find <words>` finds things by label or statement; `midway know show <label, code or id>` gives every fact about one thing; `midway know stats` says what is held.
+- Queries read both parts together. `--scope personal` or `--scope business` on `run`, `find`, `show`, `stats`, `sparql` or `validate` reads one; `rules-for` and `find` say which each result is. `principal-rules` are the principal's and `business-rules` the organisation's.
+- Anything else: `midway know sparql "SELECT ..."` (or `-` to read the query from stdin). The prefixes `mw:`, `id:`, `g:`, `rdfs:`, `prov:`, `dcterms:`, `skos:`, `org:`, `foaf:` and `doap:` are declared for you.
+- The default graph is every graph together. `GRAPH g:wiki { ... }` reads one source; `GRAPH g:meta { ?g prov:generatedAtTime ?t }` says when each source last changed.
+- Leave out anything with `mw:retired true`; the named queries already do.
+- When the ontology cannot answer, ask the principal, then add the answer.
+
+## Add a fact
+Write Turtle without prefix lines and add it to the graph of its source, from a file or stdin:
+
+```
+midway know add --graph lessons fact.ttl
+```
+
+| Graph | Holds |
+|---|---|
+| `interview` (the default) | business facts the principal or a colleague told you |
+| `lessons` | what the business learnt from work |
+| `wiki`, `application`, `code`, `people` | the refresh jobs' facts only: each job replaces its whole graph, so a fact added there by hand is lost |
+| `principal` | the principal's own way of working, each rule with `mw:appliesTo` the principal; never shared |
+| `install` | this install's own record: the principal, the orchestrator; never shared |
+
+- A new thing gets an id from its kind and label, such as `id:lesson-test-sign-in-expires`, and an `rdfs:label`. Link to existing ids; find them with `midway know find`.
+- Use the schema's classes and properties. A rule (`mw:Rule` or one of its kinds, such as `mw:Lesson`, `mw:Procedure` or `mw:ApprovalPolicy`) needs a `mw:statement`.
+- A rule the principal wants in every session gets `mw:appliesAt "always"`: session start prints it in full. Every other rule is read when work reaches its topic.
+- Provenance on every rule: `mw:evidence` (in words, where and when it was observed or said) or `prov:wasDerivedFrom` (a link to the page or record it came from, never text). `know add` dates a new rule with `dcterms:created`.
+- The shapes check every write and a refusal names the fact that does not fit: fix it and add again. `midway know validate` checks the whole ontology.
+
+```turtle
+id:lesson-test-sign-in-expires a mw:Lesson ;
+    rdfs:label "Test sign-in expires after 30 minutes" ;
+    mw:statement "Sign in again before a journey run on test that lasts longer than 30 minutes." ;
+    mw:appliesTo id:environment-test ;
+    mw:appliesAt "verify" ;
+    mw:evidence "Three journey runs on test failed at minute 31, 20 November 2026." .
+```
+
+## The business's repository
+The business's knowledge is a git repository of its own. The organisation's first install starts it (`midway org start`, which setup runs) and maintains it on that machine; `midway org publish <repository>` puts it where colleagues can join it, and is the principal's to approve. A colleague's install joins it (`midway org join <repository>`) and reads it only. `midway org status` says where it is and which graphs it holds.
+- `midway know add --graph <shared graph>` holds the facts in `held-<graph>`, where you can use them at once, and shares them as a merge request against the repository, raised as the principal. The repository's approvers decide what every install gets. `--hold` keeps them to share later with `midway know share`.
+- A lesson or correction for the organisation goes to its shared graph, usually `lessons`: one file per thing, so colleagues' proposals never conflict.
+- Never share anything personal: the principal's own preferences and way of working, their orchestrator, their install. Those go in `principal`, which never leaves this machine. A share holding a personal fact or a secret is refused: add the personal fact to `principal`, `midway org drop <thing>`, and share again.
+- `midway org sync` brings in what was merged; it also runs at session start, at most hourly. Held facts that are now shared drop away.
+- Only a maintainer's install replaces a shared graph, and the refresh jobs for shared graphs run there alone. On a maintainer's install a share goes straight to the main branch, with no merge request.
+
+## Correct or retire
+- Retire: `midway know retire id:<thing>`. It finds the thing's graph itself; the thing stays in the history and drops out of queries.
+- Correct: add the new fact, then `midway know retire id:<old> --by id:<new>`, which records that the new one supersedes the old.
+- `midway know run gaps` lists what is missing: repositories with no system, tools with no way to reach them, capabilities with no tool, and kinds of thing not recorded at all. Fill a gap when work needs it, not all at once.
+- A wrong fact in a job's graph is fixed at its source (the page, the code, the directory), then by the job's next run (refresh skill).
+
+## The knowledge bar
+Add a fact only when all four hold:
+1. Durable: still true next month without checking again.
+2. Not already written down: the code, the wiki or a tool does not already say it.
+3. Changes what is done: it changes what you or an agent does.
+4. Not tied to one piece of work: current state, such as a flag's value today or an open review, goes in the report or the ticket.
+
+Tell the principal in one line when you add or retire a fact.

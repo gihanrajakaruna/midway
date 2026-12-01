@@ -1,0 +1,9 @@
+# Repositories, once each, with the systems they serve, role, code-host path and checkout
+SELECT ?repository (SAMPLE(?n) AS ?name) (GROUP_CONCAT(DISTINCT ?system; separator=", ") AS ?systems) (SAMPLE(?r) AS ?role)
+       (SAMPLE(?p) AS ?path) (SAMPLE(?c) AS ?checkout) (SAMPLE(?b) AS ?defaultBranch) WHERE {
+  ?repository a mw:Repository ; rdfs:label ?n .
+  OPTIONAL { ?s mw:hasRepository ?repository ; rdfs:label ?system }
+  OPTIONAL { ?repository mw:role ?r } OPTIONAL { ?repository mw:path ?p }
+  OPTIONAL { ?repository mw:checkout ?c } OPTIONAL { ?repository mw:defaultBranch ?b }
+  FILTER NOT EXISTS { ?repository mw:retired true }
+} GROUP BY ?repository ORDER BY ?name

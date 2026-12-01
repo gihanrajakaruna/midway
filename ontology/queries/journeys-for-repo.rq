@@ -1,0 +1,11 @@
+# Journeys a change to repository $repo touches (by the screens they visit, else by app or its parts), the personas that run them or must be refused, and any known failure (pass repo=...)
+SELECT DISTINCT ?code ?journey ?persona ?expect ?knownFailing WHERE {
+  ?r a mw:Repository ; rdfs:label ?repoName . FILTER(CONTAINS(LCASE(?repoName), LCASE($repo)))
+  FILTER NOT EXISTS { ?r mw:retired true }
+  { ?screen mw:builtFrom ?r . ?j mw:visits ?screen }
+  UNION { ?system mw:hasRepository ?r . ?j mw:inSystem ?app . FILTER(?app = ?system || EXISTS { ?app mw:partOf ?system } || EXISTS { ?system mw:partOf ?app })
+          FILTER NOT EXISTS { ?j mw:visits ?any } }
+  ?j a mw:Journey ; rdfs:label ?journey . OPTIONAL { ?j mw:code ?code } OPTIONAL { ?j mw:knownFailing ?knownFailing }
+  FILTER NOT EXISTS { ?j mw:retired true }
+  OPTIONAL { { ?p mw:mayRun ?j BIND("passes" AS ?expect) } UNION { ?p mw:mustBeRefused ?j BIND("refused" AS ?expect) } ?p rdfs:label ?persona }
+} ORDER BY ?code ?persona

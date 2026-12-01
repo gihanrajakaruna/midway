@@ -1,0 +1,5 @@
+# Every fact about the thing labelled $thing, or with that id (pass thing=...)
+SELECT DISTINCT ?property ?value ?valueLabel WHERE {
+  ?x ?anyName ?n . FILTER(?anyName IN (rdfs:label, mw:code) && LCASE(STR(?n)) = LCASE($thing) || STR(?x) = $thing || STR(?x) = CONCAT("urn:midway:id:", $thing) || STR(?x) = CONCAT("urn:midway:", $thing))
+  ?x ?property ?value . OPTIONAL { ?value rdfs:label ?valueLabel }
+} ORDER BY ?property

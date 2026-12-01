@@ -1,0 +1,11 @@
+# Systems, what they are part of, their repositories, owner and tools, and where they deploy
+SELECT ?system ?name (SAMPLE(?parentName) AS ?partOf) (GROUP_CONCAT(DISTINCT ?repoName; separator=", ") AS ?repositories)
+       (SAMPLE(?ownerName) AS ?owner) (GROUP_CONCAT(DISTINCT ?toolName; separator=", ") AS ?tools)
+       (GROUP_CONCAT(DISTINCT ?envName; separator=", ") AS ?environments) WHERE {
+  ?system a mw:System ; rdfs:label ?name . FILTER NOT EXISTS { ?system mw:retired true }
+  OPTIONAL { ?system mw:partOf ?parent . ?parent a mw:System ; rdfs:label ?parentName FILTER NOT EXISTS { ?system mw:partOf ?mid . ?mid mw:partOf ?parent } }
+  OPTIONAL { ?system mw:hasRepository ?repo . ?repo rdfs:label ?repoName FILTER NOT EXISTS { ?repo mw:retired true }
+             OPTIONAL { ?repo mw:deploysTo ?env . ?env rdfs:label ?envName } }
+  OPTIONAL { ?system mw:owner ?o . ?o rdfs:label ?ownerName }
+  OPTIONAL { ?system mw:usesTool ?t . ?t rdfs:label ?toolName }
+} GROUP BY ?system ?name ORDER BY ?partOf ?name

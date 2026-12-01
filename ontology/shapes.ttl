@@ -1,0 +1,91 @@
+@prefix mw:   <urn:midway:> .
+@prefix sh:   <http://www.w3.org/ns/shacl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+
+# What a well-formed fact looks like. Checked on every write.
+
+mw:NamedShape a sh:NodeShape ;
+    sh:targetClass mw:Person, mw:Organisation, mw:Team, mw:Orchestrator, mw:Project, mw:System,
+        mw:Repository, mw:Environment, mw:Tool, mw:Journey, mw:Persona, mw:Screen, mw:Document ;
+    sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:datatype xsd:string ;
+                  sh:message "Every named thing has a label." ] .
+
+mw:RuleShape a sh:NodeShape ;
+    sh:targetClass mw:Rule ;
+    sh:property [ sh:path mw:statement ; sh:minCount 1 ; sh:message "A rule says what it is." ] ;
+    sh:property [ sh:path prov:wasDerivedFrom ; sh:nodeKind sh:IRI ;
+                  sh:message "prov:wasDerivedFrom links to a source, such as a page's address; say where something was heard or seen in mw:evidence." ] ;
+    sh:or ( [ sh:path mw:evidence ; sh:minCount 1 ] [ sh:path prov:wasDerivedFrom ; sh:minCount 1 ] ) ;
+    sh:message "A rule says where it came from: evidence or a source." .
+
+mw:InstallationShape a sh:NodeShape ;
+    sh:targetClass mw:Installation ;
+    sh:property [ sh:path mw:principal ; sh:minCount 1 ; sh:maxCount 1 ; sh:class mw:Person ] ;
+    sh:property [ sh:path mw:orchestrator ; sh:minCount 1 ; sh:maxCount 1 ; sh:class mw:Orchestrator ] .
+
+mw:PersonShape a sh:NodeShape ;
+    sh:targetClass mw:Person ;
+    sh:property [ sh:path mw:reportsTo ; sh:class mw:Person ] ;
+    sh:property [ sh:path mw:memberOf ; sh:or ( [ sh:class mw:Team ] [ sh:class mw:Organisation ] ) ] .
+
+mw:EnvironmentShape a sh:NodeShape ;
+    sh:targetClass mw:Environment ;
+    sh:property [ sh:path mw:tier ; sh:maxCount 1 ; sh:in ( "dev" "test" "staging" "production" ) ] .
+
+mw:ToolShape a sh:NodeShape ;
+    sh:targetClass mw:Tool ;
+    sh:property [ sh:path mw:provides ; sh:minCount 1 ; sh:class mw:Capability ] .
+
+mw:BindingShape a sh:NodeShape ;
+    sh:targetClass mw:Binding ;
+    sh:property [ sh:path mw:mode ; sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "mcp" "cli" "api" "browser" ) ] ;
+    sh:property [ sh:path mw:operation ; sh:datatype xsd:string ; sh:pattern "^[a-z][a-z-]*=\\S" ;
+                  sh:message "An operation is NAME=command, such as read=<command that prints {name}>." ] .
+
+mw:TestAccountShape a sh:NodeShape ;
+    sh:targetClass mw:TestAccount ;
+    sh:property [ sh:path mw:forEnvironment ; sh:minCount 1 ; sh:maxCount 1 ; sh:class mw:Environment ] ;
+    sh:property [ sh:path mw:username ; sh:minCount 1 ] ;
+    sh:property [ sh:path mw:secretRef ; sh:minCount 1 ] .
+
+# Values have the type their property says, so a filter such as `mw:retired true` never misses one written as text.
+mw:BooleanShape a sh:NodeShape ;
+    sh:targetSubjectsOf mw:retired, mw:approvedForProduction, mw:checksRefusal ;
+    sh:property [ sh:path mw:retired ; sh:datatype xsd:boolean ; sh:message "mw:retired is true or false, not text." ] ;
+    sh:property [ sh:path mw:approvedForProduction ; sh:datatype xsd:boolean ] ;
+    sh:property [ sh:path mw:checksRefusal ; sh:datatype xsd:boolean ] .
+
+mw:IntegerShape a sh:NodeShape ;
+    sh:targetSubjectsOf mw:priority, mw:deployOrder ;
+    sh:property [ sh:path mw:priority ; sh:datatype xsd:integer ; sh:message "A priority is a whole number." ] ;
+    sh:property [ sh:path mw:deployOrder ; sh:datatype xsd:integer ; sh:message "A deploy order is a whole number." ] .
+
+mw:CreatedShape a sh:NodeShape ;
+    sh:targetSubjectsOf dcterms:created ;
+    sh:property [ sh:path dcterms:created ; sh:maxCount 1 ; sh:datatype xsd:date ; sh:message "dcterms:created is one date, such as 2026-11-27." ] .
+
+# A link names something the ontology knows, so a mistyped id is refused rather than silently matching nothing.
+mw:LinkShape a sh:NodeShape ;
+    sh:targetSubjectsOf mw:appliesTo, mw:supersedes, mw:hasRepository, mw:reachedBy, mw:provides, mw:partOf, mw:usesTool,
+        mw:owner, mw:deploysTo, mw:forEnvironment, mw:hasAccount, mw:mayRun, mw:mustBeRefused, mw:visits, mw:builtFrom,
+        mw:inSystem, mw:testedBy, mw:memberOf, mw:reportsTo, mw:documentedIn, mw:dependsOn, mw:worksOn, mw:inUnit,
+        mw:principal, mw:orchestrator, mw:organisation, mw:represents ;
+    sh:sparql [
+        sh:message "{$this} links by {?path} to {?value}, which the ontology does not know: check the id, or add the thing first." ;
+        sh:prefixes mw:ShapePrefixes ;
+        sh:select """SELECT $this ?path ?value WHERE {
+            $this ?path ?value .
+            FILTER(?path IN (mw:appliesTo, mw:supersedes, mw:hasRepository, mw:reachedBy, mw:provides, mw:partOf, mw:usesTool,
+                mw:owner, mw:deploysTo, mw:forEnvironment, mw:hasAccount, mw:mayRun, mw:mustBeRefused, mw:visits, mw:builtFrom,
+                mw:inSystem, mw:testedBy, mw:memberOf, mw:reportsTo, mw:documentedIn, mw:dependsOn, mw:worksOn, mw:inUnit,
+                mw:principal, mw:orchestrator, mw:organisation, mw:represents))
+            FILTER(isLiteral(?value) || NOT EXISTS { ?value a ?any })
+        }"""
+    ] .
+
+mw:ShapePrefixes a owl:Ontology ;
+    sh:declare [ sh:prefix "mw" ; sh:namespace "urn:midway:"^^xsd:anyURI ] .

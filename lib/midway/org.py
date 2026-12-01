@@ -1,0 +1,621 @@
+"""The business's knowledge: a git repository that every install in the organisation reads.
+
+Nothing personal is ever in it. The principal, their orchestrator and how they work stay in the install's own store;
+everything a new colleague should know (the organisation, its systems, tools and rules) is here. An organisation's
+first install starts the repository on its own machine (`start`, which setup runs) and publishes it when others are to
+read it; their installs join it.
+
+The repository holds Turtle files, one graph per file or per folder:
+    graphs/<graph>.ttl          a whole graph, such as one a refresh job writes
+    graphs/<graph>/<thing>.ttl  a graph many people add to, one file per thing, so their proposals never conflict
+
+An install keeps a checkout of it (MIDWAY_ORG, default ~/.midway/org) and reads its graphs alongside its own. Those
+graphs are shared and read-only here: a fact added to one is held in the install's held-<graph> graph, where its
+author can use it at once, then shared by merge request. The repository's approvers decide what becomes shared; every
+install has it after its next sync, and the held copy goes.
+"""
+import getpass
+import json
+import os
+import re
+import shutil
+import subprocess
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .home import HOME, save_settings, settings
+
+ORG = Path(os.environ.get("MIDWAY_ORG", HOME / "org"))
+HELD, RAISED = "held-", "raised-"  # held: not yet shared; raised: in an open merge request
+PERSONAL_GRAPHS = {"principal", "install", "meta"}
+PERSONAL_CLASSES = ("Installation", "Orchestrator")
+MANY_HANDS = {"interview", "lessons"}  # graphs many people add to: one file per thing
+SECRET = re.compile(r"glpat-[A-Za-z0-9_-]{20}|NRAK-[A-Z0-9]{20}|gh[pousr]_[A-Za-z0-9]{20}|github_pat_|xox[abpr]-|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY|"
+                    r"eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}")
+SYNC_EVERY = 3600  # seconds between the automatic syncs at session start
+PROPOSALS = HOME / "proposals.json"
+
+
+def maintainer() -> bool:
+    """A maintainer's install, such as the one approver's, shares straight to the main branch and runs the refresh jobs."""
+    return bool(settings().get("org", {}).get("maintainer"))
+
+
+def joined() -> bool:
+    return (ORG / "graphs").is_dir() or (ORG / ".git").exists()
+
+
+def personal(name: str) -> bool:
+    """A graph that is this install's own, never the business's."""
+    return name in PERSONAL_GRAPHS
+
+
+def business(name: str) -> bool:
+    return not personal(name) and not name.startswith((HELD, RAISED))
+
+
+def files() -> dict[str, list[Path]]:
+    """Each shared graph's name and its files."""
+    root, found = ORG / "graphs", {}
+    if not root.is_dir():
+        return found
+    for path in sorted(root.glob("*.ttl")):
+        found.setdefault(path.stem, []).append(path)
+    for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+        found.setdefault(folder.name, []).extend(sorted(folder.rglob("*.ttl")))
+    return found
+
+
+def load(store, prefixes: str, graph) -> set:
+    """Load every shared graph into the store; the graphs loaded."""
+    import pyoxigraph as ox
+    shared = set()
+    for name, paths in files().items():
+        if name in PERSONAL_GRAPHS or name.startswith((HELD, RAISED)):
+            raise SystemExit(f"The shared knowledge has a graph named {name}, which only an install may hold.")
+        g = graph(name)
+        for path in paths:
+            try:
+                store.load(input=prefixes + path.read_text(), format=ox.RdfFormat.TURTLE, to_graph=g)
+            except SyntaxError as e:
+                raise SystemExit(f"{path.relative_to(ORG)} does not parse: {e}")
+        shared.add(g)
+    return shared
+
+
+def git(*args, cwd: Path = ORG, timeout: int = 60, check: bool = True) -> subprocess.CompletedProcess:
+    done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=timeout)
+    if check and done.returncode:
+        raise SystemExit(f"git {args[0]} failed: {(done.stderr or done.stdout).strip()[:400]}")
+    return done
+
+
+def base(fetch: bool = True) -> str:
+    """The commit a change starts from: the remote's main branch, or this checkout's when it has no remote."""
+    if not remote():
+        return "HEAD"
+    if fetch:
+        git("fetch", "--quiet", "origin", timeout=60)
+    return git("symbolic-ref", "--short", "refs/remotes/origin/HEAD", check=False).stdout.strip() or "origin/main"
+
+
+def pull(timeout: int = 60):
+    if remote():
+        git("pull", "--ff-only", "--quiet", timeout=timeout)
+
+
+@contextmanager
+def worktree(purpose: str):
+    """A throwaway checkout of the main branch to make a change in; the path and the commit it starts from."""
+    work, start = HOME / "cache" / f"{purpose}-{datetime.now():%Y%m%d-%H%M%S-%f}", base()
+    git("worktree", "add", "--quiet", "--detach", str(work), start)
+    try:
+        yield work, start
+    finally:
+        git("worktree", "remove", "--force", str(work), check=False)
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+# ----- joining and syncing -----
+
+def join(url: str, replace_local: bool = False, maintain: bool = False) -> str:
+    """Clone the organisation's shared knowledge and read it from now on."""
+    if joined():
+        raise SystemExit(f"This install already reads {remote() or ORG}.")
+    import pyoxigraph as ox
+    from .ontology import DATA
+    ORG.parent.mkdir(parents=True, exist_ok=True)
+    keep_personal()  # before a shared graph can take the place of one that also holds something personal
+    ignore = HOME / ".gitignore"  # the checkout keeps its own history, so the home's history leaves it out
+    if ORG.parent == HOME and "org/" not in (ignore.read_text().split() if ignore.exists() else []):
+        ignore.write_text((ignore.read_text() if ignore.exists() else ".lock\ncache/\nwork/\n") + "org/\n")
+    git("clone", "--quiet", url, str(ORG), cwd=ORG.parent, timeout=300)
+    from .ontology import Ontology
+    own = set()
+    if DATA.exists():
+        local = ox.Store()
+        local.load(path=str(DATA), format=ox.RdfFormat.TRIG)
+        own = {g.value.rsplit(":", 1)[-1] for g in local.named_graphs()} - PERSONAL_GRAPHS
+    overlap = sorted(own & set(files()))
+    if overlap and not replace_local:
+        shutil.rmtree(ORG)  # nothing joined yet
+        raise SystemExit(f"This install has its own {', '.join(overlap)} graph(s), which the shared knowledge also has. "
+                         "Join with --replace-local to read the shared ones instead; yours stay in the home's git history.")
+    save_settings({"org": {"remote": url, "synced": now(), "maintainer": maintain}})
+    note = ""
+    if overlap:
+        o = Ontology()
+        o.update("".join(f"DROP SILENT GRAPH g:{g} ;\n" for g in overlap).rstrip(" ;\n"))
+        o.save(f"Read {', '.join(overlap)} from the organisation's shared knowledge")
+        note = f" This install's own copies of {', '.join(overlap)} are replaced by the shared ones."
+    return f"Joined {url}: {len(files())} shared graphs.{note}"
+
+
+def unsplit() -> list[str]:
+    """Business graphs that are still in this install's own store, because it has no business repository yet."""
+    if joined():
+        return []
+    from .ontology import Ontology
+    return [n for n in Ontology().graph_names() if business(n)]
+
+
+def keep_personal() -> dict[str, list]:
+    """Move whatever is personal out of this install's business graphs; what is left in each of them is returned."""
+    import pyoxigraph as ox
+    from .ontology import Ontology, graph
+    o, left, moved = Ontology(), {}, 0
+    own = own_things(o)
+    for name in [n for n in o.graph_names() if business(n) and graph(n) not in o.shared]:
+        g = graph(name)
+        parts = divide([ox.Triple(q.subject, q.predicate, q.object) for q in o.store.quads_for_pattern(None, None, None, g)], own)
+        left[name] = parts["business"]
+        for target in ("principal", "install"):
+            for t in parts[target]:
+                o.store.remove(ox.Quad(t.subject, t.predicate, t.object, g))
+                o.store.add(ox.Quad(t.subject, t.predicate, t.object, graph(target)))
+                o.changed |= {g, graph(target)}
+                moved += 1
+    if moved:
+        o.save(f"Keep {moved} personal facts apart from the business's")
+    return left
+
+
+def start(name: str = "") -> str:
+    """Start the business's own knowledge, as a git repository on this machine that this install maintains, with the
+    business facts this install already holds. What is personal stays in the install's own store."""
+    if joined():
+        raise SystemExit(f"This install already reads {remote() or ORG}.")
+    from .ontology import Ontology, graph
+    o = Ontology()
+    facts = {n: ts for n, ts in keep_personal().items() if ts}
+    refused = problems([t for ts in facts.values() for t in ts], own_things(o))
+    if refused:
+        raise SystemExit("Not started, because some business facts are personal or secret:\n- " + "\n- ".join(refused))
+    o = Ontology()  # as it stands now, before the business's graphs are read from the repository
+    ignore = HOME / ".gitignore"  # the repository keeps its own history, so the home's history leaves it out
+    HOME.mkdir(parents=True, exist_ok=True)
+    if ORG.parent == HOME and "org/" not in (ignore.read_text().split() if ignore.exists() else []):
+        ignore.write_text((ignore.read_text() if ignore.exists() else ".lock\ncache/\nwork/\nbin/\n") + "org/\n")
+    try:
+        (ORG / "graphs").mkdir(parents=True)
+        git("init", "--quiet", "--initial-branch=main")
+        (ORG / "README.md").write_text(
+            "# Business knowledge\n\nWhat everyone in the organisation should know, read by each colleague's Midway "
+            "(`midway org join <this repository>`). One Turtle file per graph (`graphs/<graph>.ttl`) or per thing "
+            "(`graphs/<graph>/<thing>.ttl`). Nothing personal and no secret goes here: `midway org check` refuses both.\n")
+        (ORG / "graphs" / ".gitkeep").touch()
+        for n, ts in facts.items():
+            write_files(ORG, n, ts, folder=n in MANY_HANDS)
+        git("add", "-A")
+        git("commit", "--quiet", "-m", f"Start {name or 'the business'}'s knowledge" + (f" with {sum(map(len, facts.values()))} facts" if facts else ""))
+    except BaseException:
+        shutil.rmtree(ORG, ignore_errors=True)  # nothing has left the install's own store yet
+        raise
+    save_settings({"org": {"remote": "", "maintainer": True}})
+    for n in facts:
+        g = graph(n)
+        o.store.remove_graph(g)
+        for q in list(o.store.quads_for_pattern(g, None, None, graph("meta"))):
+            o.store.remove(q)
+        o.changed.add(g)
+    if facts:
+        o.save("The business's facts are in its own repository now")
+    return f"Started the business's knowledge in {ORG}: {sum(map(len, facts.values()))} facts. Personal knowledge stays in {HOME}."
+
+
+def publish_to(url: str) -> str:
+    """Put a repository started on this machine where colleagues can join it."""
+    if not (ORG / ".git").exists():
+        raise SystemExit("There is no business knowledge to publish: `midway org start` starts it.")
+    if remote():
+        raise SystemExit(f"Already published at {remote()}.")
+    if check():
+        raise SystemExit("Not published: fix what the check found first.")
+    git("remote", "add", "origin", url)
+    try:
+        git("push", "--quiet", "--set-upstream", "origin", "HEAD:main", timeout=120)
+    except BaseException:
+        git("remote", "remove", "origin", check=False)
+        raise
+    save_settings({"org": {"remote": url, "synced": now()}})
+    return f"Published to {url}. A colleague joins with `midway org join {url}`."
+
+
+def remote() -> str:
+    return git("remote", "get-url", "origin", check=False).stdout.strip() if (ORG / ".git").exists() else ""
+
+
+def sync() -> str:
+    """Bring the checkout up to date, and drop held facts the organisation now shares."""
+    if not (ORG / ".git").exists():
+        return "This install reads no shared knowledge."
+    pull(timeout=30)
+    save_settings({"org": {"synced": now()}})
+    head = git("log", "-1", "--format=%h %cs").stdout.strip()
+    from .ontology import Ontology
+    o = Ontology()
+    gone = o.forget_shared(HELD, RAISED)
+    if gone:
+        o.save(f"Shared knowledge at {head.split()[0]}: {gone} held facts are now shared")
+    return f"Shared knowledge at {head}." + (f" {gone} held facts are now shared." if gone else "")
+
+
+def maybe_sync() -> str:
+    """Sync at most once an hour; a failure is reported, never raised, so a session still starts."""
+    last = settings().get("org", {}).get("synced")
+    if not remote():
+        return ""
+    try:
+        if last and (datetime.now(timezone.utc) - datetime.fromisoformat(last)).total_seconds() < SYNC_EVERY:
+            return ""
+        return sync()
+    except (SystemExit, subprocess.TimeoutExpired, OSError) as e:
+        return f"Shared knowledge not synced: {e}"
+
+
+# ----- sharing -----
+
+def problems(triples, personal: set) -> list[str]:
+    """Why these facts may not be shared: personal to this install, or a secret."""
+    from .ontology import NS, short
+    found = []
+    for t in triples:
+        about = {t.subject.value, t.object.value}
+        if about & personal:
+            found.append(f"{short(t.subject)} {short(t.predicate)} {short(t.object)}: about this install's principal or orchestrator")
+        if t.predicate.value == NS["rdf"] + "type" and t.object.value in {NS["mw"] + c for c in PERSONAL_CLASSES}:
+            found.append(f"{short(t.subject)}: an install's own record")
+        if SECRET.search(t.object.value):
+            found.append(f"{short(t.subject)} {short(t.predicate)}: looks like a secret")
+    return sorted(set(found))
+
+
+def own_things(o) -> set[str]:
+    """This install's principal, orchestrator and installation: what makes a fact personal."""
+    return {row[k].value for row in o.query("SELECT ?i ?p ?r WHERE { ?i a mw:Installation ; mw:principal ?p ; mw:orchestrator ?r }")
+            for k in ("i", "p", "r")}
+
+
+def divide(triples, own: set[str]) -> dict[str, list]:
+    """The triples by where they belong: a rule for the principal in `principal`; anything else about this install's
+    principal, orchestrator or installation in `install`; and the rest in `business`."""
+    import pyoxigraph as ox
+    from .ontology import NS
+    triples, where = list(triples), {}
+    classes = {NS["mw"] + c for c in PERSONAL_CLASSES}
+    for t in triples:
+        if t.subject.value in own or (t.predicate.value == NS["rdf"] + "type" and t.object.value in classes):
+            where[t.subject] = "install"
+        elif t.predicate.value == NS["mw"] + "appliesTo" and t.object.value in own:
+            where[t.subject] = "principal"
+    grew = True
+    while grew:  # a blank node goes where the thing that names it goes
+        more = {t.object: where[t.subject] for t in triples
+                if isinstance(t.object, ox.BlankNode) and t.subject in where and t.object not in where}
+        where.update(more)
+        grew = bool(more)
+    parts: dict[str, list] = {"principal": [], "install": [], "business": []}
+    for t in triples:
+        parts[where.get(t.subject) or ("install" if getattr(t.object, "value", None) in own else "business")].append(t)
+    return parts
+
+
+def by_thing(triples) -> dict[str, list]:
+    """The triples by the file that holds them: one per thing, with its blank nodes."""
+    import pyoxigraph as ox
+    from .ontology import short
+    triples = list(triples)
+    named_by = {t.object: t.subject for t in triples if isinstance(t.object, ox.BlankNode)}
+    out: dict[str, list] = {}
+    for t in sorted(triples, key=str):
+        thing, seen = t.subject, set()
+        while isinstance(thing, ox.BlankNode) and thing in named_by and thing not in seen:
+            seen.add(thing)
+            thing = named_by[thing]
+        out.setdefault(slug(short(thing).split(":", 1)[-1], 80), []).append(t)
+    return out
+
+
+def slug(text: str, limit: int = 60) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:limit].strip("-") or "fact"
+
+
+def share(graphs: list[str] | None = None, title: str | None = None) -> str:
+    """Raise one merge request with every held fact (or those for the graphs named), one file per thing."""
+    import pyoxigraph as ox
+    from .ontology import NS, Ontology, graph, short
+    if not (ORG / ".git").exists():
+        raise SystemExit("This install reads no shared knowledge: `midway org join <repository>` first.")
+    o = Ontology()
+    held = {n[len(HELD):]: n for n in o.graph_names() if n.startswith(HELD) and (not graphs or n[len(HELD):] in graphs)}
+    triples = {target: [ox.Triple(q.subject, q.predicate, q.object) for q in o.store.quads_for_pattern(None, None, None, graph(h))]
+               for target, h in held.items()}
+    triples = {t: ts for t, ts in triples.items() if ts}
+    if not triples:
+        return "Nothing is held to share."
+    refused = problems([t for ts in triples.values() for t in ts], own_things(o))
+    if refused:
+        raise SystemExit("Not shared, because some facts are personal or secret. Add personal ones to the principal graph "
+                         "(`midway know add --graph principal`), drop them here (`midway org drop <thing>`), take any secret "
+                         "out, then share again:\n- " + "\n- ".join(refused))
+    labels = {}
+    for ts in triples.values():
+        for t in ts:
+            if t.predicate.value == NS["rdfs"] + "label":
+                labels.setdefault(t.subject.value, t.object.value)
+    things = sorted({t.subject.value for ts in triples.values() for t in ts if isinstance(t.subject, ox.NamedNode)})
+    named = [labels.get(s, short(ox.NamedNode(s))) for s in things]
+    title = title or (named[0] if len(named) == 1 else f"{len(named)} facts: {'; '.join(named)}")[:120]
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    branch = f"knowledge/{slug(getpass.getuser(), 20)}/{stamp}-{slug(named[0], 40)}"
+    with worktree("share") as (work, start):
+        for target, ts in triples.items():
+            for thing, mine in by_thing(ts).items():
+                path = work / "graphs" / target / f"{thing}.ttl"
+                if path.exists():  # an earlier proposal about the same thing: keep both
+                    old = ox.Store()
+                    old.load(input=path.read_text(), format=ox.RdfFormat.TURTLE)
+                    mine += [ox.Triple(q.subject, q.predicate, q.object) for q in old]
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(turtle(mine))
+        git("add", "-A", cwd=work)
+        body = f"Proposed with Midway by {getpass.getuser()}. " + "; ".join(f"{g}: {len(ts)} facts" for g, ts in triples.items())
+        if git("status", "--porcelain", cwd=work).stdout.strip() or not maintainer():
+            git("commit", "--quiet", "-m", f"{title}\n\n{body}", cwd=work)
+        target = start.split("/", 1)[-1]
+        # facts the shared graphs already have leave nothing to commit
+        url = publish(work, target) if maintainer() else push(work, branch, target, title, body)
+    record = json.loads(PROPOSALS.read_text()) if PROPOSALS.exists() else []
+    record.append({"at": now(), "title": title, "branch": "" if maintainer() else branch, "url": url,
+                   "graphs": sorted(triples), "things": things})
+    PROPOSALS.write_text(json.dumps(record, indent=2) + "\n")
+    if maintainer():  # shared already: read it from the checkout, and hold nothing
+        o.update(" ;\n".join(f"DROP SILENT GRAPH g:{HELD}{g}" for g in triples), graphs={f"{HELD}{g}" for g in triples})
+        o.save(f"Shared: {title}")
+        pull()
+        return f"Shared on the main branch: {url}" if remote() else f"Saved to the business's knowledge: {ORG} at {url}"
+    o.update(" ;\n".join(f"ADD SILENT GRAPH g:{HELD}{g} TO GRAPH g:{RAISED}{g} ; DROP SILENT GRAPH g:{HELD}{g}" for g in triples),
+             graphs={f"{p}{g}" for g in triples for p in (HELD, RAISED)})
+    o.save(f"Shared for review: {title}")
+    return (f"Shared for review: {url}" if url else f"Pushed {branch}; open a merge request for it.") + \
+        " The facts stay held here until it is merged."
+
+
+def publish(work: Path, target: str) -> str:
+    """Put the commit straight on the main branch, as a maintainer may; the commit's link. With no remote, the main
+    branch is this machine's checkout."""
+    if not remote():
+        sha = git("rev-parse", "HEAD", cwd=work).stdout.strip()
+        git("merge", "--ff-only", "--quiet", sha)
+        return sha[:10]
+    for attempt in (1, 2):
+        done = git("push", "--quiet", "origin", f"HEAD:refs/heads/{target}", cwd=work, timeout=120, check=attempt == 2)
+        if done.returncode == 0:
+            break
+        git("pull", "--rebase", "--quiet", "origin", target, cwd=work, timeout=120)  # someone else's merge landed first
+    sha = git("rev-parse", "HEAD", cwd=work).stdout.strip()
+    origin = git("remote", "get-url", "origin", cwd=work).stdout.strip()
+    web = re.sub(r"\.git$", "", origin) if origin.startswith("https://") else ""
+    return f"{web}/-/commit/{sha}" if web else sha[:10]
+
+
+def replace(name: str, text: str) -> str:
+    """A maintainer replaces a whole shared graph, as a refresh job does: graphs/<graph>.ttl, pushed to the main branch."""
+    import pyoxigraph as ox
+    from .ontology import TURTLE_PREFIXES
+    if not maintainer():
+        raise SystemExit(f"The {name} graph is the organisation's shared knowledge: only a maintainer's install replaces it.")
+    store = ox.Store()
+    store.load(input=TURTLE_PREFIXES + text, format=ox.RdfFormat.TURTLE)
+    triples = [ox.Triple(q.subject, q.predicate, q.object) for q in store]
+    refused = problems(triples, set())
+    if refused:
+        raise SystemExit("Not shared, because some facts are personal or secret:\n- " + "\n- ".join(refused))
+    with worktree("replace") as (work, start):
+        path = work / "graphs" / f"{name}.ttl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(turtle(triples))
+        git("add", "-A", cwd=work)
+        if not git("status", "--porcelain", cwd=work).stdout.strip():
+            return f"The {name} graph is unchanged."
+        git("commit", "--quiet", "-m", f"Refresh {name}: {len(triples)} facts", cwd=work)
+        url = publish(work, start.split("/", 1)[-1])
+    pull()
+    return f"Replaced the shared {name} graph on the main branch: {url}"
+
+
+def rewrite(edit, message: str) -> bool:
+    """A maintainer changes the facts in the business's files, each file's triples at a time; whether any changed."""
+    import pyoxigraph as ox
+    if not maintainer():
+        raise SystemExit("Only a maintainer's install changes a fact in the organisation's knowledge.")
+    with worktree("rewrite") as (work, start):
+        for path in sorted((work / "graphs").rglob("*.ttl")):
+            had = [ox.Triple(q.subject, q.predicate, q.object) for q in ox.parse(path.read_text(), format=ox.RdfFormat.TURTLE)]
+            new = edit(had)
+            if new != had:
+                path.write_bytes(turtle(set(new))) if new else path.unlink()
+        if not git("status", "--porcelain", cwd=work).stdout.strip():
+            return False
+        git("add", "-A", cwd=work)
+        git("commit", "--quiet", "-m", message, cwd=work)
+        publish(work, start.split("/", 1)[-1])
+    pull()
+    return True
+
+
+def rename(iri: str, name: str) -> bool:
+    """Give a thing in the business's knowledge a new name. Its id stays, so everything said about it does."""
+    import pyoxigraph as ox
+    from .ontology import NS
+    label = ox.NamedNode(NS["rdfs"] + "label")
+    return rewrite(lambda had: [ox.Triple(t.subject, label, ox.Literal(name)) if t.subject.value == iri and t.predicate == label else t
+                                for t in had], f"Rename to {name}")
+
+
+def retract(triples, message: str) -> bool:
+    """Take facts that are no longer true out of the business's knowledge; git keeps the history."""
+    gone = set(triples)
+    return rewrite(lambda had: [t for t in had if t not in gone], message)
+
+
+def without(triples, iris: set[str]) -> list:
+    """The triples with nothing about these things, nor the nameless parts only they had, nor a link to them."""
+    import pyoxigraph as ox
+    triples, gone = list(triples), {ox.NamedNode(i) for i in iris}
+    grew = True
+    while grew:
+        more = {t.object for t in triples if t.subject in gone and isinstance(t.object, ox.BlankNode)} - gone
+        gone |= more
+        grew = bool(more)
+    return [t for t in triples if t.subject not in gone and t.object not in gone]
+
+
+def forget(iris: set[str], message: str) -> bool:
+    """Take things out of the business's knowledge altogether; git keeps the history."""
+    return rewrite(lambda had: without(had, iris), message)
+
+
+def push(work: Path, branch: str, target: str, title: str, body: str) -> str:
+    """Push the branch and open its merge request: by push options on GitLab, with gh on GitHub; the request's link."""
+    origin = git("remote", "get-url", "origin", cwd=work).stdout.strip()
+    if "github.com" in origin:
+        git("push", "--quiet", "origin", f"HEAD:refs/heads/{branch}", cwd=work, timeout=120)
+        done = subprocess.run(["gh", "pr", "create", "--head", branch, "--base", target, "--title", title, "--body", body],
+                              cwd=work, capture_output=True, text=True, timeout=120)
+        return done.stdout.strip() if done.returncode == 0 else ""
+    if origin.startswith(("/", "file:", ".")) or "://" not in origin and "@" not in origin:  # a local repository
+        git("push", "--quiet", "origin", f"HEAD:refs/heads/{branch}", cwd=work, timeout=120)
+        return ""
+    options = ["merge_request.create", f"merge_request.target={target}", f"merge_request.title={title}",
+               f"merge_request.description={body}", "merge_request.remove_source_branch"]
+    done = git("push", *[a for o in options for a in ("-o", o)], "origin", f"HEAD:refs/heads/{branch}", cwd=work, timeout=120)
+    found = re.search(r"https?://\S+/-/merge_requests/\d+", done.stderr + done.stdout)
+    return found[0] if found else ""
+
+
+def turtle(triples) -> bytes:
+    import pyoxigraph as ox
+    from .ontology import NS
+    return ox.serialize(sorted(triples, key=str), format=ox.RdfFormat.TURTLE,
+                        prefixes={k: v for k, v in NS.items() if k != "g"})
+
+
+def drop(thing: str) -> str:
+    """Drop everything held about a thing, so it is not shared."""
+    from .ontology import NS, Ontology
+    iri = NS["id"] + thing[3:] if thing.startswith("id:") else thing
+    o = Ontology()
+    held = [n for n in o.graph_names() if n.startswith((HELD, RAISED))]
+    o.update(" ;\n".join(f"DELETE WHERE {{ GRAPH g:{n} {{ <{iri}> ?p ?o }} }}" for n in held) or "DELETE WHERE { ?s ?p ?o FILTER(false) }",
+             graphs=set(held))
+    o.save(f"Dropped held facts about {thing}")
+    return f"Dropped what was held about {thing}."
+
+
+def refresh_shared(o, name: str) -> str:
+    """After a run changed a shared graph in this process (a journeys run's visits, say), a maintainer's install pushes
+    the whole graph as it now stands; elsewhere the new facts stay held here, as any fact for a shared graph does."""
+    import pyoxigraph as ox
+    from .ontology import graph
+    g = graph(name)
+    if g not in o.shared and not (joined() and maintainer()):
+        return ""
+    if not maintainer():
+        return f"The {name} graph is the organisation's: this install keeps the run's new facts held."
+    triples = {ox.Triple(q.subject, q.predicate, q.object) for gr in (g, graph(HELD + name))
+               for q in o.store.quads_for_pattern(None, None, None, gr)}
+    if not triples:
+        return f"The {name} graph would be empty, so it is left as it is."
+    note = replace(name, turtle(triples).decode())
+    o.update(f"DROP SILENT GRAPH g:{HELD}{name}", graphs={HELD + name})
+    o.save(f"Shared the {name} graph from this run")
+    return note
+
+
+# ----- for the repository's maintainers and its CI -----
+
+def write_files(to: Path, name: str, triples: list, folder: bool):
+    """A graph as the repository's files: graphs/<graph>.ttl, or one file per thing."""
+    path = to / "graphs"
+    for part, ts in (by_thing(triples) if folder else {"": triples}).items():
+        file = path / name / f"{part}.ttl" if folder else path / f"{name}.ttl"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(turtle(ts))
+
+
+def export(names: list[str], to: Path, folder: bool = False) -> list[str]:
+    """Write graphs from this install as the repository's files: graphs/<graph>.ttl, or one file per thing."""
+    import pyoxigraph as ox
+    from .ontology import Ontology, graph
+    o, written = Ontology(), []
+    for name in names:
+        ts = [ox.Triple(q.subject, q.predicate, q.object) for q in o.store.quads_for_pattern(None, None, None, graph(name))]
+        if not ts:
+            raise SystemExit(f"This install has no {name} graph.")
+        refused = [f"the {name} graph is this install's own"] if personal(name) else problems(ts, set())
+        if refused:
+            raise SystemExit("Not exported, because some facts are personal or secret:\n- " + "\n- ".join(refused))
+        write_files(to, name, ts, folder)
+        written.append(f"{name}: {len(ts)} facts")
+    return written
+
+
+def check() -> int:
+    """The repository's own check, for its CI: every file parses, fits the shapes, and holds nothing personal or secret."""
+    import pyoxigraph as ox
+    from .ontology import Ontology, graph
+    o = Ontology()  # loading parses every file
+    ok, report = o.validate()
+    found = [] if ok else [report[:4000]]
+    shared = [ox.Triple(q.subject, q.predicate, q.object) for g in files() for q in o.store.quads_for_pattern(None, None, None, graph(g))]
+    found += problems(shared, set())
+    print("\n".join(found) if found else f"Shared knowledge is valid: {len(files())} graphs, {len(shared)} facts.")
+    return 1 if found else 0
+
+
+def status() -> str:
+    from .ontology import DATA, Ontology, graph
+    if not joined():
+        return "This install reads no shared knowledge. `midway org join <repository>` joins one; `midway org start` starts one."
+    o = Ontology()
+    head = git("log", "-1", "--format=%h %cs", check=False).stdout.strip()
+    place = (f"{remote()}, synced {settings().get('org', {}).get('synced', 'never')}" if remote()
+             else "on this machine only: `midway org publish <repository>` puts it where colleagues can join it")
+    lines = [f"Personal knowledge: {DATA} (this install only).",
+             f"Business knowledge: {ORG} at {head or 'its start'}, {place}.",
+             "Graphs: " + ", ".join(f"{g} ({len(p)} file{'s' * (len(p) != 1)})" for g, p in files().items())]
+    for prefix, what in ((HELD, "Held, not yet shared"), (RAISED, "In review")):
+        counts = {n[len(prefix):]: len(list(o.store.quads_for_pattern(None, None, None, graph(n))))
+                  for n in o.graph_names() if n.startswith(prefix)}
+        if any(counts.values()):
+            lines.append(f"{what}: " + ", ".join(f"{g} {c} facts" for g, c in counts.items() if c))
+    recent = (json.loads(PROPOSALS.read_text()) if PROPOSALS.exists() else [])[-5:]
+    if recent:
+        lines.append("Shared lately:")
+        lines += [f"- {p['at'][:10]} {p['title']}: {p['url'] or p['branch']}" for p in recent]
+    return "\n".join(lines)

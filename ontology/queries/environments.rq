@@ -1,0 +1,6 @@
+# Environments, their tier and address
+SELECT ?environment ?name ?tier ?url WHERE {
+  ?environment a mw:Environment ; rdfs:label ?name .
+  OPTIONAL { ?environment mw:tier ?tier } OPTIONAL { ?environment mw:url ?url }
+  FILTER NOT EXISTS { ?environment mw:retired true }
+} ORDER BY ?tier ?name

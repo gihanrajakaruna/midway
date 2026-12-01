@@ -1,0 +1,198 @@
+@prefix mw:      <urn:midway:> .
+@prefix owl:     <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:     <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:    <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:     <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos:    <http://www.w3.org/2004/02/skos/core#> .
+@prefix prov:    <http://www.w3.org/ns/prov#> .
+@prefix org:     <http://www.w3.org/ns/org#> .
+@prefix foaf:    <http://xmlns.com/foaf/0.1/> .
+@prefix doap:    <http://usefulinc.com/ns/doap#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+
+# Midway's ontology: what an organisation is made of, how its work is delivered and tested,
+# and what it has learnt. It knows no organisation; each install fills it with facts.
+# Built on W3C ORG, FOAF, PROV-O, SKOS, DOAP and Dublin Core.
+
+<urn:midway:ontology> a owl:Ontology ;
+    rdfs:label "Midway" ;
+    owl:versionInfo "0.2" ;
+    rdfs:comment "Organisation, delivery, product, access and knowledge, for an orchestrator working for a principal." .
+
+# ---------- Organisation ----------
+
+mw:Person a owl:Class ; rdfs:subClassOf foaf:Person, prov:Person ; rdfs:label "Person" .
+mw:Organisation a owl:Class ; rdfs:subClassOf org:FormalOrganization ; rdfs:label "Organisation" .
+mw:Team a owl:Class ; rdfs:subClassOf org:OrganizationalUnit ; rdfs:label "Team" ;
+    rdfs:comment "A team, group, branch or other unit of an organisation." .
+mw:Orchestrator a owl:Class ; rdfs:subClassOf prov:SoftwareAgent ; rdfs:label "Orchestrator" ;
+    rdfs:comment "The AI representative that takes the principal's requests and gets them done." .
+mw:Installation a owl:Class ; rdfs:label "Installation" ;
+    rdfs:comment "One install of Midway: whom it works for, who does the work, and for which organisation." .
+mw:Responsibility a owl:Class ; rdfs:label "Responsibility" ;
+    rdfs:comment "An area of work someone answers for, such as on-call or releases; linked from the person by mw:responsibleFor." .
+
+mw:principal a owl:ObjectProperty, owl:FunctionalProperty ; rdfs:domain mw:Installation ; rdfs:range mw:Person ; rdfs:label "principal" .
+mw:orchestrator a owl:ObjectProperty, owl:FunctionalProperty ; rdfs:domain mw:Installation ; rdfs:range mw:Orchestrator ; rdfs:label "orchestrator" .
+mw:organisation a owl:ObjectProperty ; rdfs:domain mw:Installation ; rdfs:range mw:Organisation ; rdfs:label "organisation" .
+mw:represents a owl:ObjectProperty ; rdfs:subPropertyOf prov:actedOnBehalfOf ; rdfs:domain mw:Orchestrator ; rdfs:range mw:Person ; rdfs:label "represents" .
+
+mw:memberOf a owl:ObjectProperty ; rdfs:subPropertyOf org:memberOf ; rdfs:domain mw:Person ; rdfs:label "member of" .
+mw:worksFor a owl:ObjectProperty ; rdfs:subPropertyOf mw:memberOf ; rdfs:range mw:Organisation ; rdfs:label "works for" .
+mw:leads a owl:ObjectProperty ; rdfs:subPropertyOf org:headOf, mw:memberOf ; rdfs:domain mw:Person ; rdfs:range mw:Team ; rdfs:label "leads" .
+mw:reportsTo a owl:ObjectProperty ; rdfs:subPropertyOf org:reportsTo, mw:inReportingLineOf ; rdfs:domain mw:Person ; rdfs:range mw:Person ; rdfs:label "reports to" .
+mw:manages a owl:ObjectProperty ; owl:inverseOf mw:reportsTo ; rdfs:label "manages" .
+mw:inReportingLineOf a owl:ObjectProperty, owl:TransitiveProperty ; rdfs:label "in the reporting line of" .
+mw:worksWith a owl:ObjectProperty, owl:SymmetricProperty ; rdfs:domain mw:Person ; rdfs:range mw:Person ; rdfs:label "works with" .
+mw:responsibleFor a owl:ObjectProperty ; rdfs:domain mw:Person ; rdfs:label "responsible for" ;
+    rdfs:comment "A responsibility, system or other thing the person answers for. A thing's own mw:owner says who owns it." .
+mw:partOf a owl:ObjectProperty, owl:TransitiveProperty ; rdfs:subPropertyOf dcterms:isPartOf ; rdfs:label "part of" .
+mw:jobTitle a owl:DatatypeProperty ; rdfs:domain mw:Person ; rdfs:range xsd:string ; rdfs:label "job title" .
+mw:pronouns a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "pronouns" .
+mw:email a owl:DatatypeProperty ; rdfs:subPropertyOf foaf:mbox ; rdfs:range xsd:string ; rdfs:label "email" .
+mw:timezone a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "time zone" .
+
+# ---------- Delivery ----------
+
+mw:Project a owl:Class ; rdfs:subClassOf doap:Project ; rdfs:label "Project" .
+mw:System a owl:Class ; rdfs:label "System" ; rdfs:comment "A software product or application." .
+mw:Repository a owl:Class ; rdfs:subClassOf doap:Repository ; rdfs:label "Repository" .
+mw:Environment a owl:Class ; rdfs:label "Environment" ; rdfs:comment "Where code runs, such as dev, test or production." .
+mw:Tool a owl:Class ; rdfs:label "Tool" ; rdfs:comment "An instance of an external tool the organisation uses, such as its code host." .
+mw:Binding a owl:Class ; rdfs:label "Binding" ; rdfs:comment "One way to reach a tool: an MCP server, a command-line tool, an API or its web console." .
+mw:Capability a owl:Class ; rdfs:subClassOf skos:Concept ; rdfs:label "Capability" ; rdfs:comment "A kind of job a tool does." .
+
+mw:CodeHost a mw:Capability ; rdfs:label "code host" .
+mw:Tracker a mw:Capability ; rdfs:label "tracker" .
+mw:Wiki a mw:Capability ; rdfs:label "wiki" .
+mw:ChangeManagement a mw:Capability ; rdfs:label "change management" ; rdfs:comment "Where change records are raised and approved before a release; Midway shows and closes one through its binding's show and close operations." .
+mw:FeatureFlags a mw:Capability ; rdfs:label "feature flags" .
+mw:Observability a mw:Capability ; rdfs:label "observability" .
+mw:Deploy a mw:Capability ; rdfs:label "deploy" .
+mw:Secrets a mw:Capability ; rdfs:label "secrets" .
+mw:SharedSecrets a mw:Capability ; rdfs:label "shared secrets" ; rdfs:comment "The organisation's shared store that installs copy secrets from into their own keychain, through its binding's list, read and write operations." .
+mw:Browser a mw:Capability ; rdfs:label "browser" .
+mw:Chat a mw:Capability ; rdfs:label "chat" .
+mw:Mail a mw:Capability ; rdfs:label "mail" .
+mw:Calendar a mw:Capability ; rdfs:label "calendar" .
+mw:Files a mw:Capability ; rdfs:label "files" .
+mw:Directory a mw:Capability ; rdfs:label "people directory" .
+mw:Cloud a mw:Capability ; rdfs:label "cloud" .
+mw:Database a mw:Capability ; rdfs:label "database" .
+mw:Identity a mw:Capability ; rdfs:label "sign-in" ; rdfs:comment "Where an application's users sign in, and their accounts." .
+mw:SecurityScanning a mw:Capability ; rdfs:label "security scanning" ; rdfs:comment "Finds vulnerable dependencies, leaked secrets and unsafe code." .
+
+mw:inProject a owl:ObjectProperty ; rdfs:range mw:Project ; rdfs:label "in project" .
+mw:hasRepository a owl:ObjectProperty ; rdfs:domain mw:System ; rdfs:range mw:Repository ; rdfs:label "has repository" .
+mw:deploysTo a owl:ObjectProperty ; rdfs:domain mw:Repository ; rdfs:range mw:Environment ; rdfs:label "deploys to" .
+mw:dependsOn a owl:ObjectProperty ; rdfs:label "depends on" .
+mw:deployOrder a owl:DatatypeProperty ; rdfs:domain mw:Repository ; rdfs:range xsd:integer ; rdfs:label "deploy order" .
+mw:worksOn a owl:ObjectProperty ; rdfs:domain mw:Person ; rdfs:range mw:System ; rdfs:label "works on" .
+mw:usesTool a owl:ObjectProperty ; rdfs:range mw:Tool ; rdfs:label "uses tool" .
+mw:provides a owl:ObjectProperty ; rdfs:domain mw:Tool ; rdfs:range mw:Capability ; rdfs:label "provides" .
+mw:reachedBy a owl:ObjectProperty ; rdfs:domain mw:Tool ; rdfs:range mw:Binding ; rdfs:label "reached by" .
+mw:forEnvironment a owl:ObjectProperty ; rdfs:range mw:Environment ; rdfs:label "for environment" .
+
+mw:tier a owl:DatatypeProperty ; rdfs:domain mw:Environment ; rdfs:range xsd:string ; rdfs:label "tier" .
+mw:url a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "URL" .
+mw:path a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "path" ; rdfs:comment "Where it lives: a code-host path, a folder or a file." .
+mw:checkout a owl:DatatypeProperty ; rdfs:domain mw:Repository ; rdfs:range xsd:string ; rdfs:label "local checkout" .
+mw:defaultBranch a owl:DatatypeProperty ; rdfs:domain mw:Repository ; rdfs:range xsd:string ; rdfs:label "default branch" .
+mw:role a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "role" ; rdfs:comment "What a repository is, such as service, library or front end." .
+mw:stack a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "stack" .
+mw:howReleased a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "how released" .
+mw:provider a owl:DatatypeProperty ; rdfs:domain mw:Tool ; rdfs:range xsd:string ; rdfs:label "provider" ; rdfs:comment "Which product it is, such as gitlab, github or jira." .
+mw:mode a owl:DatatypeProperty ; rdfs:domain mw:Binding ; rdfs:range xsd:string ; rdfs:label "mode" ; rdfs:comment "mcp, cli, api or browser (a web console the orchestrator drives)." .
+mw:priority a owl:DatatypeProperty ; rdfs:domain mw:Binding ; rdfs:range xsd:integer ; rdfs:label "priority" ;
+    rdfs:comment "Which binding to use first, lowest first; without one, MCP comes before the command line, an API and a web console." .
+mw:mcpServer a owl:DatatypeProperty ; rdfs:domain mw:Binding ; rdfs:range xsd:string ; rdfs:label "MCP server" .
+mw:command a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "command" .
+mw:baseUrl a owl:DatatypeProperty ; rdfs:domain mw:Binding ; rdfs:range xsd:string ; rdfs:label "base URL" ; rdfs:comment "An API's base URL, or an MCP connector's endpoint." .
+mw:header a owl:DatatypeProperty ; rdfs:domain mw:Binding ; rdfs:range xsd:string ; rdfs:label "header" ;
+    rdfs:comment "A request header a connector needs, as 'Name: value'; a secret is written ${NAME} and read from the environment." .
+mw:env a owl:DatatypeProperty ; rdfs:domain mw:Binding ; rdfs:range xsd:string ; rdfs:label "setting" ;
+    rdfs:comment "NAME=value, an environment setting a local connector runs with; never a secret." .
+mw:secretEnv a owl:DatatypeProperty ; rdfs:domain mw:Binding ; rdfs:range xsd:string ; rdfs:label "secret setting" ;
+    rdfs:comment "NAME=SECRET, a setting filled from the keychain (or the environment) when the connector starts; the value is never stored or printed." .
+mw:operation a owl:DatatypeProperty ; rdfs:domain mw:Binding ; rdfs:range xsd:string ; rdfs:label "operation" ;
+    rdfs:comment "NAME=command, an action Midway runs through this binding in the shell: {placeholders} are filled and quoted, a secret value comes on stdin. Shared secrets use list, read, write and check; change management uses show and close." .
+mw:tokenName a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "token name" ; rdfs:comment "The name of the secret or variable that holds the token, never its value." .
+mw:account a owl:DatatypeProperty ; rdfs:domain mw:Binding ; rdfs:range xsd:string ; rdfs:label "account" ;
+    rdfs:comment "The account a binding acts as, such as a review bot; its token is named by mw:tokenName." .
+
+mw:ExternalId a owl:Class ; rdfs:label "External identifier" ; rdfs:comment "How another tool names this thing." .
+mw:identifiedBy a owl:ObjectProperty ; rdfs:range mw:ExternalId ; rdfs:label "identified by" .
+mw:scheme a owl:DatatypeProperty ; rdfs:domain mw:ExternalId ; rdfs:range xsd:string ; rdfs:label "scheme" .
+mw:value a owl:DatatypeProperty ; rdfs:domain mw:ExternalId ; rdfs:range xsd:string ; rdfs:label "value" .
+
+# ---------- Product ----------
+
+mw:Domain a owl:Class ; rdfs:subClassOf skos:Concept ; rdfs:label "Domain" ; rdfs:comment "An area of the business, such as billing; what a journey covers (mw:covers)." .
+mw:BusinessCapability a owl:Class ; rdfs:subClassOf skos:Concept ; rdfs:label "Business capability" ; rdfs:comment "Something the business can do for its customers, such as take a payment; what a journey covers (mw:covers)." .
+mw:Feature a owl:Class ; rdfs:subClassOf skos:Concept ; rdfs:label "Feature" .
+mw:Screen a owl:Class ; rdfs:label "Screen" ; rdfs:comment "A page or view in an application." .
+mw:Journey a owl:Class ; rdfs:label "Journey" ; rdfs:comment "What a user is trying to get done, across whatever screens it takes." .
+mw:JourneySuite a owl:Class ; rdfs:label "Journey suite" ; rdfs:comment "The end-to-end tests that run journeys, and how to run them as a persona." .
+
+mw:inSystem a owl:ObjectProperty ; rdfs:range mw:System ; rdfs:label "in system" ; rdfs:comment "The application a screen belongs to, or a journey uses." .
+mw:builtFrom a owl:ObjectProperty ; rdfs:domain mw:Screen ; rdfs:range mw:Repository ; rdfs:label "built from" .
+mw:visits a owl:ObjectProperty ; rdfs:domain mw:Journey ; rdfs:range mw:Screen ; rdfs:label "visits" .
+mw:covers a owl:ObjectProperty ; rdfs:domain mw:Journey ; rdfs:range skos:Concept ; rdfs:label "covers" .
+mw:testedBy a owl:ObjectProperty ; rdfs:domain mw:Journey ; rdfs:range mw:JourneySuite ; rdfs:label "tested by" .
+mw:code a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "code" ; rdfs:comment "A short reference, such as J02." .
+mw:goal a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "goal" .
+mw:tag a owl:DatatypeProperty ; rdfs:domain mw:Journey ; rdfs:range xsd:string ; rdfs:label "tag" ; rdfs:comment "Selects this journey in its suite." .
+mw:walkCommand a owl:DatatypeProperty ; rdfs:domain mw:JourneySuite ; rdfs:range xsd:string ; rdfs:label "walk command" ;
+    rdfs:comment "Runs the suite's read-only application walk as the signed-in persona, reporting each screen it opened in a walk attachment." .
+mw:reaches a owl:ObjectProperty ; rdfs:domain mw:Persona ; rdfs:range mw:Screen ; rdfs:label "reaches" ;
+    rdfs:comment "The persona's latest application walk opened this screen without being refused." .
+mw:refusedOn a owl:ObjectProperty ; rdfs:domain mw:Persona ; rdfs:range mw:Screen ; rdfs:label "refused on" ;
+    rdfs:comment "The persona's latest application walk was refused on this screen: a permission message, or the screen's own calls answering 401 or 403." .
+mw:signInCommand a owl:DatatypeProperty ; rdfs:domain mw:JourneySuite ; rdfs:range xsd:string ; rdfs:label "sign-in command" .
+mw:usernameVar a owl:DatatypeProperty ; rdfs:domain mw:JourneySuite ; rdfs:range xsd:string ; rdfs:label "username variable" .
+mw:passwordVar a owl:DatatypeProperty ; rdfs:domain mw:JourneySuite ; rdfs:range xsd:string ; rdfs:label "password variable" .
+mw:environmentVar a owl:DatatypeProperty ; rdfs:domain mw:JourneySuite ; rdfs:range xsd:string ; rdfs:label "environment variable" .
+mw:knownFailing a owl:DatatypeProperty ; rdfs:domain mw:Journey ; rdfs:range xsd:string ; rdfs:label "known failing" ;
+    rdfs:comment "Why the journey already fails, where and since when, for reasons outside any change in flight; such a failure is reported but not counted against a change." .
+mw:checksRefusal a owl:DatatypeProperty ; rdfs:domain mw:JourneySuite ; rdfs:range xsd:boolean ; rdfs:label "checks refusal" ;
+    rdfs:comment "The suite proves a refusal: the journeys named in MIDWAY_REFUSED pass only when the persona is refused." .
+
+# ---------- Access ----------
+
+mw:Persona a owl:Class ; rdfs:label "Persona" ; rdfs:comment "A role every change is tested as." .
+mw:TestAccount a owl:Class ; rdfs:label "Test account" ; rdfs:comment "A persona's sign-in on one environment. Its password is in the keychain, never here." .
+
+mw:inUnit a owl:ObjectProperty ; rdfs:domain mw:Persona ; rdfs:label "in unit" .
+mw:hasAccount a owl:ObjectProperty ; rdfs:domain mw:Persona ; rdfs:range mw:TestAccount ; rdfs:label "has account" .
+mw:mayRun a owl:ObjectProperty ; rdfs:domain mw:Persona ; rdfs:range mw:Journey ; rdfs:label "may run" .
+mw:mustBeRefused a owl:ObjectProperty ; rdfs:domain mw:Persona ; rdfs:range mw:Journey ; rdfs:label "must be refused" .
+mw:access a owl:DatatypeProperty ; rdfs:domain mw:Persona ; rdfs:range xsd:string ; rdfs:label "access" ; rdfs:comment "What the persona may see and do, in the organisation's words." .
+mw:username a owl:DatatypeProperty ; rdfs:domain mw:TestAccount ; rdfs:range xsd:string ; rdfs:label "username" .
+mw:secretRef a owl:DatatypeProperty ; rdfs:domain mw:TestAccount ; rdfs:range xsd:string ; rdfs:label "secret reference" ; rdfs:comment "The keychain entry that holds the password." .
+mw:approvedForProduction a owl:DatatypeProperty ; rdfs:domain mw:TestAccount ; rdfs:range xsd:boolean ; rdfs:label "approved for production" .
+
+# ---------- Knowledge ----------
+
+mw:Rule a owl:Class ; rdfs:label "Rule" ; rdfs:comment "How something is done here, or a lesson that changes what is done." .
+mw:Policy a owl:Class ; rdfs:subClassOf mw:Rule ; rdfs:label "Policy" ; rdfs:comment "Who may do what, and what must happen." .
+mw:Lesson a owl:Class ; rdfs:subClassOf mw:Rule ; rdfs:label "Lesson" ; rdfs:comment "Something learnt from work that changes what is done next time." .
+mw:Convention a owl:Class ; rdfs:subClassOf mw:Rule ; rdfs:label "Convention" .
+mw:Procedure a owl:Class ; rdfs:subClassOf mw:Rule ; rdfs:label "Procedure" ; rdfs:comment "How to do a task, step by step or as a command." .
+mw:ApprovalPolicy a owl:Class ; rdfs:subClassOf mw:Policy ; rdfs:label "Approval policy" .
+mw:RiskTier a owl:Class ; rdfs:subClassOf mw:Policy ; rdfs:label "Risk tier" .
+mw:QualityCheck a owl:Class ; rdfs:subClassOf mw:Policy ; rdfs:label "Quality check" ; rdfs:comment "A check that must pass before a change is approved." .
+mw:RollbackStep a owl:Class ; rdfs:subClassOf mw:Policy ; rdfs:label "Rollback step" .
+mw:MonitoringRule a owl:Class ; rdfs:subClassOf mw:Policy ; rdfs:label "Monitoring rule" .
+mw:Document a owl:Class ; rdfs:subClassOf foaf:Document ; rdfs:label "Document" ; rdfs:comment "A wiki page or other written source." .
+
+mw:statement a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "statement" .
+mw:appliesTo a owl:ObjectProperty ; rdfs:domain mw:Rule ; rdfs:label "applies to" .
+mw:appliesAt a owl:DatatypeProperty ; rdfs:domain mw:Rule ; rdfs:range xsd:string ; rdfs:label "applies at" ; rdfs:comment "The stage of work it matters in." .
+mw:area a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "area" .
+mw:documentedIn a owl:ObjectProperty ; rdfs:range mw:Document ; rdfs:label "documented in" .
+mw:supersedes a owl:ObjectProperty ; rdfs:label "supersedes" .
+mw:owner a owl:ObjectProperty ; rdfs:label "owner" .
+mw:approvedBy a owl:ObjectProperty ; rdfs:label "approved by" .
+mw:evidence a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "evidence" ; rdfs:comment "Where and when it was observed or said, in words; a source with an address is prov:wasDerivedFrom instead." .
+dcterms:created rdfs:label "created" ; rdfs:comment "The date a rule was first written down (xsd:date); `midway know add` sets it on a new rule." .
+mw:retired a owl:DatatypeProperty ; rdfs:range xsd:boolean ; rdfs:label "retired" .

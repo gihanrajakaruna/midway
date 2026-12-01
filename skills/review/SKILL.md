@@ -1,0 +1,34 @@
+---
+name: review
+description: Review a colleague's change against the ticket it is for, check every acceptance criterion and give one verdict; use when asked to review someone else's review request. Read-only unless the principal says to post.
+---
+
+# Review a colleague's change
+
+Read-only: no branch or edit of your own, and post nothing unless the principal says so. Approve only when your brief names you as a review account under the `mw:ApprovalPolicy` rules, and then only with `midway approve <project> <iid> --as <account> --sha <head>`, on the head you reviewed.
+
+## 1. The change and its ticket
+- Read the change through `midway tool code host`: its diff, head commit, state (draft, open, merged or closed) and threads.
+- Find the ticket: keys given with the request, then the title, branch name, description and commits. A key counts only when it resolves in the tracker (`midway tool tracker`). None, or the sources disagree: ask the principal once. No ticket at all: stop, since this review is against a ticket.
+- Read each ticket with its comments. Number the acceptance criteria `AC1`, `AC2`...; a later comment that changes a criterion changes what the diff owes. No criteria: derive them, mark each one derived, and say so.
+- Leave out lock files, generated code, snapshots and binaries, and list them as not reviewed.
+
+## 2. Reviewers
+- Export the code as it was before the change (the target branch at the merge base) to a scratch folder, and remove it at the end. Never check the change out in a shared checkout.
+- Dispatch the lenses in [../deliver/lenses.md](../deliver/lenses.md) as the deliver skill does: a fresh `midway:reviewer` per lens, all in one message. Each gets the diff, the tickets' words and numbered criteria, the before snapshot and the lens file's full path. Never the review request, author, description, commits or threads: they are the author's case and others' conclusions. Say a person or an AI may have written it.
+- Confirm every finding yourself against the code; drop what does not hold and say why. A lens that fails twice makes the verdict Review incomplete.
+
+## 3. Criteria and existing threads
+- Each criterion gets one status from your own reading: Met (`path:line` and its test, or "no test"), Partly met, Not met, Can't tell (with what would settle it) or Out of scope (the ticket, a comment or a sibling change takes it out).
+- A finding where an open thread already says it is "already raised", with the thread's link: in the verdict, never posted again.
+
+## 4. Verdict
+The first that applies: Review incomplete; Doesn't meet the ticket (any Not met); Needs changes (any confirmed blocker or major, or Partly met); Check before approving (some Can't tell); Ready to approve. Minor findings are listed and do not change it.
+
+Report the change's full link and state, the head commit reviewed, the tickets, the criteria table, the findings by severity (how each fails and a suggested fix), the already-raised ones, and what to do next. Ready to approve is advice: the approval is the principal's.
+
+## 5. Learn
+Before the report, ask what the review taught that passes the knowledge bar (the knowledge skill): a convention the change broke that the ontology does not hold, or a fact that was wrong. Add it to `lessons`, never anything personal or tied to this one change, and name the merge request it raised in the report.
+
+## 6. Posting, only on the principal's yes
+Ask once whether to post the findings not already raised as threads, as the principal. If the head has moved since the review, post nothing and review again. One finding per thread, anchored to its line; then read the threads back to confirm each one landed.

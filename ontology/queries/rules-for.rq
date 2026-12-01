@@ -1,0 +1,12 @@
+# Live rules, personal and business, that apply to, or mention, $text (pass text=...)
+SELECT DISTINCT ?rule ?kind ?scope ?statement ?evidence WHERE {
+  ?rule a ?kind ; mw:statement ?statement . ?kind rdfs:subClassOf* mw:Rule .
+  FILTER NOT EXISTS { ?rule a ?narrower . ?narrower rdfs:subClassOf ?kind . FILTER(?narrower != ?kind) }
+  OPTIONAL { ?rule mw:evidence ?evidence }
+  OPTIONAL { ?rule mw:appliesTo ?target . ?target rdfs:label ?targetLabel }
+  OPTIONAL { ?rule rdfs:label ?ruleLabel }
+  OPTIONAL { ?rule mw:appliesAt ?stage }
+  FILTER(LCASE(COALESCE(?stage, "")) = LCASE($text) || CONTAINS(LCASE(CONCAT(?statement, " ", COALESCE(?targetLabel, ""), " ", COALESCE(?ruleLabel, ""))), LCASE($text)))
+  BIND(IF(EXISTS { GRAPH g:principal { ?rule mw:statement ?ps } } || EXISTS { GRAPH g:install { ?rule mw:statement ?is } }, "personal", "business") AS ?scope)
+  FILTER NOT EXISTS { ?rule mw:retired true }
+} ORDER BY ?scope ?kind ?rule LIMIT 150

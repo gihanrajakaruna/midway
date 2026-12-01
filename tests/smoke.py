@@ -1,0 +1,221 @@
+"""Smoke tests: run `bin/midway` against a throwaway Midway home and check what it refuses, keeps and prints.
+
+    python3 tests/smoke.py          # every test
+    python3 tests/smoke.py -k tools # those whose name mentions tools
+
+Each test gets its own MIDWAY_HOME and MIDWAY_ORG in a temporary folder, so the real install is never touched.
+Standard library only; bin/midway brings its own dependencies through uv.
+"""
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+MIDWAY = Path(__file__).resolve().parents[1] / "bin" / "midway"
+
+INSTALL = """
+id:installation-this a mw:Installation ; mw:principal id:person-sam-taylor ; mw:orchestrator id:orchestrator-alex ;
+    mw:organisation id:organisation-this .
+id:orchestrator-alex a mw:Orchestrator ; rdfs:label "Alex" ; mw:pronouns "they/them" ; mw:represents id:person-sam-taylor .
+id:person-sam-taylor a mw:Person ; rdfs:label "Sam Taylor" ; foaf:nick "Sam" ; mw:worksFor id:organisation-this .
+id:organisation-this a mw:Organisation ; rdfs:label "Example Org" .
+"""
+
+
+class Midway(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        home = Path(self.tmp.name) / "home"
+        self.env = {**os.environ, "MIDWAY_HOME": str(home), "MIDWAY_ORG": str(home / "org"),
+                    "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",
+                    "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com"}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def midway(self, *args, stdin: str = "", ok: bool = True) -> str:
+        done = subprocess.run([str(MIDWAY), *args], input=stdin, capture_output=True, text=True, env=self.env, timeout=300)
+        out = done.stdout + done.stderr
+        if ok:
+            self.assertEqual(done.returncode, 0, out)
+        else:
+            self.assertNotEqual(done.returncode, 0, out)
+        return out
+
+    def add(self, turtle: str, graph: str = "lessons", ok: bool = True) -> str:
+        return self.midway("know", "add", "--graph", graph, stdin=turtle, ok=ok)
+
+    def rows(self, *args) -> list[dict]:
+        """A table the CLI printed, as rows."""
+        lines = self.midway(*args).splitlines()
+        if not lines or lines[0] == "(nothing)":
+            return []
+        head = lines[0]
+        starts = [i for i, ch in enumerate(head) if ch != " " and (i == 0 or head[i - 1] == " ")]
+        names = head.split()
+        return [{n: line[s:e].strip() for n, s, e in zip(names, starts, starts[1:] + [None])} for line in lines[1:]]
+
+    # ----- writes are checked -----
+
+    def test_a_rule_is_saved_dated_and_found(self):
+        self.add('id:lesson-one a mw:Lesson ; rdfs:label "One" ; mw:statement "Do one thing." ; mw:evidence "Seen in a test." .')
+        self.assertIn("Do one thing.", self.midway("know", "find", "one thing"))
+        dated = self.midway("know", "sparql", "ASK { id:lesson-one dcterms:created ?d FILTER(DATATYPE(?d) = xsd:date) }")
+        self.assertEqual(dated.strip(), "True")
+
+    def test_a_rule_without_a_source_is_refused(self):
+        self.assertIn("where it came from", self.add('id:rule-x a mw:Rule ; mw:statement "x" .', ok=False))
+
+    def test_a_link_to_an_unknown_thing_is_refused(self):
+        out = self.add('id:rule-x a mw:Rule ; mw:statement "x" ; mw:evidence "e" ; mw:appliesTo id:system-mistyped .', ok=False)
+        self.assertIn("does not know", out)
+
+    def test_a_link_to_a_schema_entry_is_accepted(self):
+        self.add('id:rule-x a mw:Rule ; mw:statement "x" ; mw:evidence "e" ; mw:appliesTo mw:Tracker .')
+
+    def test_retired_written_as_text_is_refused(self):
+        self.assertIn("true or false", self.add('id:rule-x a mw:Rule ; mw:statement "x" ; mw:evidence "e" ; mw:retired "true" .', ok=False))
+
+    def test_a_source_given_as_text_is_refused(self):
+        self.add('id:rule-x a mw:Rule ; mw:statement "x" ; prov:wasDerivedFrom "a chat" .', ok=False)
+
+    def test_an_environment_tier_is_one_of_the_known_ones(self):
+        self.add('id:environment-x a mw:Environment ; rdfs:label "X" ; mw:tier "prod" .', graph="code", ok=False)
+        self.add('id:environment-x a mw:Environment ; rdfs:label "X" ; mw:tier "production" .', graph="code")
+
+    # ----- retiring -----
+
+    def test_retire_drops_a_rule_from_the_queries(self):
+        self.add('id:lesson-old a mw:Lesson ; rdfs:label "Old" ; mw:statement "The old way." ; mw:evidence "e" .')
+        self.midway("know", "retire", "id:lesson-old")
+        self.assertNotIn("The old way.", self.midway("know", "run", "rules-for", "text=way"))
+
+    def test_retire_by_a_new_rule_supersedes_the_old(self):
+        self.add('id:lesson-old a mw:Lesson ; rdfs:label "Old" ; mw:statement "The old way." ; mw:evidence "e" .')
+        self.add('id:lesson-new a mw:Lesson ; rdfs:label "New" ; mw:statement "The new way." ; mw:evidence "e" .')
+        self.midway("know", "retire", "lesson-old", "--by", "id:lesson-new")
+        found = self.midway("know", "run", "rules-for", "text=way")
+        self.assertIn("The new way.", found)
+        self.assertNotIn("The old way.", found)
+        self.assertEqual(self.midway("know", "sparql", "ASK { id:lesson-new mw:supersedes id:lesson-old }").strip(), "True")
+
+    def test_retire_an_unknown_thing_is_refused(self):
+        self.assertIn("knows nothing", self.midway("know", "retire", "id:lesson-never", ok=False))
+
+    # ----- reasoning -----
+
+    def test_inference_follows_a_long_chain(self):
+        people = "".join(f'id:person-{i} a mw:Person ; rdfs:label "P{i}" .\n' for i in range(5))
+        # manages is the inverse of reportsTo, which is a sub-property of the transitive inReportingLineOf
+        links = "".join(f"id:person-{i} mw:manages id:person-{i + 1} .\n" for i in range(4))
+        self.add(people + links, graph="people")
+        self.assertEqual(self.midway("know", "sparql", "ASK { id:person-4 mw:inReportingLineOf id:person-0 }").strip(), "True")
+
+    # ----- tools -----
+
+    def test_mcp_comes_before_the_command_line_without_a_priority(self):
+        self.add("""
+            id:tool-tracker a mw:Tool ; rdfs:label "Tracker" ; mw:provides mw:Tracker ;
+                mw:reachedBy id:binding-a-cli, id:binding-z-mcp, id:binding-old-mcp .
+            id:binding-a-cli a mw:Binding ; rdfs:label "CLI" ; mw:mode "cli" ; mw:command "tracker" .
+            id:binding-z-mcp a mw:Binding ; rdfs:label "MCP" ; mw:mode "mcp" ; mw:mcpServer "tracker" .
+            id:binding-old-mcp a mw:Binding ; rdfs:label "Old" ; mw:mode "mcp" ; mw:mcpServer "old" ; mw:retired true .
+        """, graph="tools")
+        modes = [r["mode"] for r in self.rows("know", "run", "tools", "capability=tracker")]
+        self.assertEqual(modes, ["mcp", "cli"])
+
+    def test_a_stated_priority_wins(self):
+        self.add("""
+            id:tool-host a mw:Tool ; rdfs:label "Host" ; mw:provides mw:CodeHost ; mw:reachedBy id:binding-api, id:binding-mcp .
+            id:binding-api a mw:Binding ; rdfs:label "API" ; mw:mode "api" ; mw:priority 1 .
+            id:binding-mcp a mw:Binding ; rdfs:label "MCP" ; mw:mode "mcp" ; mw:mcpServer "host" ; mw:priority 2 .
+        """, graph="tools")
+        self.assertEqual([r["mode"] for r in self.rows("know", "run", "tools", "capability=code host")], ["api", "mcp"])
+
+    def test_a_retired_tool_is_not_offered(self):
+        self.add('id:tool-old a mw:Tool ; rdfs:label "Old" ; mw:provides mw:Wiki ; mw:retired true .', graph="tools")
+        self.assertEqual(self.rows("know", "run", "tools", "capability=wiki"), [])
+
+    # ----- queries and stats -----
+
+    def test_every_named_query_runs(self):
+        params = {"describe": "thing=x", "find": "text=x", "journeys-for-repo": "repo=x", "reporting-line": "name=x",
+                  "rules-for": "text=x", "tools": "capability=x"}
+        for query in (Path(__file__).resolve().parents[1] / "ontology" / "queries").glob("*.rq"):
+            with self.subTest(query=query.stem):
+                self.midway("know", "run", query.stem, *([params[query.stem]] if query.stem in params else []))
+
+    def test_gaps_names_a_repository_with_no_system(self):
+        self.add('id:repository-lonely a mw:Repository ; rdfs:label "lonely" .', graph="code")
+        gaps = self.rows("know", "run", "gaps")
+        self.assertIn(("repository serves no system", "lonely"), [(g["gap"], g["label"]) for g in gaps])
+
+    def test_stats_count_each_thing_once_and_leave_out_the_schema(self):
+        self.add('id:policy-one a mw:Policy ; rdfs:label "One" ; mw:statement "One." ; mw:evidence "e" .')
+        stats = {r["class"]: r["things"] for r in self.rows("know", "stats")}
+        self.assertEqual(stats, {"mw:Policy": "1"})
+
+    # ----- the session context and the business's knowledge -----
+
+    def test_context_fits_what_claude_code_keeps(self):
+        self.add(INSTALL, graph="install")
+        rules = "".join(f'id:convention-c{i} a mw:Convention ; rdfs:label "C{i}" ; mw:appliesTo id:person-sam-taylor ; '
+                        f'mw:appliesAt "always" ; mw:statement "{"Do this carefully. " * 20}" ; mw:evidence "e" .\n' for i in range(12))
+        self.add(rules, graph="principal")
+        out = self.midway("context")
+        self.assertIn("You are Alex", out)
+        self.assertLessEqual(len(out), 9500 + 1)
+
+    def test_a_business_fact_naming_the_principal_is_refused(self):
+        self.add(INSTALL, graph="install")
+        self.midway("org", "start", "--name", "Example Org")
+        refused = self.add('id:rule-x a mw:Rule ; mw:statement "x" ; mw:evidence "e" ; mw:appliesTo id:person-sam-taylor .',
+                           graph="interview", ok=False)
+        self.assertIn("personal", refused)
+        self.add('id:rule-y a mw:Rule ; mw:statement "y" ; mw:evidence "e" ; mw:appliesTo id:organisation-this .', graph="interview")
+        self.assertIn("valid", self.midway("org", "check"))
+
+    # ----- operations: any store or system, named by the ontology -----
+
+    def test_shared_secrets_come_from_the_operations_the_ontology_names(self):
+        store = Path(self.tmp.name) / "store"
+        store.mkdir()
+        (store / "DATABASE_PASSWORD").write_text("not-a-real-value\n")
+        self.add(f"""
+            id:tool-team-store a mw:Tool ; rdfs:label "Team store" ; mw:provides mw:SharedSecrets ; mw:reachedBy id:binding-team-store .
+            id:binding-team-store a mw:Binding ; rdfs:label "Team store CLI" ; mw:mode "cli" ; mw:command "ls" ;
+                mw:operation "list=ls {store}" , "read=cat {store}/{{name}}" , "write=cat > {store}/{{name}}" .
+        """, graph="tools")
+        out = self.midway("secret", "pull", "--dry-run")
+        self.assertIn("Team store shares: DATABASE_PASSWORD", out)
+        self.assertNotIn("not-a-real-value", out)
+
+    def test_no_shared_secrets_store_says_what_to_add(self):
+        self.assertIn("mw:operation", self.midway("secret", "pull", "--dry-run", ok=False))
+
+    def test_an_operation_is_name_equals_command(self):
+        out = self.add('id:binding-bad a mw:Binding ; rdfs:label "Bad" ; mw:mode "cli" ; mw:operation "read cat" .', graph="tools", ok=False)
+        self.assertIn("NAME=command", out)
+
+    def test_a_change_is_closed_through_the_system_the_ontology_names(self):
+        self.add("""
+            id:tool-changes a mw:Tool ; rdfs:label "Changes" ; mw:provides mw:ChangeManagement ; mw:reachedBy id:binding-changes .
+            id:binding-changes a mw:Binding ; rdfs:label "Changes CLI" ; mw:mode "cli" ;
+                mw:operation "show=echo record {id}" , "close=echo closed {id} as {status} because {reason}" .
+        """, graph="tools")
+        self.assertIn("record CHG-1", self.midway("change", "show", "CHG-1"))
+        self.assertIn("closed CHG-1; true as Failed because it broke",  # one quoted word each: the ; is never run
+                      self.midway("change", "close", "CHG-1; true", "--as", "Failed", "--reason", "it broke"))
+
+    # ----- the plugin's own folder holds nothing of an install's -----
+
+    def test_the_diagram_is_written_to_the_midway_home_only(self):
+        self.add(INSTALL, graph="install")
+        self.midway("diagram")
+        self.assertTrue((Path(self.env["MIDWAY_HOME"]) / "midway.html").is_file())
+        self.assertIn("never written into Midway's own folder", self.midway("diagram", "--out", str(MIDWAY.parents[1]), ok=False))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

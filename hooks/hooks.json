@@ -1,0 +1,27 @@
+{
+  "description": "Midway: every session starts with the orchestrator's guide, the ontology's summary and its open threads; a plugin command the principal types opens a thread in its memory.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/midway\" context",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/midway\" prompt-hook",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

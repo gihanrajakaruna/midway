@@ -1,0 +1,22 @@
+# What the ontology is missing: repositories with no system, systems with no repository, tools with no way to reach them, capabilities with no tool, and kinds of thing not recorded at all
+SELECT ?gap ?thing ?label WHERE {
+  {
+    ?thing a mw:Repository ; rdfs:label ?label . FILTER NOT EXISTS { ?thing mw:retired true }
+    FILTER NOT EXISTS { ?s mw:hasRepository ?thing } BIND("repository serves no system" AS ?gap)
+  } UNION {
+    ?thing a mw:System ; rdfs:label ?label . FILTER NOT EXISTS { ?thing mw:retired true }
+    FILTER NOT EXISTS { ?thing mw:hasRepository ?r FILTER NOT EXISTS { ?r mw:retired true } }
+    FILTER NOT EXISTS { ?part mw:partOf ?thing . ?part mw:hasRepository ?pr }
+    FILTER NOT EXISTS { ?thing mw:partOf ?whole . ?whole mw:hasRepository ?wr } BIND("system has no repository" AS ?gap)
+  } UNION {
+    ?thing a mw:Tool ; rdfs:label ?label . FILTER NOT EXISTS { ?thing mw:retired true }
+    FILTER NOT EXISTS { ?thing mw:reachedBy ?b FILTER NOT EXISTS { ?b mw:retired true } } BIND("tool has no way to reach it" AS ?gap)
+  } UNION {
+    ?thing a mw:Capability ; rdfs:label ?label .
+    FILTER NOT EXISTS { ?t mw:provides ?thing FILTER NOT EXISTS { ?t mw:retired true } } BIND("no tool for this capability" AS ?gap)
+  } UNION {
+    VALUES (?thing ?label) { (mw:Environment "environments") (mw:Persona "personas") (mw:Journey "journeys") (mw:Person "colleagues") }
+    FILTER NOT EXISTS { ?x a ?thing FILTER NOT EXISTS { ?x mw:retired true } FILTER NOT EXISTS { GRAPH g:install { ?x a ?thing } } }
+    BIND("none recorded" AS ?gap)
+  }
+} ORDER BY ?gap ?label

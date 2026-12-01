@@ -1,0 +1,8 @@
+# Who this install works for, who does the work, and the organisation
+SELECT ?principal ?principalName ?callName ?orchestrator ?orchestratorName ?pronouns ?organisation ?organisationName WHERE {
+  ?install a mw:Installation ; mw:principal ?principal ; mw:orchestrator ?orchestrator .
+  ?principal rdfs:label ?principalName . ?orchestrator rdfs:label ?orchestratorName .
+  OPTIONAL { ?principal foaf:nick ?callName }
+  OPTIONAL { ?orchestrator mw:pronouns ?pronouns }
+  OPTIONAL { ?install mw:organisation ?organisation . ?organisation rdfs:label ?organisationName }
+}

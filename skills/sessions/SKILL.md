@@ -1,0 +1,55 @@
+---
+name: sessions
+description: "Starts a session for a change or other work with a workflow of its own, follows each until its work is verified, passes on the principal's approvals, and runs check-ins on every open thread from the orchestrator's home session. Use when work needs its own session, when a session ends a turn, when the principal approves something, or for a check-in."
+---
+
+# Sessions
+
+## Which way you work
+Starting and following sessions needs the Claude desktop app's session tools: `start_session`, `get_session`, `list_sessions`, `list_events`, `SendMessage`, and to pin a home, `set_session_title` and `set_pinned`. Check that they are available (loaded, or listed as deferred tools you can load) before using this skill's desktop parts.
+
+**Without them (Claude Code in a terminal):** do the work in this session with the skill it needs. Keep each piece of open work as a thread, `midway memory open --title "<title>"`, update it as it moves (`midway memory update <id> --state waiting --note "<next step>"`) and close it when verified, so the next session sees it at session start. Where the principal wants work running in parallel, give them the brief below to start it themselves in a new terminal (`claude` in the work's folder), and open a thread for it. The rest of this skill is for the desktop app.
+
+## Home (desktop app)
+The orchestrator's home is the pinned session titled with its name. `get_session` on "self" says whether you are in it. When the principal asks you to make a session home, title it with your name (`set_session_title`) and pin it (`set_pinned`). Start sessions from home, so their ends of turn and approvals come back to the session the principal watches.
+
+## Start a session
+For a change to one of the organisation's systems (the deliver skill) or other work with a workflow of its own.
+1. Your session id: `get_session` on "self" gives its `local_` id.
+2. `start_session` with `initiation` "user_asked" when the principal's message asks for the work, `context` "fresh", `cwd` the folder the work belongs in (a repository's checkouts folder from the ontology), `wake_when_done` true, a short `title`, and this brief as `prompt`:
+   ```
+   Brief from <your name> (<your local_ id>). You are <your name> for this: do it here and do not hand it off.
+   Task: <one line, in the principal's words where possible>.
+   Use: the <skill> skill.
+   When you stop, end with your report: status, evidence with links, what is not done, questions.
+   ```
+   `background`: the principal in one line, why this work, and any decision they have already made.
+3. `midway memory open --title "<title>" --session <its local_ id>`, then tell the principal in one line: [title](#<its local_ id>).
+
+An approving reviewer must have had no part in the change: when a change needs review-account approvals, start each reviewer as a fresh session from home with a brief naming the merge request, its head and the review account, and tell the change's session the outcome with `SendMessage`.
+
+## When a session ends a turn
+Read its last few messages (`list_events`). Then:
+- **Done:** check its evidence against the ontology's rules and the principal's instructions (the right tests, CI on the head, end to end after the last deploy, merge state, approvals). A gap goes back to that session. Report, then `midway memory close <id> --note "<outcome>"`. When a next step waits on the principal, `midway memory update <id> --state waiting --note "<next step>"` instead.
+- **A question for the principal, or a decision:** tell them with the link and the one decision (a push notification too, where `PushNotification` is available), and mark the thread waiting.
+- **A question you understand:** answer it with `SendMessage`.
+- **An approval:** tell the principal what it is with the full links, in a push notification where available, and mark the thread waiting.
+- **Stopped short or failed:** ask what happened. If it cannot carry on, tell the principal.
+
+## Passing on the principal's approval
+Only when the principal tells you they approve something: `SendMessage` to that session: `<principal> approves <what>: "<their exact words>"`. An approval the principal gives in a tool themselves (such as a merge request approval) stays theirs: send them the link. Log it: `midway memory log "Passed on <principal>'s approval of <what>" --thread <id>`.
+
+## Sessions the principal started themselves
+The hook opens a thread titled with the command they typed, its session noted as `cli:<id>` and its folder in the note. At your next check-in, find its app session (`search_session_transcripts` for the text after the command, confirmed by folder and start time with `list_sessions`), then `midway memory update <id> --session <local_ id>`. Follow it like your own; it will not wake you when it ends a turn. Where those tools are not available, leave the thread for the principal to close.
+
+## Checking in (home session only)
+While any thread is open, keep a self-paced loop running (the loop skill with no interval). At each check:
+1. For each open thread's session, and every other running session in `list_sessions`: its state, how full it is (`get_usage`), and its last few messages when something looks off.
+2. Act:
+   - Working fine: log one line starting `Check-in:`.
+   - Waiting on the principal: they know. Do not ping again; leave it until they act or ask.
+   - Finished, or waiting on a question: treat it as the end of a turn (above).
+   - Quiet, with no progress since the last check: `SendMessage` "How's it going?". Still none at the next check: tell the principal, with the session link.
+   - Context at 60% or more: tell the session to write its hand-over to a file in its folder and clear itself at its next safe point, after the step in flight. Check at the next check-in that it did.
+3. Never stop or restart a session.
+4. Pick the next check from the work: 5 minutes for something about to finish, 30 when nothing says otherwise, an hour for a long quiet run. End the loop when no thread is open.

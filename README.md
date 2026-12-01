@@ -1,0 +1,136 @@
+# Midway
+
+**An ontology-driven software factory for Claude Code.**
+
+Midway gives you an AI orchestrator that works for you. It knows your organisation (its people, systems, repositories, environments, tools and rules) through an OWL ontology it queries in SPARQL, and it takes work from intent to production through your organisation's own tools: understand, plan with failing tests first, build, review, ship, release and monitor, with every change tested as each kind of user it touches.
+
+Midway names no organisation and no vendor. Everything specific to you is a fact in your install's ontology, set up in a short conversation. The same framework runs a one-person company or a team.
+
+Built by [Gihan Rajakaruna](https://github.com/gihanrajakaruna).
+
+> **Status: early release (0.1).** Midway is used daily for real delivery work, and its interfaces may still change between minor versions. See [CHANGELOG.md](CHANGELOG.md).
+
+## How it works
+
+- **An orchestrator works for a principal.** You (the principal) name your orchestrator at setup. It takes your requests, does the work, proves each step and reports back. Approvals, spending and anything your rules do not allow stay with you.
+- **Knowledge is an ontology.** People, teams, systems, repositories, environments, tools, rules, journeys and test personas are facts in named graphs, checked against SHACL shapes on every write, with provenance for every rule. The orchestrator asks the ontology before it acts and adds what it learns.
+- **Personal and business knowledge are kept apart.** How you like to work stays on your machine. What any colleague should know lives in a git repository the whole organisation shares, changed by merge request.
+- **Tools are capabilities.** For each job (code host, tracker, wiki, deploy, observability, feature flags, change management, secrets, browser and more), the ontology names the tool your organisation uses and how to reach it: its MCP connector first, then its command-line tool, then its API.
+- **Delivery is evidence-based.** Skills for asking, ticketing, delivering, reviewing and running journeys require a source for every claim, fresh reviewers with no stake in the change, and journeys run as every affected persona before a change counts as done.
+- **Knowledge stays current.** Optional refresh jobs reread the wiki, map the code, update teams and run the journeys nightly, each with read-only access.
+
+## Requirements
+
+- [Claude Code](https://claude.com/claude-code), in a terminal or the Claude desktop app.
+- [uv](https://docs.astral.sh/uv/), which fetches Midway's Python dependencies (pyoxigraph, pyshacl, keyring).
+- git, and macOS or Linux.
+
+Optional:
+- **The Claude desktop app** for a pinned home session that starts and follows other sessions, runs check-ins and sends push notifications. In a terminal, Midway works in the session you are in and keeps open work as threads.
+- **An ElevenLabs API key** to hold the setup conversation by voice. Typing works without one.
+- **A Playwright suite** for journeys: Midway runs it as each persona and reads its JSON report.
+
+## Install
+
+```bash
+claude plugin marketplace add gihanrajakaruna/midway
+```
+
+```bash
+claude plugin install midway@midway --scope user
+```
+
+Start a Claude Code session once: it writes Midway's launcher to `~/.midway/bin/midway`. Put it on your PATH, then run setup:
+
+```bash
+~/.midway/bin/midway launcher --link
+```
+
+```bash
+midway setup
+```
+
+Setup opens a local page (127.0.0.1 only) that asks who you are and what to call your orchestrator, then holds one conversation that asks only what Midway does not know yet: your company, people, products, code, how work is tracked, deployed, released and changed, where shared secrets live, who uses your products, and how you like to work. You can read, correct and delete every entry on its Knowledge step.
+
+## Connecting your tools
+
+A tool is a fact: what it provides, and each way to reach it. For example, a tracker reached through its MCP connector:
+
+```turtle
+id:tool-tracker a mw:Tool ; rdfs:label "Tracker" ; mw:provides mw:Tracker ; mw:reachedBy id:binding-tracker-mcp .
+id:binding-tracker-mcp a mw:Binding ; mw:mode "mcp" ; mw:mcpServer "tracker" .
+```
+
+Where Midway runs a tool itself (copying shared secrets into your keychain, or closing a change record), the binding defines the commands as named operations, so any password manager, vault or change-management system fits:
+
+```turtle
+id:binding-team-vault a mw:Binding ; mw:mode "cli" ; mw:command "vault" ;
+    mw:secretEnv "VAULT_TOKEN=VAULT_TOKEN" ;
+    mw:operation "list=vault kv list -format=json secret/team | jq -r '.[]'" ,
+                 "read=vault kv get -field=value secret/team/{name}" ,
+                 "write=vault kv put secret/team/{name} value=-" .
+```
+
+Placeholders such as `{name}` are shell-quoted, secret values travel on stdin, and secrets a command needs come from your keychain. `midway tool <capability>` shows which tool and which way is used, and `midway know run gaps` lists what is still missing.
+
+## Everyday commands
+
+| Command | What it does |
+| --- | --- |
+| `midway know run <query>` | Run a named query, such as `principal`, `systems`, `rules-for text=release` |
+| `midway know find <words>` / `show <thing>` | Find things, or every fact about one |
+| `midway know add --graph <graph> <file>` | Add facts, validated against the shapes |
+| `midway know retire id:<old> --by id:<new>` | Retire a fact, or replace it |
+| `midway tool <capability>` | Which tool to use for a job, and how to reach it |
+| `midway journeys --environment test` | Run every journey as every persona |
+| `midway secret set <NAME>` / `pull` / `push` | Keep secrets in the keychain, shared through your store |
+| `midway org status` / `sync` / `publish` | The organisation's shared knowledge |
+| `midway jobs list` / `install` / `run <job>` | The refresh jobs |
+| `midway memory threads` | The orchestrator's open work |
+
+`midway -h` lists everything.
+
+## Where your data lives
+
+Everything an install holds is in its Midway home, `~/.midway` (or `MIDWAY_HOME`), never in the plugin's folder:
+
+- `ontology.trig`: your personal knowledge, committed to a local git history after each change.
+- `org/`: the business's knowledge, a git repository of Turtle files every colleague's install reads.
+- `memory/`: the orchestrator's log and open threads.
+- `settings.json`, `runs/`, `jobs/`: settings, journey results and job digests.
+
+Passwords, keys and tokens live in the system keychain. The ontology holds only their names, and Midway refuses a fact that looks like a secret.
+
+## Security and privacy
+
+- **What leaves your machine:** your prompts and the context Claude Code sends to Claude; during setup, the conversation and what the ontology holds, sent to Claude through your own `claude` command; voice audio to ElevenLabs, only if you turn voice on; and the setup page loads fonts from Google Fonts and its graph library from unpkg.
+- **What never leaves:** your personal graphs, your memory and your keychain. Business knowledge goes only to the repository you choose.
+- **Guard rails:** approvals and merges run only on a specific reviewed commit, refresh jobs get read-only access to the tools they read, and every write is validated before it is saved.
+
+Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).
+
+## Current limits
+
+- Built-in pull request approval and merge support GitHub and GitLab.
+- Refresh jobs are scheduled with launchd on macOS and systemd user timers on Linux. Windows is not supported yet.
+- Journeys expect a Playwright suite whose tests carry journey codes such as `J01`.
+
+## Developing Midway
+
+Install from your checkout as a directory marketplace (`claude plugin marketplace add <this folder>`), so each new session reads the plugin straight from it, then pin the checkout so your shell, connectors and jobs run the same code:
+
+```bash
+midway launcher --pin <this folder>
+```
+
+Run the smoke tests after any change:
+
+```bash
+python3 tests/smoke.py
+```
+
+[CLAUDE.md](CLAUDE.md) describes the architecture, and [CONTRIBUTING.md](CONTRIBUTING.md) how to propose a change.
+
+## Licence
+
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

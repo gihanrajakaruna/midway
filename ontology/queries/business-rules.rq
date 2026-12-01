@@ -1,0 +1,4 @@
+# How the business works: every live rule that is the organisation's, for every colleague
+SELECT ?rule ?statement WHERE { ?rule mw:statement ?statement .
+  FILTER NOT EXISTS { GRAPH g:principal { ?rule mw:statement ?ps } } FILTER NOT EXISTS { GRAPH g:install { ?rule mw:statement ?is } }
+  FILTER NOT EXISTS { ?rule mw:retired true } } ORDER BY ?rule

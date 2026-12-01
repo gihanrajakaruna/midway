@@ -1,0 +1,9 @@
+# Things whose label or statement mentions $text (pass text=...)
+SELECT DISTINCT ?thing ?type ?scope ?label ?statement WHERE {
+  ?thing a ?type . FILTER(STRSTARTS(STR(?type), "urn:midway:"))
+  FILTER NOT EXISTS { ?thing a ?narrower . ?narrower rdfs:subClassOf ?type . FILTER(?narrower != ?type) }
+  OPTIONAL { ?thing rdfs:label ?label } OPTIONAL { ?thing mw:statement ?statement }
+  FILTER(CONTAINS(LCASE(CONCAT(COALESCE(?label, ""), " ", COALESCE(?statement, ""))), LCASE($text)))
+  BIND(IF(EXISTS { GRAPH g:schema { ?thing a ?st } }, "schema", IF(EXISTS { GRAPH g:principal { ?thing a ?pt } } || EXISTS { GRAPH g:install { ?thing a ?it } }, "personal", "business")) AS ?scope)
+  FILTER NOT EXISTS { ?thing mw:retired true }
+} ORDER BY ?type ?label LIMIT 50

@@ -1,0 +1,8 @@
+# People, with job title, teams and manager
+SELECT ?person ?name ?title (GROUP_CONCAT(DISTINCT ?teamName; separator=", ") AS ?teams) ?manager WHERE {
+  ?person a mw:Person ; rdfs:label ?name .
+  FILTER NOT EXISTS { ?person mw:retired true }
+  OPTIONAL { ?person mw:jobTitle ?title }
+  OPTIONAL { ?person mw:memberOf ?team . ?team a mw:Team ; rdfs:label ?teamName }
+  OPTIONAL { ?person mw:reportsTo ?m . ?m rdfs:label ?manager }
+} GROUP BY ?person ?name ?title ?manager ORDER BY ?name
