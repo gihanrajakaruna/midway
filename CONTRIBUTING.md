@@ -4,6 +4,7 @@ Thank you for your interest. Issues and pull requests are welcome.
 
 ## Before you start
 
+- Questions and ideas go to [Discussions](https://github.com/gihanrajakaruna/midway/discussions); bugs and concrete requests to [issues](https://github.com/gihanrajakaruna/midway/issues/new/choose).
 - For anything beyond a small fix, open an issue first to agree on the approach.
 - Read [CLAUDE.md](CLAUDE.md) for the architecture and conventions.
 

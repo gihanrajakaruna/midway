@@ -1,0 +1,52 @@
+name: Bug report
+description: Something in Midway did not work as expected.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. Please leave out anything private: names, internal addresses, tokens and the contents of your ontology.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `midway ...`
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output or error
+      description: The relevant output, with anything private removed.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Midway version
+      description: The `version` in `.claude-plugin/plugin.json`, or the commit you run.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where you run Claude Code
+      options:
+        - Terminal
+        - Claude desktop app
+        - Both
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system
+      placeholder: macOS 15, Ubuntu 24.04, ...

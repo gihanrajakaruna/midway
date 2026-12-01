@@ -1,0 +1,21 @@
+name: Idea or request
+description: Something Midway should do, or do differently.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you are trying to do
+      description: The work you want Midway to help with, and where it falls short today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+      description: How you would like it to work. A rough idea is fine.
+  - type: textarea
+    id: context
+    attributes:
+      label: Your setup
+      description: The kinds of tools involved (code host, tracker, change management and so on), without naming anything private.

@@ -115,6 +115,14 @@ Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.
 - Refresh jobs are scheduled with launchd on macOS and systemd user timers on Linux. Windows is not supported yet.
 - Journeys expect a Playwright suite whose tests carry journey codes such as `J01`.
 
+## Feedback
+
+Midway is early, and feedback shapes what comes next.
+
+- Questions, ideas and how you use it: [Discussions](https://github.com/gihanrajakaruna/midway/discussions).
+- Something broken: [open an issue](https://github.com/gihanrajakaruna/midway/issues/new/choose).
+- A security problem: report it privately, as [SECURITY.md](SECURITY.md) describes.
+
 ## Developing Midway
 
 Install from your checkout as a directory marketplace (`claude plugin marketplace add <this folder>`), so each new session reads the plugin straight from it, then pin the checkout so your shell, connectors and jobs run the same code:
