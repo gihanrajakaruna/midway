@@ -10,6 +10,7 @@ Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor ve
 - Asking: the deliver, ticket, sessions and knowledge skills say to answer from the ontology first, ask only what changes the frame or cannot be undone, and write each answer into the ontology or the run record so it is not asked twice.
 - Sessions: the orchestrator chooses a model and effort for each session (a rule first, then by what a mistake would cost; a reviewer never weaker than the author) and records the choice with its reason. A brief carries the request in full, the run record's name and the model. When the app refuses a repository's folder, the session starts in a folder the app already knows and makes its own worktree.
 - Review: a change with no ticket is reviewed against its run record's frame.
+- From a trial run of one change: deliver and ticket look for work already under way in the repository's open review requests and branches, not only in the tracker; a brief that asks for a ticket in the principal's words is the yes to create it; a session waits for its own agents and suites inside its turn, and the orchestrator does nothing on a note that changes nothing; a session adds a `state` line to the run record before its context is compacted or cleared; home is not cleared while a session's question waits on it; a refused step is never worked around by another route; and no skill deletes a folder tree to tidy up (a worktree goes with `git worktree remove`, a scratch folder is left to the system).
 
 ## 0.3.1
 

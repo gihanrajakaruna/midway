@@ -12,7 +12,7 @@ description: Write one complete ticket in the tracker the ontology names, in the
 - Read that project's issue types, required fields, components and priorities from the tracker before drafting; never assume them. Any rules for tickets: `midway know run rules-for text=ticket`.
 
 ## 2. Check for duplicates
-Search the tracker first: the exact error text, the domain nouns and the screen, open and recently closed. Show what you found. A duplicate is the principal's call: confirmed, name the ticket that covers it and create nothing.
+Search the tracker first: the exact error text, the domain nouns and the screen, open and recently closed. Then the open review requests and branches of the repository the work would change (`midway tool code host`): work can be under way with no ticket. Show what you found. A duplicate is the principal's call: confirmed, name the ticket that covers it and create nothing.
 
 ## 3. Evidence, not diagnosis
 - Where the behaviour lives: one `midway:explorer` pass, cited `repo/path:line`, written as an observation, never as a root cause.
@@ -30,7 +30,7 @@ First settle what the request, the tracker, the code and the ontology already an
 Ask about the requirement, never the fix. "Unknown" settles a question and its section is left out. "Just create it" ends the questions with what is confirmed. An answer that holds beyond this ticket goes into the ontology (step 6), so it is not asked again; the rest goes into the ticket.
 
 ## 5. Show, create, read back
-- Show the whole draft. Create nothing before the principal's yes, unless a live rule lets you raise tickets in that project.
+- Show the whole draft. Create nothing before the principal's yes, unless a live rule lets you raise tickets in that project or your brief asks for the ticket in the principal's words.
 - Create it through the tracker capability, then read every field back: a partial create can still report success. Repair a missing field once; if it still will not stay, tell the principal which field.
 - Attach the screenshot and confirm it is listed on the ticket.
 - Report the key and the full link, and that the deliver skill can take it from there.

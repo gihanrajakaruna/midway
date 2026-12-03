@@ -14,7 +14,7 @@ Read-only: no branch or edit of your own, and post nothing unless the principal 
 - Leave out lock files, generated code, snapshots and binaries, and list them as not reviewed.
 
 ## 2. Reviewers
-- Export the code as it was before the change (the target branch at the merge base) to a scratch folder, and remove it at the end. Never check the change out in a shared checkout.
+- Export the code as it was before the change (the target branch at the merge base) to a new folder in the session's scratchpad, which the system clears: never delete a folder tree to tidy up. Never check the change out in a shared checkout.
 - Dispatch the lenses in [../deliver/lenses.md](../deliver/lenses.md) as the deliver skill does: a fresh `midway:reviewer` per lens, all in one message. Each gets the diff, the tickets' words and numbered criteria, the before snapshot and the lens file's full path. Never the review request, author, description, commits or threads: they are the author's case and others' conclusions. Say a person or an AI may have written it.
 - Confirm every finding yourself against the code; drop what does not hold and say why. A lens that fails twice makes the verdict Review incomplete.
 
