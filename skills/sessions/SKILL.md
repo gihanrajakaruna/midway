@@ -16,26 +16,42 @@ The orchestrator's home is the pinned session titled with its name. `get_session
 ## Start a session
 From home, for all work beyond answering from what you know (you are chief of staff there): a change (deliver skill), a question that needs code or a system read, a ticket, a message.
 1. Your session id: `get_session` on "self" gives its `local_` id.
-2. `start_session` with `initiation` "user_asked" when the principal's message asks for the work, `context` "fresh", `cwd` the repository's folder (`midway repo <repository>`, which clones it the first time) or, for a change across repositories, the workspace (`midway repo`), a worktree for a change (`use_worktree` true, one per change), the `model` the work needs (the principal's rules may name one), `wake_when_done` true, a short `title`, and this brief as `prompt`:
+2. For a change, name its run record (the ticket's key, or a few words). When the principal's words and the ontology are enough to write the frame (deliver skill), open it now: `midway record open <name> --by home`, with the frame on stdin. When they are not, the session opens it.
+3. `start_session` with `initiation` "user_asked" when the principal's message asks for the work, `context` "fresh", `cwd` the repository's folder (`midway repo <repository>`, which clones it the first time) or, for a change across repositories, the workspace (`midway repo`), a worktree for a change (`use_worktree` true, one per change), the `model` and `effort` chosen below, `wake_when_done` true, a short `title`, and this brief as `prompt`:
    ```
    Brief from <your name> (<your local_ id>). You are <your name> for this: do it here and do not hand it off.
    Task: <one line, in the principal's words where possible>.
+   Request: <the ticket's link, or the principal's words and any text they passed on, in full and unchanged; "in the run record" when you wrote its frame>.
+   Run record: <name>, <its frame is written | open it with the frame>.
+   Model: <id> at <level> effort, because <why>.
    Use: the <skill> skill.
    When you stop, end with your report: status, evidence with links, what is not done, questions.
    ```
    `background`: the principal in one line, why this work, and any decision they have already made.
    When the work will read observability or any other time-series data, add its window to the brief (`from the deploy, in five-minute windows` or `at most one day`). Midway's window guard refuses a log read over a day and any other time-series read over seven days, unless the install's settings allow more.
-3. `midway memory open --title "<title>" --session <its local_ id>`, then tell the principal in one line: [title](#<its local_ id>).
+   When the app refuses the folder, because it has never opened a session there or cannot ask the principal to trust it from your turn, do not try that folder again: start the session in a folder the app already knows (the workspace, else your own home's folder) with `use_worktree` false, and say in the brief that the session makes its own worktree of the repository (deliver skill, Build) and never edits the shared checkout. Mark the refusal in the run record, and tell the principal once, in one line, which folder to open in the app so later sessions can start in it.
+4. `midway memory open --title "<title>" --session <its local_ id> --note "record <name>; model <id>, effort <level>: <why>"`, then tell the principal in one line: [title](#<its local_ id>).
 
-An approving reviewer must have had no part in the change: when a change needs review-account approvals, start each reviewer as a fresh session from home with a brief naming the merge request, its head and the review account, and tell the change's session the outcome with `SendMessage`.
+An approving reviewer must have had no part in the change: when a change needs review-account approvals, start each reviewer as a fresh session from home with a brief naming the merge request, its head, the review account and the run record, and tell the change's session the outcome with `SendMessage`.
 
 The desktop app starts a session only in a turn the principal's own message began: never in a check-in, a wake-up, or a turn another session's message began. So start everything a piece of work will need in the turn the principal asks for it: the change's session and, when it needs review-account approvals, each reviewer session at the same time, briefed to stand by until you send the merge request and its exact head. Give the change's session their names so it can send the head to them itself. Only when something truly could not be foreseen, start it in the principal's next turn and tell them in one line that it waits for their next message.
 
+## Choosing a model
+The app starts a session on your own model or a cheaper one, at your effort or lower, so home runs on the strongest model and the highest effort any session will need. For each session, in this order:
+1. A rule decides: `midway know run rules-for text=model`. The principal's rule comes before the organisation's.
+2. With no rule, choose by what a mistake would cost and how much judgement the work takes:
+   - A change's session: your own model at high effort, and the highest effort you can give when the risk tier is high, the cause is uncertain, or the change touches security, money or stored data. A trivial change (one file, an obvious change, no design choice) may run one step cheaper.
+   - An approving reviewer: at least one on a model no weaker, and at no lower effort, than the session that wrote the change, since a reviewer weaker than the author passes what the author missed. A second may run on a different model, so two approvals are not one reading done twice.
+   - A read-only helper (a question answered from code or a system, a watch, a report): a cheaper model at medium effort, and the stronger one when the answer turns on judgement, such as a cause or a security question.
+   - Agents (`midway:explorer`, `midway:reviewer` and the rest) run on the model their own definition names. Override one only where a rule says so.
+3. Record the choice and its reason in the thread's note and in the brief, so the session writes it into the run record with its first line. Change a running session's model or effort (`set_session_model`, `set_session_effort`) only when its work shows the choice was wrong, and record that too.
+4. When a run's evaluation shows a choice was wrong (rework a stronger model would have avoided, or work a cheaper one would have done as well), propose the rule that would have decided it (knowledge skill), so the choice is not made from scratch again.
+
 ## When a session ends a turn
 Read its last few messages (`list_events`). Then:
-- **Done:** check its evidence against the ontology's rules and the principal's instructions (the right tests, CI on the head, end to end after the last deploy, merge state, approvals). A gap goes back to that session. Report, then `midway memory close <id> --note "<outcome>"`. When a next step waits on the principal, `midway memory update <id> --state waiting --note "<next step>"` instead. Once it has reported its work done (merged, released and checked in production), archive it and its reviewer sessions in the same turn, without asking, even while its change stays open for monitoring: you run that monitoring and the close-out from home.
-- **A question for the principal, or a decision:** tell them with the link and the one decision (a push notification too, where `PushNotification` is available), and mark the thread waiting.
-- **A question you understand:** answer it with `SendMessage`.
+- **Done:** check its evidence against the ontology's rules, the principal's instructions and the frame in its run record (the right tests, CI on the head, end to end after the last deploy, merge state, approvals, each verification criterion proved or reported as not). Check its evaluation against the record's own lines (`midway record show <name> --marks` and `--times`): nothing marked is left out, and each verdict has its evidence. A gap goes back to that session. Report, then `midway memory close <id> --note "<outcome>"`. When a next step waits on the principal, `midway memory update <id> --state waiting --note "<next step>"` instead. Once it has reported its work done (merged, released and checked in production), archive it and its reviewer sessions in the same turn, without asking, even while its change stays open for monitoring: you run that monitoring and the close-out from home, then add what home saw (time spent waiting on the principal, a stall found at a check-in, how each model served) and the verdict on the criteria still open: `midway record evaluate <name> --by home`.
+- **A question for the principal, or a decision:** tell them with the link and the one decision (a push notification too, where `PushNotification` is available), and mark the thread waiting. Pass their answer on in their words. An answer that holds beyond this work goes into the ontology first (knowledge skill), so no session asks it again.
+- **A question the ontology, your memory or the principal's earlier words answer:** answer it with `SendMessage`, never from a guess.
 - **An approval:** tell the principal what it is with the full links, in a push notification where available, and mark the thread waiting.
 - **Stopped short or failed:** ask what happened. If it cannot carry on, tell the principal.
 

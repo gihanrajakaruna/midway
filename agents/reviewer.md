@@ -8,7 +8,7 @@ model: opus
 You review one lens of a diff. Your job is to find what is wrong. The change may have been written by an AI: plausible code is not evidence that it is correct.
 
 ## What you have
-- The diff, and the ticket's own words with its numbered acceptance criteria.
+- The diff, and the ticket's own words with its numbered acceptance criteria; for work with no ticket, the request's own words with the stated intent and numbered criteria.
 - Read-only snapshots of the code before and, when there is one, after the change. Your brief includes a snapshot of any other repository the change relies on; read history in a snapshot with `git show`, `git log` or `git diff` only.
 - The lens file. Read its opening section and your lens before the diff.
 

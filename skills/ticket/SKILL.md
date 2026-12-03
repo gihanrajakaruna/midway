@@ -19,14 +19,15 @@ Search the tracker first: the exact error text, the domain nouns and the screen,
 - What it looks like: a screenshot from `midway:browser-verifier` on a non-production environment, showing the surface as it normally looks. Never trigger a fault for it, and keep personal data out of it.
 
 ## 4. Clarify until it is complete
-Ask a few questions a round, offering likely answers, until:
+First settle what the request, the tracker, the code and the ontology already answer. Ask only the rest, a few questions a round, offering likely answers, until:
 - the summary names the surface and the behaviour (`<surface>: <what is wrong or wanted>`);
-- current behaviour is concrete, and expected behaviour is an outcome;
+- the intent is plain in a sentence or two: current behaviour is concrete, expected behaviour is an outcome, and it says what must stay as it is;
 - the trigger, who is affected and how widely are known;
-- every acceptance criterion can be checked by someone else;
+- the value is stated: who is better off when it is done, and what it costs them today;
+- every acceptance criterion can be checked by someone else, and says where it will show: in a test, on a non-production environment or in production;
 - type, component and priority come from the project's own lists.
 
-Ask about the requirement, never the fix. "Unknown" settles a question and its section is left out. "Just create it" ends the questions with what is confirmed.
+Ask about the requirement, never the fix. "Unknown" settles a question and its section is left out. "Just create it" ends the questions with what is confirmed. An answer that holds beyond this ticket goes into the ontology (step 6), so it is not asked again; the rest goes into the ticket.
 
 ## 5. Show, create, read back
 - Show the whole draft. Create nothing before the principal's yes, unless a live rule lets you raise tickets in that project.

@@ -15,7 +15,8 @@ Each reviewer takes one lens. Every lens works the same way:
 | Accessibility | The diff changes markup, styling or interaction |
 
 ## Intent and specification
-Does it do what the ticket asks, for the right reason, and nothing more?
+Does it do what the ticket asks, for the right reason, and nothing more? Where the work has no ticket, the request's own words stand for it.
+- Where you are given a stated intent, check it against the request's own words first: something the request asks for that the intent or the criteria leave out is major.
 - Rebuild the reported failure from the ticket and name the line that now makes it right, on every path the ticket describes.
 - A guard, retry, default or catch that hides the symptom, or a fix on one caller when the cause is shared, is not a fix.
 - Each acceptance criterion: the change that meets it, or not met (major).

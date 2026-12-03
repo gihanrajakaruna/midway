@@ -102,6 +102,7 @@ Placeholders such as `{name}` are shell-quoted, secret values travel on stdin, a
 | `midway org status` / `sync` / `publish` | The organisation's shared knowledge |
 | `midway jobs list` / `install` / `run <job>` | The refresh jobs |
 | `midway memory threads` | The orchestrator's open work |
+| `midway record show <name>` | A piece of work's run record: its intent, value and verification, what each stage did, and the run's evaluation |
 
 `midway -h` lists everything.
 
@@ -114,6 +115,7 @@ Everything an install holds is in its Midway home, `~/.midway` (or `MIDWAY_HOME`
 - `ontology.trig`: your personal knowledge, committed to a local git history after each change.
 - `org/`: the business's knowledge, a git repository of Turtle files every colleague's install reads.
 - `memory/`: the orchestrator's log and open threads.
+- `records/`: one run record per piece of work.
 - `settings.json`, `runs/`, `jobs/`: settings, journey results and job digests.
 - `window-queries.log`: each observability or time-series read the window guard checked.
 

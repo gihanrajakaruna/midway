@@ -2,6 +2,15 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## Unreleased
+
+- Deliver: before any plan the work has a frame of four parts: the request (a ticket, or with no ticket the principal's words and any text they passed on), its intent, its value (what it is worth and to whom) and its verification (numbered criteria for the tests, a non-production environment and production, against a baseline). The plan maps each criterion to a named check, reviewers get the request's words with the stated intent, the production criteria are checked in the monitoring window, and the report gives the outcome against the frame.
+- A run record for each piece of work, in the Midway home (`records/`): `midway record open <name>` takes the frame on stdin, refuses one missing any of the four parts and never replaces one; `midway record add <name> <stage> "<line>"` adds a time-stamped line, marked when it is a question, a refusal, a stall or something the ontology or Midway lacked; `midway record show <name>` prints it, with `--marks` and `--times`; `midway record evaluate <name>` adds the run's evaluation of itself. Every session on the work writes to the same record.
+- Deliver ends by evaluating the run from its record: each stage and how long it took, every question asked of the principal, every refusal and stall, what the ontology and Midway lacked, how each model served, and a verdict against the frame as first written. The orchestrator checks it against the record and adds the verdict on what finishes from home.
+- Asking: the deliver, ticket, sessions and knowledge skills say to answer from the ontology first, ask only what changes the frame or cannot be undone, and write each answer into the ontology or the run record so it is not asked twice.
+- Sessions: the orchestrator chooses a model and effort for each session (a rule first, then by what a mistake would cost; a reviewer never weaker than the author) and records the choice with its reason. A brief carries the request in full, the run record's name and the model. When the app refuses a repository's folder, the session starts in a folder the app already knows and makes its own worktree.
+- Review: a change with no ticket is reviewed against its run record's frame.
+
 ## 0.3.1
 
 - Clearing home: the restart task is armed about 20 seconds ahead instead of a few minutes, so home is back about a minute and a half after it clears. The restart is confirmed by a state file in the Midway home (`ARMED` when the task is armed, `RUNNING` written by home before anything else): the task reads it and messages home again until it has picked up, and tells the principal if it never does.
