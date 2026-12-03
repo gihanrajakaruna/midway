@@ -9,6 +9,7 @@ Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor ve
 - `midway deploy <project> <job> --change <id>` plays one manual production deploy job only when every guard the deploy tool's binding sets passes, then follows it to its end.
 - `midway change record <id> --file <json>` writes a change record's close-out fields through the change-management tool's `record` operation, and only those fields.
 - Sessions: finished sessions are archived without asking, when a change's session reports done and at every check-in; reviewer sessions start with the change's session, since the desktop app starts sessions only in the principal's turns; home clears itself with a one-time scheduled restart; check-in lines name the next check; and briefs for observability work state their window.
+- The guide's top priority: never ask the principal to start a session; start it yourself where you can. A stuck session gets a "how's it going?", then a message to the principal.
 
 ## 0.1.0
 
