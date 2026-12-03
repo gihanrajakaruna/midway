@@ -37,7 +37,7 @@ A round fails only on a failed check or a confirmed blocker or major finding. Th
 
 ## 5. Release
 - Raise the change record through `midway tool change management`: impact, the window the rules set, the implementation, test and rollback plans, every review request's link, and the link of each ticket it delivers in the record's ticket field. Set them all when you raise it: a record may lock fields once approved, and an edit can void its approvals. Read it back field by field.
-- Deploy through `midway tool deploy` in `mw:deployOrder`, each deploy confirmed before the next starts. Production steps are the principal's unless a rule allows them.
+- Deploy through `midway tool deploy` in `mw:deployOrder`, each deploy confirmed before the next starts. Production steps are the principal's unless a rule allows them. Where one does and the ontology gives the deploy tool job, play and trace operations, play each production job with `midway deploy <project> <job> --change <id>`, run on its own so its permission rule matches; it refuses with every guard that fails.
 - Run the affected journeys on production as each persona approved for it.
 
 ## 6. Monitor

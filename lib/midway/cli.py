@@ -409,6 +409,12 @@ def main():
     m.add_argument("--sha", required=True, help="the head that was reviewed and approved")
     m.set_defaults(fn=lambda a: __import__("midway.merges", fromlist=["merge"]).merge(a.project, a.iid, a.sha))
 
+    dp = sub.add_parser("deploy", help="play one manual production deploy job of a release tag, when every guard the ontology sets passes")
+    dp.add_argument("project", help="the project's path, such as group/project or owner/repo")
+    dp.add_argument("job", help="the deploy job's id")
+    dp.add_argument("--change", required=True, help="the change it runs under, such as CHG-1510")
+    dp.set_defaults(fn=lambda a: __import__("midway.deploys", fromlist=["deploy"]).deploy(a.project, a.job, a.change))
+
     ch = sub.add_parser("change", help="read a change request, or close it as Completed or Failed")
     ch.add_argument("action", choices=["show", "close"])
     ch.add_argument("change", help="the change's id, such as CHG-1510")

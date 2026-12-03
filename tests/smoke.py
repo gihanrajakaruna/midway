@@ -232,6 +232,73 @@ class Midway(unittest.TestCase):
         self.assertIn("closed CHG-1; true as Failed because it broke",  # one quoted word each: the ; is never run
                       self.midway("change", "close", "CHG-1; true", "--as", "Failed", "--reason", "it broke"))
 
+    # ----- deploys: one guarded production job, through the tool the ontology names -----
+
+    def deploy_tool(self, barred: str = "", guards: bool = True) -> Path:
+        """A deploy tool and a change-management tool that read and write files: job-<id>.json before the job is
+        played, after-<id>.json once played, played-<id> holding the project it was played for, change-<id>."""
+        d = Path(self.tmp.name) / "deploys"
+        d.mkdir(exist_ok=True)
+        env = ' , '.join(f'"{pair}"' for pair in (
+            "DEPLOY_SCOPE=example/", "DEPLOY_JOBS=deploy_production deploy_eu", r"RELEASE_TAG=v\\d+(\\.\\d+)+",
+            "DEPLOY_CHANGE_STATUS=Implementing", *([f"DEPLOY_BARRED={barred}"] if barred else []))) if guards else '"OTHER=x"'
+        self.add(f"""
+            id:tool-deployer a mw:Tool ; rdfs:label "Deployer" ; mw:provides mw:Deploy ; mw:reachedBy id:binding-deployer .
+            id:binding-deployer a mw:Binding ; rdfs:label "Deployer CLI" ; mw:mode "cli" ; mw:env {env} ;
+                mw:operation "job=if [ -f {d}/played-{{job}} ]; then cat {d}/after-{{job}}.json; else cat {d}/job-{{job}}.json; fi" ,
+                             "play=echo {{project}} > {d}/played-{{job}}" ,
+                             "trace=printf 'Preparing\\\\n\\\\033[32mDeployed to production\\\\033[0m\\\\nJob succeeded\\\\n'" .
+            id:tool-changes a mw:Tool ; rdfs:label "Changes" ; mw:provides mw:ChangeManagement ; mw:reachedBy id:binding-changes .
+            id:binding-changes a mw:Binding ; rdfs:label "Changes CLI" ; mw:mode "cli" ; mw:operation "status=cat {d}/change-{{id}}" .
+        """, graph="tools")
+        return d
+
+    @staticmethod
+    def job(d: Path, job: str, after: str = "", **fields):
+        (d / f"job-{job}.json").write_text(json.dumps(fields))
+        if after:
+            (d / f"after-{job}.json").write_text(json.dumps({**fields, "status": after}))
+
+    def test_a_deploy_failing_its_guards_is_refused_with_every_reason(self):
+        d = self.deploy_tool(barred="7")
+        self.job(d, "7", name="build", status="success", ref="main", tag=False)
+        (d / "change-CHG-1").write_text("Scheduled\n")
+        out = self.midway("deploy", "other/app", "7", "--change", "CHG-1", ok=False)
+        for reason in ("other/app is outside example/", "job 7 is build, not a production deploy job", "it is success, not manual",
+                       "its ref main is not a release tag", "job 7 is barred by the principal", "the change is Scheduled, not Implementing"):
+            self.assertIn(reason, out)
+        self.assertFalse((d / "played-7").exists())
+
+    def test_a_guarded_deploy_is_played_and_followed_to_its_end(self):
+        d = self.deploy_tool()
+        self.job(d, "42", after="success", name="deploy_production", status="manual", ref="v1.2.3", tag=True)
+        (d / "change-CHG-9").write_text("Implementing\n")
+        out = self.midway("deploy", "example/app", "42", "--change", "CHG-9")
+        self.assertIn("Playing deploy_production for v1.2.3 under CHG-9.", out)
+        self.assertIn("  Deployed to production\n", out)  # the log's last lines, without colour codes
+        self.assertIn("deploy_production v1.2.3: success.", out)
+        self.assertEqual((d / "played-42").read_text().strip(), "example%2Fapp")  # {project} is URL-encoded
+
+    def test_a_failed_deploy_fails_the_command(self):
+        d = self.deploy_tool()
+        self.job(d, "43", after="failed", name="deploy_eu", status="manual", ref="v2.0", tag=True)
+        (d / "change-CHG-9").write_text("Implementing\n")
+        self.assertIn("deploy_eu v2.0: failed.", self.midway("deploy", "example/app", "43", "--change", "CHG-9", ok=False))
+
+    def test_a_barred_release_is_not_deployed(self):
+        d = self.deploy_tool(barred="example/app@v1.2.3")
+        self.job(d, "42", name="deploy_production", status="manual", ref="v1.2.3", tag=True)
+        (d / "change-CHG-9").write_text("Implementing\n")
+        self.assertIn("example/app@v1.2.3 is barred by the principal", self.midway("deploy", "example/app", "42", "--change", "CHG-9", ok=False))
+        self.assertFalse((d / "played-42").exists())
+
+    def test_a_deploy_binding_without_guards_plays_nothing(self):
+        d = self.deploy_tool(guards=False)
+        self.job(d, "42", name="deploy_production", status="manual", ref="v1.2.3", tag=True)
+        out = self.midway("deploy", "example/app", "42", "--change", "CHG-9", ok=False)
+        self.assertIn("sets no DEPLOY_SCOPE, DEPLOY_JOBS, RELEASE_TAG, DEPLOY_CHANGE_STATUS", out)
+        self.assertFalse((d / "played-42").exists())
+
     # ----- the window guard: observability reads stay within the install's window -----
 
     def guard(self, tool: str, **tool_input) -> str:

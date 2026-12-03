@@ -71,6 +71,17 @@ id:binding-team-vault a mw:Binding ; mw:mode "cli" ; mw:command "vault" ;
                  "write=vault kv put secret/team/{name} value=-" .
 ```
 
+A production deploy works the same way. `midway deploy <project> <job> --change <id>` plays one manual deploy job only when every guard on the deploy tool's binding passes (the project's scope, the production job names, a release tag, nothing you have barred, and the change in the status you set, read through the change-management tool's `status` operation), then follows the job to its end:
+
+```turtle
+id:binding-ci-deploy a mw:Binding ; mw:mode "cli" ; mw:command "ci" ;
+    mw:env "DEPLOY_SCOPE=my-group/" , "DEPLOY_JOBS=deploy_production" , "RELEASE_TAG=v\\d+(\\.\\d+)+" ,
+           "DEPLOY_BARRED=" , "DEPLOY_CHANGE_STATUS=Implementing" ;
+    mw:operation "job=ci job show {project} {job} --json name,status,ref,tag" ,
+                 "play=ci job play {project} {job}" ,
+                 "trace=ci job log {project} {job}" .
+```
+
 Placeholders such as `{name}` are shell-quoted, secret values travel on stdin, and secrets a command needs come from your keychain. `midway tool <capability>` shows which tool and which way is used, and `midway know run gaps` lists what is still missing.
 
 ## Everyday commands
@@ -82,6 +93,7 @@ Placeholders such as `{name}` are shell-quoted, secret values travel on stdin, a
 | `midway know add --graph <graph> <file>` | Add facts, validated against the shapes |
 | `midway know retire id:<old> --by id:<new>` | Retire a fact, or replace it |
 | `midway tool <capability>` | Which tool to use for a job, and how to reach it |
+| `midway deploy <project> <job> --change <id>` | Play one guarded production deploy job and follow it to its end |
 | `midway journeys --environment test` | Run every journey as every persona |
 | `midway secret set <NAME>` / `pull` / `push` | Keep secrets in the keychain, shared through your store |
 | `midway org status` / `sync` / `publish` | The organisation's shared knowledge |
