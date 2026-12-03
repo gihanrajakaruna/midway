@@ -40,6 +40,20 @@ DENIED = ["Bash(git push:*)", "Bash(git remote:*)", "Bash(git config:*)"] + [
                            "~/.claude.json", "~/.claude/**", "**/.env*")]
 
 
+def unattended_git() -> dict[str, str]:
+    """Jobs run with no one at the machine. A git credential helper that asks, such as the system keychain's, waits
+    on a prompt no one answers, so every git command in a job clears the helpers it would use, never prompts, and
+    signs in through the command-line tool of the code host the ontology names (glab or gh) instead."""
+    env = {"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "credential.helper", "GIT_CONFIG_VALUE_0": ""}
+    from .merges import provider
+    try:
+        cli = {"gitlab": "glab", "github": "gh"}[provider()]
+    except SystemExit:  # no code host named: public repositories still clone, and private ones fail rather than hang
+        return env
+    return {**env, "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_1": "credential.helper",
+            "GIT_CONFIG_VALUE_1": f"!{cli} auth git-credential"}
+
+
 def shared(job: str) -> bool:
     """A job whose graph is the organisation's shared knowledge runs once, centrally, not on every install."""
     from . import org
@@ -58,6 +72,9 @@ def allowed(job: str) -> list[str]:
 
 
 def run(job: str):
+    if os.environ.get("MIDWAY_JOB"):  # a job's own session starting the job again would stack copies of it
+        raise SystemExit(f"This session is already the '{os.environ['MIDWAY_JOB']}' job: do the work here with the refresh "
+                         "skill. `midway jobs run` is never run from inside a job.")
     if shared(job):
         return print(f"The {job} graph is the organisation's shared knowledge, so the maintainer's install refreshes it, not this one.")
     if job == "journeys":
@@ -66,11 +83,12 @@ def run(job: str):
     work = HOME / "work"  # where a job may mirror repositories; kept out of the home's git history
     work.mkdir(parents=True, exist_ok=True)
     prompt = (f"Run the Midway refresh job '{job}' now with the refresh skill: {JOBS[job]['what']} "
-              f"Use `{MIDWAY}` for every ontology read and write, and work in {work}. End with the three-line digest.")
+              f"Use `{MIDWAY}` for every ontology read and write, and work in {work}. This session is the job itself: do the "
+              f"work here and never run `midway jobs run`. End with the three-line digest.")
     # Midway is installed as a plugin, so the job's session has its skills already; --plugin-dir would load it twice.
     done = subprocess.run([os.environ.get("MIDWAY_CLAUDE", "claude"), "-p", "--allowedTools", *allowed(job),
                            "--disallowedTools", *DENIED, "--", prompt],
-                          cwd=work, capture_output=True, text=True)
+                          cwd=work, capture_output=True, text=True, env={**os.environ, **unattended_git(), "MIDWAY_JOB": job})
     log = HOME / "jobs" / f"{job}-{datetime.now():%Y%m%d-%H%M}.md"
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text(done.stdout or done.stderr)

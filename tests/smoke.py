@@ -6,9 +6,11 @@
 Each test gets its own MIDWAY_HOME and MIDWAY_ORG in a temporary folder, so the real install is never touched.
 Standard library only; bin/midway brings its own dependencies through uv.
 """
+import json
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -83,6 +85,12 @@ class Midway(unittest.TestCase):
     def test_an_environment_tier_is_one_of_the_known_ones(self):
         self.add('id:environment-x a mw:Environment ; rdfs:label "X" ; mw:tier "prod" .', graph="code", ok=False)
         self.add('id:environment-x a mw:Environment ; rdfs:label "X" ; mw:tier "production" .', graph="code")
+
+    def test_a_persons_account_is_a_typed_thing(self):
+        person = 'id:person-sam a mw:Person ; rdfs:label "Sam" ; mw:hasAccount id:account-host-sam .\n'
+        self.assertIn("does not know", self.add(person, graph="people", ok=False))
+        self.add(person + 'id:account-host-sam a foaf:OnlineAccount ; rdfs:label "Sam on the code host" ; mw:username "sam" ; '
+                 'prov:wasDerivedFrom <https://code.example.com/sam> .', graph="people")
 
     # ----- retiring -----
 
@@ -167,6 +175,28 @@ class Midway(unittest.TestCase):
         self.assertIn("You are Alex", out)
         self.assertLessEqual(len(out), 9500 + 1)
 
+    def test_always_rules_that_would_overflow_are_named_not_cut_off(self):
+        self.add(INSTALL, graph="install")
+        rules = "".join(f'id:convention-c{i:02} a mw:Convention ; rdfs:label "Rule {i:02}" ; mw:appliesTo id:person-sam-taylor ; '
+                        f'mw:appliesAt "always" ; mw:statement "Statement {i:02}. {"Do this carefully. " * (15 + i)}" ; '
+                        f'mw:evidence "e" .\n' for i in range(30))
+        added = self.add(rules, graph="principal")
+        self.assertIn("Warning: it is full", added)
+        out = self.midway("context")
+        self.assertLessEqual(len(out), 9500 + 1)
+        self.assertIn("do not fit here", out)
+        for i in range(30):  # every rule is printed whole or named, never cut off part-way
+            printed = f"Statement {i:02}. {'Do this carefully. ' * (15 + i)}".strip() in out
+            self.assertTrue(printed or f"Rule {i:02}" in out, f"rule {i} is missing")
+        self.assertNotIn("Statement 29.", out)  # the longest go first
+
+    def test_know_add_says_how_full_session_start_is(self):
+        self.add(INSTALL, graph="install")
+        added = self.add('id:convention-short a mw:Convention ; rdfs:label "Short" ; mw:appliesTo id:person-sam-taylor ; '
+                         'mw:appliesAt "always" ; mw:statement "Be brief." ; mw:evidence "e" .', graph="principal")
+        self.assertIn("of 9,500 characters", added)
+        self.assertNotIn("Warning", added)
+
     def test_a_business_fact_naming_the_principal_is_refused(self):
         self.add(INSTALL, graph="install")
         self.midway("org", "start", "--name", "Example Org")
@@ -207,6 +237,186 @@ class Midway(unittest.TestCase):
         self.assertIn("record CHG-1", self.midway("change", "show", "CHG-1"))
         self.assertIn("closed CHG-1; true as Failed because it broke",  # one quoted word each: the ; is never run
                       self.midway("change", "close", "CHG-1; true", "--as", "Failed", "--reason", "it broke"))
+
+    def test_a_change_records_only_its_close_out_fields(self):
+        written = Path(self.tmp.name) / "written.json"
+        self.add(f"""
+            id:tool-changes a mw:Tool ; rdfs:label "Changes" ; mw:provides mw:ChangeManagement ; mw:reachedBy id:binding-changes .
+            id:binding-changes a mw:Binding ; rdfs:label "Changes CLI" ; mw:mode "cli" ;
+                mw:operation "record=cp {{file}} {written} && echo recorded {{id}}" .
+        """, graph="tools")
+        given = Path(self.tmp.name) / "close-out.json"
+        given.write_text(json.dumps({"implementation_record": "Deployed v1.2.3.", "validation": "Journeys passed.",
+                                     "evidence": "https://example.com/run/1", "status": "Completed", "note": ""}))
+        out = self.midway("change", "record", "CHG-1", "--file", str(given))
+        self.assertIn("recorded CHG-1", out)
+        self.assertIn("Left out, as they are not close-out fields: status", out)
+        self.assertEqual(json.loads(written.read_text()), {"implementation_record": "Deployed v1.2.3.",
+                                                           "validation": "Journeys passed.", "evidence": "https://example.com/run/1"})
+        given.write_text(json.dumps({"status": "Completed"}))
+        self.assertIn("none of the close-out fields", self.midway("change", "record", "CHG-1", "--file", str(given), ok=False))
+        self.assertIn("needs --file", self.midway("change", "record", "CHG-1", ok=False))
+
+    # ----- refresh jobs run unattended -----
+
+    def fake_claude(self) -> Path:
+        """A stand-in for claude that notes the environment a job's session gets."""
+        fake = Path(self.tmp.name) / "claude"
+        fake.write_text('#!/bin/sh\nenv > "$MIDWAY_HOME/job-env"\necho "Digest: nothing to do."\n')
+        fake.chmod(0o755)
+        self.env["MIDWAY_CLAUDE"] = str(fake)
+        return Path(self.env["MIDWAY_HOME"]) / "job-env"
+
+    def test_a_job_signs_in_to_git_through_the_code_hosts_tool_and_never_prompts(self):
+        noted = self.fake_claude()
+        self.add("""
+            id:tool-host a mw:Tool ; rdfs:label "Host" ; mw:provides mw:CodeHost ; mw:provider "github" ; mw:reachedBy id:binding-host .
+            id:binding-host a mw:Binding ; rdfs:label "Host CLI" ; mw:mode "cli" ; mw:command "gh" .
+        """, graph="tools")
+        self.assertIn("Digest: nothing to do.", self.midway("jobs", "run", "wiki"))
+        env = dict(line.split("=", 1) for line in noted.read_text().splitlines() if "=" in line)
+        self.assertEqual(env["MIDWAY_JOB"], "wiki")
+        self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
+        self.assertEqual([env["GIT_CONFIG_VALUE_0"], env["GIT_CONFIG_VALUE_1"]], ["", "!gh auth git-credential"])
+
+    def test_a_jobs_own_session_never_starts_the_job_again(self):
+        noted = self.fake_claude()
+        self.env["MIDWAY_JOB"] = "code"
+        self.assertIn("already the 'code' job", self.midway("jobs", "run", "code", ok=False))
+        self.assertFalse(noted.exists())
+
+    # ----- deploys: one guarded production job, through the tool the ontology names -----
+
+    def deploy_tool(self, barred: str = "", guards: bool = True) -> Path:
+        """A deploy tool and a change-management tool that read and write files: job-<id>.json before the job is
+        played, after-<id>.json once played, played-<id> holding the project it was played for, change-<id>."""
+        d = Path(self.tmp.name) / "deploys"
+        d.mkdir(exist_ok=True)
+        env = ' , '.join(f'"{pair}"' for pair in (
+            "DEPLOY_SCOPE=example/", "DEPLOY_JOBS=deploy_production deploy_eu", r"RELEASE_TAG=v\\d+(\\.\\d+)+",
+            "DEPLOY_CHANGE_STATUS=Implementing", *([f"DEPLOY_BARRED={barred}"] if barred else []))) if guards else '"OTHER=x"'
+        self.add(f"""
+            id:tool-deployer a mw:Tool ; rdfs:label "Deployer" ; mw:provides mw:Deploy ; mw:reachedBy id:binding-deployer .
+            id:binding-deployer a mw:Binding ; rdfs:label "Deployer CLI" ; mw:mode "cli" ; mw:env {env} ;
+                mw:operation "job=if [ -f {d}/played-{{job}} ]; then cat {d}/after-{{job}}.json; else cat {d}/job-{{job}}.json; fi" ,
+                             "play=echo {{project}} > {d}/played-{{job}}" ,
+                             "trace=printf 'Preparing\\\\n\\\\033[32mDeployed to production\\\\033[0m\\\\nJob succeeded\\\\n'" .
+            id:tool-changes a mw:Tool ; rdfs:label "Changes" ; mw:provides mw:ChangeManagement ; mw:reachedBy id:binding-changes .
+            id:binding-changes a mw:Binding ; rdfs:label "Changes CLI" ; mw:mode "cli" ; mw:operation "status=cat {d}/change-{{id}}" .
+        """, graph="tools")
+        return d
+
+    @staticmethod
+    def job(d: Path, job: str, after: str = "", **fields):
+        (d / f"job-{job}.json").write_text(json.dumps(fields))
+        if after:
+            (d / f"after-{job}.json").write_text(json.dumps({**fields, "status": after}))
+
+    def test_a_deploy_failing_its_guards_is_refused_with_every_reason(self):
+        d = self.deploy_tool(barred="7")
+        self.job(d, "7", name="build", status="success", ref="main", tag=False)
+        (d / "change-CHG-1").write_text("Scheduled\n")
+        out = self.midway("deploy", "other/app", "7", "--change", "CHG-1", ok=False)
+        for reason in ("other/app is outside example/", "job 7 is build, not a production deploy job", "it is success, not manual",
+                       "its ref main is not a release tag", "job 7 is barred by the principal", "the change is Scheduled, not Implementing"):
+            self.assertIn(reason, out)
+        self.assertFalse((d / "played-7").exists())
+
+    def test_a_guarded_deploy_is_played_and_followed_to_its_end(self):
+        d = self.deploy_tool()
+        self.job(d, "42", after="success", name="deploy_production", status="manual", ref="v1.2.3", tag=True)
+        (d / "change-CHG-9").write_text("Implementing\n")
+        out = self.midway("deploy", "example/app", "42", "--change", "CHG-9")
+        self.assertIn("Playing deploy_production for v1.2.3 under CHG-9.", out)
+        self.assertIn("  Deployed to production\n", out)  # the log's last lines, without colour codes
+        self.assertIn("deploy_production v1.2.3: success.", out)
+        self.assertEqual((d / "played-42").read_text().strip(), "example%2Fapp")  # {project} is URL-encoded
+
+    def test_a_failed_deploy_fails_the_command(self):
+        d = self.deploy_tool()
+        self.job(d, "43", after="failed", name="deploy_eu", status="manual", ref="v2.0", tag=True)
+        (d / "change-CHG-9").write_text("Implementing\n")
+        self.assertIn("deploy_eu v2.0: failed.", self.midway("deploy", "example/app", "43", "--change", "CHG-9", ok=False))
+
+    def test_a_barred_release_is_not_deployed(self):
+        d = self.deploy_tool(barred="example/app@v1.2.3")
+        self.job(d, "42", name="deploy_production", status="manual", ref="v1.2.3", tag=True)
+        (d / "change-CHG-9").write_text("Implementing\n")
+        self.assertIn("example/app@v1.2.3 is barred by the principal", self.midway("deploy", "example/app", "42", "--change", "CHG-9", ok=False))
+        self.assertFalse((d / "played-42").exists())
+
+    def test_a_deploy_binding_without_guards_plays_nothing(self):
+        d = self.deploy_tool(guards=False)
+        self.job(d, "42", name="deploy_production", status="manual", ref="v1.2.3", tag=True)
+        out = self.midway("deploy", "example/app", "42", "--change", "CHG-9", ok=False)
+        self.assertIn("sets no DEPLOY_SCOPE, DEPLOY_JOBS, RELEASE_TAG, DEPLOY_CHANGE_STATUS", out)
+        self.assertFalse((d / "played-42").exists())
+
+    # ----- the window guard: observability reads stay within the install's window -----
+
+    def guard(self, tool: str, **tool_input) -> str:
+        """What the window guard hook says about a call: a refusal's reason, or "" to let it through."""
+        out = self.midway("window-guard", stdin=json.dumps({"tool_name": tool, "tool_input": tool_input, "cwd": "/tmp"}))
+        return json.loads(out)["hookSpecificOutput"]["permissionDecisionReason"] if out.strip() else ""
+
+    def observability_tool(self):
+        self.add("""
+            id:tool-observer a mw:Tool ; rdfs:label "Observer" ; mw:provides mw:Observability ;
+                mw:reachedBy id:binding-observer-mcp, id:binding-observer-cli .
+            id:binding-observer-mcp a mw:Binding ; rdfs:label "Observer MCP" ; mw:mode "mcp" ; mw:mcpServer "observer" .
+            id:binding-observer-cli a mw:Binding ; rdfs:label "Observer CLI" ; mw:mode "cli" ; mw:command "observer-cli" .
+        """, graph="tools")
+        self.midway("context")  # session start notes the servers and commands to guard
+
+    def test_the_guard_covers_the_observability_tool_the_ontology_names(self):
+        wide = "SELECT count(*) FROM Transaction SINCE 30 days ago"
+        self.assertEqual(self.guard("mcp__observer__run_query", query=wide), "")  # not yet known as observability
+        self.observability_tool()
+        self.assertIn("over 30.0 days; the limit is 7.0 days", self.guard("mcp__observer__run_query", query=wide))
+        self.assertEqual(self.guard("mcp__observer__run_query", query="SELECT count(*) FROM Transaction SINCE 3 days ago"), "")
+        self.assertIn("over 2.0 days; the limit is 24.0 hours",
+                      self.guard("mcp__observer__run_query", query="SELECT * FROM Log SINCE 2 days ago UNTIL now"))
+        self.assertIn("limit is 7.0 days",
+                      self.guard("Bash", command="observer-cli query --query 'SELECT count(*) FROM Transaction SINCE 90 days ago'"))
+        self.assertTrue((Path(self.env["MIDWAY_HOME"]) / "window-queries.log").read_text().count("mcp__observer__run_query") >= 3)
+
+    def test_the_guard_reads_start_end_and_spans_on_time_series_tools(self):
+        now = time.time()
+        self.assertIn("limit is 7.0 days", self.guard("mcp__any__get_metric_statistics", start_time=int(now - 30 * 86400), end_time=int(now)))
+        self.assertIn("limit is 7.0 days", self.guard("mcp__any__search_traces", start="now-14d"))
+        self.assertIn("limit is 24.0 hours", self.guard("mcp__any__search_logs", lookback="last_7_days"))
+        self.assertEqual(self.guard("mcp__any__search_logs", lookback="PT6H"), "")
+        self.assertEqual(self.guard("mcp__any__get_metric_statistics", start_time_ms=int((now - 2 * 86400) * 1000)), "")
+        self.assertEqual(self.guard("mcp__any__list_metric_names"), "")  # no window of its own
+        self.assertIn("could not be worked out", self.guard("mcp__any__search_logs", start="whenever"))
+
+    def test_the_guard_leaves_other_tools_and_usage_data_alone(self):
+        self.observability_tool()
+        a_month = {"from": "2026-01-01", "to": "2026-02-01"}
+        self.assertEqual(self.guard("mcp__mail__search_messages", **a_month), "")
+        self.assertEqual(self.guard("Bash", command="git log --since=90.days"), "")
+        self.assertEqual(self.guard("mcp__observer__run_query", query="SELECT sum(gb) FROM DataUsage SINCE 30 days ago"), "")
+
+    def test_the_guard_reads_common_log_commands(self):
+        self.assertIn("limit is 24.0 hours", self.guard("Bash", command="kubectl logs deploy/api --since=72h"))
+        self.assertEqual(self.guard("Bash", command="kubectl logs deploy/api --since=1h"), "")
+        self.assertEqual(self.guard("Bash", command="kubectl logs deploy/api"), "")
+
+    def test_the_guard_takes_its_limits_from_settings_and_the_principals_override(self):
+        self.observability_tool()
+        log_read = "SELECT * FROM Log SINCE 3 days ago"
+        self.assertIn("limit is 24.0 hours", self.guard("mcp__observer__run_query", query=log_read))
+        home = Path(self.env["MIDWAY_HOME"])
+        (home / "settings.json").write_text(json.dumps({"window_guard": {"log_hours": 96}}))
+        self.assertEqual(self.guard("mcp__observer__run_query", query=log_read), "")
+        (home / "settings.json").write_text("{}")
+        (home / "window-wide-until").write_text(str(int(time.time()) + 600))
+        self.assertEqual(self.guard("mcp__observer__run_query", query=log_read), "")
+        (home / "window-wide-until").write_text(str(int(time.time()) - 600))  # expired
+        self.assertIn("limit is 24.0 hours", self.guard("mcp__observer__run_query", query=log_read))
+
+    def test_a_broken_event_lets_the_call_through(self):
+        self.assertEqual(self.midway("window-guard", stdin="not json").strip(), "")
 
     # ----- the plugin's own folder holds nothing of an install's -----
 

@@ -61,7 +61,7 @@ id:tool-tracker a mw:Tool ; rdfs:label "Tracker" ; mw:provides mw:Tracker ; mw:r
 id:binding-tracker-mcp a mw:Binding ; mw:mode "mcp" ; mw:mcpServer "tracker" .
 ```
 
-Where Midway runs a tool itself (copying shared secrets into your keychain, or closing a change record), the binding defines the commands as named operations, so any password manager, vault or change-management system fits:
+Where Midway runs a tool itself (copying shared secrets into your keychain, or recording and closing a change record), the binding defines the commands as named operations, so any password manager, vault or change-management system fits:
 
 ```turtle
 id:binding-team-vault a mw:Binding ; mw:mode "cli" ; mw:command "vault" ;
@@ -69,6 +69,17 @@ id:binding-team-vault a mw:Binding ; mw:mode "cli" ; mw:command "vault" ;
     mw:operation "list=vault kv list -format=json secret/team | jq -r '.[]'" ,
                  "read=vault kv get -field=value secret/team/{name}" ,
                  "write=vault kv put secret/team/{name} value=-" .
+```
+
+A production deploy works the same way. `midway deploy <project> <job> --change <id>` plays one manual deploy job only when every guard on the deploy tool's binding passes (the project's scope, the production job names, a release tag, nothing you have barred, and the change in the status you set, read through the change-management tool's `status` operation), then follows the job to its end:
+
+```turtle
+id:binding-ci-deploy a mw:Binding ; mw:mode "cli" ; mw:command "ci" ;
+    mw:env "DEPLOY_SCOPE=my-group/" , "DEPLOY_JOBS=deploy_production" , "RELEASE_TAG=v\\d+(\\.\\d+)+" ,
+           "DEPLOY_BARRED=" , "DEPLOY_CHANGE_STATUS=Implementing" ;
+    mw:operation "job=ci job show {project} {job} --json name,status,ref,tag" ,
+                 "play=ci job play {project} {job}" ,
+                 "trace=ci job log {project} {job}" .
 ```
 
 Placeholders such as `{name}` are shell-quoted, secret values travel on stdin, and secrets a command needs come from your keychain. `midway tool <capability>` shows which tool and which way is used, and `midway know run gaps` lists what is still missing.
@@ -82,6 +93,8 @@ Placeholders such as `{name}` are shell-quoted, secret values travel on stdin, a
 | `midway know add --graph <graph> <file>` | Add facts, validated against the shapes |
 | `midway know retire id:<old> --by id:<new>` | Retire a fact, or replace it |
 | `midway tool <capability>` | Which tool to use for a job, and how to reach it |
+| `midway change show` / `record --file <json>` / `close --as Completed` `<id>` | Read a change record, write its close-out fields, or close it |
+| `midway deploy <project> <job> --change <id>` | Play one guarded production deploy job and follow it to its end |
 | `midway journeys --environment test` | Run every journey as every persona |
 | `midway secret set <NAME>` / `pull` / `push` | Keep secrets in the keychain, shared through your store |
 | `midway org status` / `sync` / `publish` | The organisation's shared knowledge |
@@ -98,6 +111,7 @@ Everything an install holds is in its Midway home, `~/.midway` (or `MIDWAY_HOME`
 - `org/`: the business's knowledge, a git repository of Turtle files every colleague's install reads.
 - `memory/`: the orchestrator's log and open threads.
 - `settings.json`, `runs/`, `jobs/`: settings, journey results and job digests.
+- `window-queries.log`: each observability or time-series read the window guard checked.
 
 Passwords, keys and tokens live in the system keychain. The ontology holds only their names, and Midway refuses a fact that looks like a secret.
 
@@ -106,6 +120,13 @@ Passwords, keys and tokens live in the system keychain. The ontology holds only 
 - **What leaves your machine:** your prompts and the context Claude Code sends to Claude; during setup, the conversation and what the ontology holds, sent to Claude through your own `claude` command; voice audio to ElevenLabs, only if you turn voice on; and the setup page loads fonts from Google Fonts and its graph library from unpkg.
 - **What never leaves:** your personal graphs, your memory and your keychain. Business knowledge goes only to the repository you choose.
 - **Guard rails:** approvals and merges run only on a specific reviewed commit, refresh jobs get read-only access to the tools they read, and every write is validated before it is saved.
+- **Observability spend:** observability tools charge by the window a query scans, not its filters, so a hook refuses a log read over a day and any other time-series read over seven days, on the observability tool the ontology names and on any tool that reads logs, metrics or traces. Set the limits in `settings.json`:
+
+  ```json
+  "window_guard": {"log_hours": 24, "max_days": 7, "servers": [], "commands": [], "exempt_events": []}
+  ```
+
+  `servers` and `commands` add MCP servers and command-line tools to guard; `exempt_events` adds event types that, like usage and billing data, are never limited. Only you can allow a wider window for a while, by writing an expiry time into `~/.midway/window-wide-until`.
 
 Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).
 

@@ -37,13 +37,13 @@ A round fails only on a failed check or a confirmed blocker or major finding. Th
 
 ## 5. Release
 - Raise the change record through `midway tool change management`: impact, the window the rules set, the implementation, test and rollback plans, every review request's link, and the link of each ticket it delivers in the record's ticket field. Set them all when you raise it: a record may lock fields once approved, and an edit can void its approvals. Read it back field by field.
-- Deploy through `midway tool deploy` in `mw:deployOrder`, each deploy confirmed before the next starts. Production steps are the principal's unless a rule allows them.
+- Deploy through `midway tool deploy` in `mw:deployOrder`, each deploy confirmed before the next starts. Production steps are the principal's unless a rule allows them. Where one does and the ontology gives the deploy tool job, play and trace operations, play each production job with `midway deploy <project> <job> --change <id>`, run on its own so its permission rule matches; it refuses with every guard that fails.
 - Run the affected journeys on production as each persona approved for it.
 
 ## 6. Monitor
 - Dispatch `midway:production-monitor`, which reads through `midway tool observability` and `midway tool feature flags`, with each service, the deploy time, the window and baseline from the `mw:MonitoringRule` rules, and the flags involved. Quiet proves nothing; an elevated signal vetoes success.
 - Elevated: tell the principal at once, with the evidence and a rollback prepared from the `mw:RollbackStep` rules. Rolling back is theirs unless a rule allows it.
-- Close the change record with the outcome and its evidence: deploy results, the monitoring window and verdict, what flags serve, the steps run with links. Where the ontology gives the change-management tool a close operation, close it with `midway change close <id> --as Completed` (or `--as Failed --reason "<why>"`), run on its own so its permission rule matches; otherwise through the tool. Where the tool cannot write it, give the principal each field's text, ready to paste.
+- Close the change record with the outcome and its evidence: deploy results, the monitoring window and verdict, what flags serve, the steps run with links. Where the ontology gives the change-management tool a record operation, write the close-out fields with `midway change record <id> --file <json>` (a JSON object such as implementation_record, validation and evidence), and where it gives a close operation, close it with `midway change close <id> --as Completed` (or `--as Failed --reason "<why>"`), each run on its own so its permission rule matches; otherwise through the tool. Where the tool cannot write it, give the principal each field's text, ready to paste.
 
 ## Learn
 Before the report, ask what this work taught: a lesson, a fact the ontology lacked, a fact that was wrong. Keep only what passes the knowledge bar (the knowledge skill), and leave out anything personal or tied to this one change. Add each to `lessons`, or correct the wrong fact in its graph; with shared knowledge, that raises a merge request for the organisation's approvers.

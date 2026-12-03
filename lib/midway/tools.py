@@ -28,7 +28,10 @@ def mcp_servers(max_age: int = 3600) -> dict[str, str]:
     cache = HOME / "cache" / "mcp.json"
     if cache.exists() and time.time() - cache.stat().st_mtime < max_age:
         return json.loads(cache.read_text())
-    out = subprocess.run(["claude", "mcp", "list"], capture_output=True, text=True, timeout=120).stdout
+    try:
+        out = subprocess.run(["claude", "mcp", "list"], capture_output=True, text=True, timeout=120).stdout
+    except (OSError, subprocess.TimeoutExpired):  # no claude on PATH (a scheduled job, CI) or it hung: no connectors known
+        return {}
     servers = {}
     for line in out.splitlines():
         match = re.match(r"^(.+?): .* - (.+)$", line)
