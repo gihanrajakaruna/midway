@@ -2,7 +2,7 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
-## Unreleased
+## 0.3.1
 
 - Clearing home: the restart task is armed about 20 seconds ahead instead of a few minutes, so home is back about a minute and a half after it clears. The restart is confirmed by a state file in the Midway home (`ARMED` when the task is armed, `RUNNING` written by home before anything else): the task reads it and messages home again until it has picked up, and tells the principal if it never does.
 - Check-ins: the sweep runs at every check and archives every finished session, including one whose work someone else merged and every run of a scheduled task but its latest. An archive call that comes back once with a hook-changed input is issued again once with the input it quotes.
