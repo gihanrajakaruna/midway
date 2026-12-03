@@ -9,6 +9,7 @@ Standard library only; bin/midway brings its own dependencies through uv.
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -284,6 +285,16 @@ class Midway(unittest.TestCase):
         self.env["MIDWAY_JOB"] = "code"
         self.assertIn("already the 'code' job", self.midway("jobs", "run", "code", ok=False))
         self.assertFalse(noted.exists())
+
+    def test_a_scheduled_job_keeps_no_midway_copys_own_bin_on_its_path(self):
+        """Claude Code puts the plugin's bin on a session's PATH. A job installed from that session must not keep it:
+        an update removes that copy, and a job reaches Midway through the launcher."""
+        copy, other = str(MIDWAY.parent), str(Path(self.tmp.name) / "bin")
+        env = {**self.env, "PATH": ":".join([copy, other, "/usr/bin", "/bin"]), "PYTHONPATH": str(MIDWAY.parents[1] / "lib")}
+        done = subprocess.run([sys.executable, "-c", "from midway import jobs; print(jobs.environment()['PATH'])"],
+                              capture_output=True, text=True, env=env, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.strip().split(":"), [other, "/usr/bin", "/bin"])
 
     # ----- deploys: one guarded production job, through the tool the ontology names -----
 
