@@ -1,8 +1,9 @@
 # Who this install works for, who does the work, and the organisation
-SELECT ?principal ?principalName ?callName ?orchestrator ?orchestratorName ?pronouns ?organisation ?organisationName WHERE {
+SELECT ?principal (SAMPLE(?pn) AS ?principalName) (SAMPLE(?cn) AS ?callName) ?orchestrator (SAMPLE(?on) AS ?orchestratorName)
+       (SAMPLE(?pr) AS ?pronouns) (SAMPLE(?org) AS ?organisation) (SAMPLE(?orgn) AS ?organisationName) WHERE {
   ?install a mw:Installation ; mw:principal ?principal ; mw:orchestrator ?orchestrator .
-  ?principal rdfs:label ?principalName . ?orchestrator rdfs:label ?orchestratorName .
-  OPTIONAL { ?principal foaf:nick ?callName }
-  OPTIONAL { ?orchestrator mw:pronouns ?pronouns }
-  OPTIONAL { ?install mw:organisation ?organisation . ?organisation rdfs:label ?organisationName }
-}
+  ?principal rdfs:label ?pn . ?orchestrator rdfs:label ?on .
+  OPTIONAL { ?principal foaf:nick ?cn }
+  OPTIONAL { ?orchestrator mw:pronouns ?pr }
+  OPTIONAL { ?install mw:organisation ?org . ?org rdfs:label ?orgn }
+} GROUP BY ?principal ?orchestrator

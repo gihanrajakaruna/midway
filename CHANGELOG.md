@@ -2,6 +2,16 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## Unreleased
+
+- The orchestrator is chief of staff in its home session: it answers only from its memory, session reports, the ontology and its log, sends all other work to its own session on the model it picks, and keeps its own context small. The guide is shorter overall, leaving more of session start for the principal's rules.
+- Sessions start in the repository's folder, or the workspace for a change across repositories, with a worktree per change and a model per session.
+- Check-ins keep the machine awake while threads are open, where the desktop app offers it.
+- A workspace setting (`"workspace"` in `settings.json`, the home folder by default): a repository's `mw:checkout` is relative to it, so moving the workspace is one setting.
+- `midway repo <repository>` gives a repository's folder, cloning it into the workspace the first time work needs it; `midway repo` alone prints the workspace.
+- `midway know reword id:<rule> "<statement>"` replaces one rule's statement where this install holds it, and saves only if the shapes still pass.
+- The `principal` named query returns one row when the same facts are held in more than one graph.
+
 ## 0.2.0
 
 - Session start always fits what Claude Code keeps: once the optional parts are at their shortest, the longest "always" rules are named, never cut off, and `midway know add` warns when that starts.

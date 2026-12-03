@@ -21,6 +21,39 @@ def table(rows: list[dict]):
         print("  ".join(str(r.get(c, "")).ljust(width[c]) for c in cols))
 
 
+def iri(word: str) -> str:
+    """A thing's IRI from `id:<name>`, `<name>` or a full urn."""
+    from .ontology import NS
+    return word if word.startswith("urn:") else NS["id"] + word.removeprefix("id:")
+
+
+def reword(o, thing: str, statement: str):
+    """Replace one rule's statement where it is held, keeping everything else said about it, and save only if the
+    whole ontology still fits the shapes."""
+    from . import org
+    from .ontology import graph, literal
+    rule, statement = iri(thing), statement.strip()
+    if not statement:
+        sys.exit("Give the new statement, after the id or on stdin.")
+    names = sorted({r["g"].removeprefix("g:") for r in o.select(
+        f"SELECT ?g WHERE {{ GRAPH ?g {{ <{rule}> mw:statement ?s }} FILTER(?g NOT IN (g:schema, g:inferred)) }}")})
+    if not names:
+        sys.exit(f"The ontology holds no statement for {thing}: check the id with `midway know find`.")
+    if len(names) > 1 or graph(names[0]) in o.shared or names[0].startswith(org.RAISED):
+        sys.exit(f"{thing} is stated in {', '.join(names)}: the organisation's shared knowledge, a merge request in review, or "
+                 "more than one graph. Add the new wording as a new rule, then `midway know retire <old> --by <new>`.")
+    name = names[0]
+    o.update(f"DELETE {{ GRAPH g:{name} {{ <{rule}> mw:statement ?s }} }} INSERT {{ GRAPH g:{name} {{ <{rule}> mw:statement "
+             f"{literal(statement)} }} }} WHERE {{ GRAPH g:{name} {{ <{rule}> mw:statement ?s }} }}", graphs={name})
+    ok, report = o.validate()
+    if not ok:
+        sys.exit("Refused, the rule would not fit the shapes:\n" + report)
+    o.save(f"Reword {thing} in {name}")
+    print(f"Reworded {thing} in the {name} graph.")
+    if o.query(f'ASK {{ <{rule}> mw:appliesAt "always" }}'):
+        session_start_room()
+
+
 def know(args):
     from .ontology import Ontology, graph
     reading = args.action in ("sparql", "run", "find", "show", "stats", "validate")
@@ -51,10 +84,11 @@ def know(args):
     elif args.action == "share":
         from . import org
         print(org.share([args.graph] if args.graph_given else None, args.title))
+    elif args.action == "reword":
+        if not args.words:
+            sys.exit('Name the rule and give its new statement, such as `midway know reword id:lesson-x "The new wording."`.')
+        reword(o, args.words[0], " ".join(args.words[1:]) or sys.stdin.read())
     elif args.action == "retire":
-        from .ontology import NS
-        def iri(word: str) -> str:
-            return word if word.startswith("urn:") else NS["id"] + word.removeprefix("id:")
         if len(args.words) != 1:
             sys.exit("Name the one thing to retire, such as `midway know retire id:lesson-old --by id:lesson-new`.")
         old, new = iri(args.words[0]), iri(args.by) if args.by else None
@@ -307,7 +341,8 @@ def main():
     sub = p.add_subparsers(dest="command", required=True)
 
     k = sub.add_parser("know", help="query and change the ontology")
-    k.add_argument("action", choices=["sparql", "run", "find", "show", "queries", "stats", "add", "accept", "retire", "share", "validate"])
+    k.add_argument("action", choices=["sparql", "run", "find", "show", "queries", "stats", "add", "accept", "retire", "reword", "share",
+                                      "validate"])
     k.add_argument("words", nargs="*")
     k.add_argument("--graph", help="the source graph to add to (default interview, the business's; principal is personal); "
                                    "for share, only its held facts")
@@ -391,6 +426,13 @@ def main():
 
     sub.add_parser("discover", help="what this machine has: connectors, tools, repositories").set_defaults(
         fn=lambda a: print(json.dumps(__import__("midway.tools", fromlist=["discover"]).discover(), indent=2)))
+
+    rp = sub.add_parser("repo", help="a repository's folder in the workspace, cloned the first time work needs it; "
+                                     "with no repository, the workspace")
+    rp.add_argument("repository", nargs="?", help="its id, name or code-host path")
+    rp.add_argument("--to", help="for a repository this machine has no checkout of: the folder to clone into, relative to the workspace")
+    rp.set_defaults(fn=lambda a: print(__import__("midway.repos", fromlist=["where"]).where(a.repository, a.to) if a.repository
+                                       else __import__("midway.repos", fromlist=["workspace"]).workspace()))
 
     t = sub.add_parser("tool", help="which tool, and which way to reach it, for a capability")
     t.add_argument("capability", nargs="+")

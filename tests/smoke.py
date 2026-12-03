@@ -24,6 +24,8 @@ id:person-sam-taylor a mw:Person ; rdfs:label "Sam Taylor" ; foaf:nick "Sam" ; m
 id:organisation-this a mw:Organisation ; rdfs:label "Example Org" .
 """
 
+GUIDE_LIMIT = 3748  # characters of context/guide.md
+
 
 class Midway(unittest.TestCase):
     def setUp(self):
@@ -111,6 +113,27 @@ class Midway(unittest.TestCase):
     def test_retire_an_unknown_thing_is_refused(self):
         self.assertIn("knows nothing", self.midway("know", "retire", "id:lesson-never", ok=False))
 
+    def test_reword_replaces_one_rules_statement_and_keeps_the_rest(self):
+        self.add(INSTALL, graph="install")
+        self.add('id:convention-brief a mw:Convention ; rdfs:label "Brief" ; mw:appliesTo id:person-sam-taylor ; '
+                 'mw:appliesAt "always" ; mw:statement "Be brief." ; mw:evidence "e" .', graph="principal")
+        out = self.midway("know", "reword", "id:convention-brief", 'Be brief: three lines at most, "plain" words.')
+        self.assertIn("Reworded id:convention-brief in the principal graph.", out)
+        self.assertIn("of 9,500 characters", out)  # an "always" rule: session start's room is reported
+        kept = self.midway("know", "sparql", 'ASK { GRAPH g:principal { id:convention-brief mw:statement '
+                           '"Be brief: three lines at most, \\"plain\\" words." ; mw:appliesAt "always" ; dcterms:created ?d } '
+                           'FILTER NOT EXISTS { id:convention-brief mw:statement "Be brief." } }')
+        self.assertEqual(kept.strip(), "True")
+        self.midway("know", "reword", "convention-brief", stdin="From stdin.\n")
+        self.assertIn("From stdin.", self.midway("know", "run", "principal-rules"))
+
+    def test_reword_is_refused_without_one_held_statement(self):
+        self.assertIn("holds no statement", self.midway("know", "reword", "id:lesson-never", "x", ok=False))
+        self.add('id:lesson-two a mw:Lesson ; rdfs:label "Two" ; mw:statement "One way." ; mw:evidence "e" .')
+        self.add('id:lesson-two mw:statement "Another way." .', graph="interview")
+        self.assertIn("more than one graph", self.midway("know", "reword", "id:lesson-two", "A third way.", ok=False))
+        self.assertIn("Give the new statement", self.midway("know", "reword", "id:lesson-two", stdin=" ", ok=False))
+
     # ----- reasoning -----
 
     def test_inference_follows_a_long_chain(self):
@@ -159,6 +182,12 @@ class Midway(unittest.TestCase):
         gaps = self.rows("know", "run", "gaps")
         self.assertIn(("repository serves no system", "lonely"), [(g["gap"], g["label"]) for g in gaps])
 
+    def test_principal_is_one_row_when_its_facts_are_in_more_than_one_graph(self):
+        self.add(INSTALL, graph="install")
+        self.add('id:person-sam-taylor rdfs:label "Sam Taylor" . id:organisation-this rdfs:label "Example Org" .', graph="principal")
+        rows = self.rows("know", "run", "principal")
+        self.assertEqual([(r["principalName"], r["callName"], r["organisationName"]) for r in rows], [("Sam Taylor", "Sam", "Example Org")])
+
     def test_stats_count_each_thing_once_and_leave_out_the_schema(self):
         self.add('id:policy-one a mw:Policy ; rdfs:label "One" ; mw:statement "One." ; mw:evidence "e" .')
         stats = {r["class"]: r["things"] for r in self.rows("know", "stats")}
@@ -174,6 +203,13 @@ class Midway(unittest.TestCase):
         out = self.midway("context")
         self.assertIn("You are Alex", out)
         self.assertLessEqual(len(out), 9500 + 1)
+
+    def test_the_guide_never_grows(self):
+        """Session start prints the guide in full before the principal's rules, so its room comes out of theirs."""
+        guide = MIDWAY.parents[1] / "context" / "guide.md"
+        self.assertLessEqual(len(guide.read_text()), GUIDE_LIMIT, "Make room in the guide before adding to it.")
+        self.add(INSTALL, graph="install")
+        print(f"\nSession start with the guide and no rules: {len(self.midway('context')):,} characters", end=" ", flush=True)
 
     def test_always_rules_that_would_overflow_are_named_not_cut_off(self):
         self.add(INSTALL, graph="install")
@@ -425,6 +461,58 @@ class Midway(unittest.TestCase):
         self.midway("diagram")
         self.assertTrue((Path(self.env["MIDWAY_HOME"]) / "midway.html").is_file())
         self.assertIn("never written into Midway's own folder", self.midway("diagram", "--out", str(MIDWAY.parents[1]), ok=False))
+
+    # ----- repositories: a workspace, and a clone the first time work needs one -----
+
+    def code_host(self) -> Path:
+        """A GitHub code host whose stand-in gh notes each clone and makes the folder a repository, one repository on it,
+        and a workspace."""
+        tools = Path(self.tmp.name) / "code-host-bin"
+        tools.mkdir()
+        (tools / "gh").write_text('#!/bin/sh\necho "$@" >> "$MIDWAY_HOME/gh-calls"\n[ "$1 $2" = "repo clone" ] && git init -q "$4" && '
+                                   'git -C "$4" remote add origin "https://github.com/$3.git"\n')
+        (tools / "gh").chmod(0o755)
+        self.env["PATH"] = f"{tools}{os.pathsep}{self.env['PATH']}"
+        self.add("""
+            id:tool-host a mw:Tool ; rdfs:label "Host" ; mw:provides mw:CodeHost ; mw:provider "github" ; mw:reachedBy id:binding-host .
+            id:binding-host a mw:Binding ; rdfs:label "Host CLI" ; mw:mode "cli" ; mw:command "gh" .
+        """, graph="tools")
+        self.add('id:repository-app a mw:Repository ; rdfs:label "app" ; mw:path "owner/app" .', graph="code")
+        workspace = Path(self.tmp.name) / "workspace"
+        (Path(self.env["MIDWAY_HOME"]) / "settings.json").write_text(json.dumps({"workspace": str(workspace)}))
+        return workspace
+
+    def clones(self) -> list[str]:
+        calls = Path(self.env["MIDWAY_HOME"]) / "gh-calls"
+        return calls.read_text().splitlines() if calls.exists() else []
+
+    def test_a_repository_is_cloned_into_the_workspace_the_first_time_only(self):
+        workspace = self.code_host()
+        self.assertEqual(self.midway("repo").strip(), str(workspace))
+        self.assertEqual(self.midway("repo", "app").strip(), str(workspace / "app"))
+        self.assertEqual(self.midway("repo", "owner/app").strip(), str(workspace / "app"))  # by its code-host path, cloned once
+        self.assertEqual(self.clones(), [f"repo clone owner/app {workspace / 'app'}"])
+        self.assertIn("knows no repository", self.midway("repo", "missing", ok=False))
+
+    def test_a_checkout_is_relative_to_the_workspace(self):
+        workspace = self.code_host()
+        self.add('id:repository-app mw:checkout "team/app" .', graph="code")
+        self.assertEqual(self.midway("repo", "id:repository-app").strip(), str(workspace / "team" / "app"))
+        self.assertEqual(self.clones(), [f"repo clone owner/app {workspace / 'team' / 'app'}"])
+
+    def test_an_unrecorded_checkout_is_found_by_its_remote(self):
+        workspace = self.code_host()
+        there = workspace / "elsewhere" / "app-copy"
+        subprocess.run(["git", "init", "-q", str(there)], check=True)
+        subprocess.run(["git", "-C", str(there), "remote", "add", "origin", "git@github.com:Owner/app.git"], check=True)
+        self.assertEqual(self.midway("repo", "app").strip(), str(there))
+        self.assertEqual(self.clones(), [])
+
+    def test_a_repository_is_cloned_where_it_is_told(self):
+        workspace = self.code_host()
+        self.assertEqual(self.midway("repo", "app", "--to", "team/app").strip(), str(workspace / "team" / "app"))
+        self.assertEqual(self.midway("repo", "app").strip(), str(workspace / "team" / "app"))  # found again by its remote
+        self.assertEqual(len(self.clones()), 1)
 
 
 if __name__ == "__main__":

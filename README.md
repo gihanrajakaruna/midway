@@ -92,7 +92,9 @@ Placeholders such as `{name}` are shell-quoted, secret values travel on stdin, a
 | `midway know find <words>` / `show <thing>` | Find things, or every fact about one |
 | `midway know add --graph <graph> <file>` | Add facts, validated against the shapes |
 | `midway know retire id:<old> --by id:<new>` | Retire a fact, or replace it |
+| `midway know reword id:<rule> "<statement>"` | Reword a rule held on this install, validated before it is saved |
 | `midway tool <capability>` | Which tool to use for a job, and how to reach it |
+| `midway repo <repository>` | A repository's folder in your workspace, cloned the first time work needs it |
 | `midway change show` / `record --file <json>` / `close --as Completed` `<id>` | Read a change record, write its close-out fields, or close it |
 | `midway deploy <project> <job> --change <id>` | Play one guarded production deploy job and follow it to its end |
 | `midway journeys --environment test` | Run every journey as every persona |
@@ -102,6 +104,8 @@ Placeholders such as `{name}` are shell-quoted, secret values travel on stdin, a
 | `midway memory threads` | The orchestrator's open work |
 
 `midway -h` lists everything.
+
+Keep your repositories under one workspace folder, set in `settings.json` as `"workspace": "~/code"` (the home folder if unset), and record each repository's `mw:checkout` relative to it, such as `team/service`. Moving the workspace is then one setting. `midway repo` finds a checkout that is not recorded by its remote, and clones one that is not there.
 
 ## Where your data lives
 
