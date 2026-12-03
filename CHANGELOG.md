@@ -2,6 +2,10 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## Unreleased
+
+- A scheduled job no longer keeps a Midway copy's own `bin` folder on its PATH. Installed from a Claude Code session, it kept that session's plugin copy there, which an update removes and a move to another install leaves pointing at the old one. Run `midway jobs install` once to rewrite the schedule.
+
 ## 0.2.0
 
 - Session start always fits what Claude Code keeps: once the optional parts are at their shortest, the longest "always" rules are named, never cut off, and `midway know add` warns when that starts.

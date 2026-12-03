@@ -131,11 +131,20 @@ def uninstall():
             told("systemctl", "--user", "daemon-reload")
 
 
+def midway_copy(folder: str) -> bool:
+    """Whether a PATH entry is a Midway copy's own bin folder: the installed plugin's, or a checkout's."""
+    path = Path(folder)
+    return path.name == "bin" and (path.parent / "lib" / "midway" / "cli.py").is_file()
+
+
 def environment() -> dict[str, str]:
     """What a scheduled job needs from the shell that installed it. A login shell reads no interactive profile, where
-    tools such as uv and claude are often put on PATH, so each job takes the installer's PATH."""
+    tools such as uv and claude are often put on PATH, so each job takes the installer's PATH. A Midway copy's own
+    bin folder is left out: Claude Code puts the plugin's on a session's PATH, and an update, or a move to another
+    install, removes that copy or leaves an old one behind. A job reaches Midway through the launcher."""
     return {"PATH": ":".join(d for d in os.environ.get("PATH", "/usr/bin:/bin").split(":")
-                             if "/.cache/uv/" not in d),  # not uv's own throwaway environment
+                             if "/.cache/uv/" not in d  # not uv's own throwaway environment
+                             and not midway_copy(d)),
             "MIDWAY_HOME": str(HOME),
             # the claude the installer runs: a login shell can put an older system copy first
             "MIDWAY_CLAUDE": shutil.which("claude") or "claude"}
