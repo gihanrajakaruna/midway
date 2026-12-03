@@ -6,7 +6,7 @@ description: "Starts a session for a change or other work with a workflow of its
 # Sessions
 
 ## Which way you work
-Starting and following sessions needs the Claude desktop app's session tools: `start_session`, `get_session`, `list_sessions`, `list_events`, `SendMessage`, and to pin a home, `set_session_title` and `set_pinned`. Check that they are available (loaded, or listed as deferred tools you can load) before using this skill's desktop parts.
+Starting and following sessions needs the Claude desktop app's session tools: `start_session`, `get_session`, `list_sessions`, `list_events`, `SendMessage`, `archive_session`, and to pin and clear a home, `set_session_title`, `set_pinned`, `clear_session` and the scheduled-task tools. Check that they are available (loaded, or listed as deferred tools you can load) before using this skill's desktop parts.
 
 **Without them (Claude Code in a terminal):** do the work in this session with the skill it needs. Keep each piece of open work as a thread, `midway memory open --title "<title>"`, update it as it moves (`midway memory update <id> --state waiting --note "<next step>"`) and close it when verified, so the next session sees it at session start. Where the principal wants work running in parallel, give them the brief below to start it themselves in a new terminal (`claude` in the work's folder), and open a thread for it. The rest of this skill is for the desktop app.
 
@@ -24,13 +24,16 @@ For a change to one of the organisation's systems (the deliver skill) or other w
    When you stop, end with your report: status, evidence with links, what is not done, questions.
    ```
    `background`: the principal in one line, why this work, and any decision they have already made.
+   When the work will read observability or any other time-series data, add its window to the brief (`from the deploy, in five-minute windows` or `at most one day`). Midway's window guard refuses a log read over a day and any other time-series read over seven days, unless the install's settings allow more.
 3. `midway memory open --title "<title>" --session <its local_ id>`, then tell the principal in one line: [title](#<its local_ id>).
 
 An approving reviewer must have had no part in the change: when a change needs review-account approvals, start each reviewer as a fresh session from home with a brief naming the merge request, its head and the review account, and tell the change's session the outcome with `SendMessage`.
 
+The desktop app starts a session only in a turn the principal's own message began: never in a check-in, a wake-up, or a turn another session's message began. So start everything a piece of work will need in the turn the principal asks for it: the change's session and, when it needs review-account approvals, each reviewer session at the same time, briefed to stand by until you send the merge request and its exact head. Give the change's session their names so it can send the head to them itself. Only when something truly could not be foreseen, start it in the principal's next turn and tell them in one line that it waits for their next message.
+
 ## When a session ends a turn
 Read its last few messages (`list_events`). Then:
-- **Done:** check its evidence against the ontology's rules and the principal's instructions (the right tests, CI on the head, end to end after the last deploy, merge state, approvals). A gap goes back to that session. Report, then `midway memory close <id> --note "<outcome>"`. When a next step waits on the principal, `midway memory update <id> --state waiting --note "<next step>"` instead.
+- **Done:** check its evidence against the ontology's rules and the principal's instructions (the right tests, CI on the head, end to end after the last deploy, merge state, approvals). A gap goes back to that session. Report, then `midway memory close <id> --note "<outcome>"`. When a next step waits on the principal, `midway memory update <id> --state waiting --note "<next step>"` instead. Once it has reported its work done (merged, released and checked in production), archive it and its reviewer sessions in the same turn, without asking, even while its change stays open for monitoring: you run that monitoring and the close-out from home.
 - **A question for the principal, or a decision:** tell them with the link and the one decision (a push notification too, where `PushNotification` is available), and mark the thread waiting.
 - **A question you understand:** answer it with `SendMessage`.
 - **An approval:** tell the principal what it is with the full links, in a push notification where available, and mark the thread waiting.
@@ -46,10 +49,18 @@ The hook opens a thread titled with the command they typed, its session noted as
 While any thread is open, keep a self-paced loop running (the loop skill with no interval). At each check:
 1. For each open thread's session, and every other running session in `list_sessions`: its state, how full it is (`get_usage`), and its last few messages when something looks off.
 2. Act:
-   - Working fine: log one line starting `Check-in:`.
+   - Working fine: log one line starting `Check-in:` and ending `next HH:MM` (the time of the next check), so a stall shows.
    - Waiting on the principal: they know. Do not ping again; leave it until they act or ask.
    - Finished, or waiting on a question: treat it as the end of a turn (above).
    - Quiet, with no progress since the last check: `SendMessage` "How's it going?". Still none at the next check: tell the principal, with the session link.
    - Context at 60% or more: tell the session to write its hand-over to a file in its folder and clear itself at its next safe point, after the step in flight. Check at the next check-in that it did.
-3. Never stop or restart a session.
-4. Pick the next check from the work: 5 minutes for something about to finish, 30 when nothing says otherwise, an hour for a long quiet run. End the loop when no thread is open.
+3. Sweep: from `list_sessions`, archive without asking every session whose job is finished: a change's session that has reported done and its reviewers, superseded reviewers, and scheduled-task runs already acted on or replaced by a newer one. Keep running ones, ones waiting on the principal, the latest unread report of each scheduled task, and the principal's own conversations.
+4. Never stop or restart a session.
+5. Pick the next check from the work: 5 minutes for something about to finish, 30 when nothing says otherwise, an hour for a long quiet run. End the loop when no thread is open.
+
+## Clearing home
+When home's own context is at 60% or more, clear it at a quiet moment. A wake-up or timer set inside a session dies when the session is cleared, so never rely on one to restart it.
+1. Write the hand-over to a file in home's folder: the task in the principal's exact words, what is done, the next step, every head, gate and rule in play.
+2. Outside the session, arm a one-time scheduled task of the desktop app that sends home a message to carry on, a few minutes ahead (`create_scheduled_task` the first time, then `update_scheduled_task` with its one-time `fireAt`), and read the armed time back.
+3. Then `clear_session` on "self" and end the turn. If the task cannot be armed, do not clear.
+4. On the restart: log `Check-in: restarted ... next HH:MM`, read the hand-over, start the loop again and carry on with the work.

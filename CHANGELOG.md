@@ -8,6 +8,7 @@ Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor ve
 - A window guard refuses observability and time-series reads wider than the install allows (logs a day, other data seven days, set in `settings.json`).
 - `midway deploy <project> <job> --change <id>` plays one manual production deploy job only when every guard the deploy tool's binding sets passes, then follows it to its end.
 - `midway change record <id> --file <json>` writes a change record's close-out fields through the change-management tool's `record` operation, and only those fields.
+- Sessions: finished sessions are archived without asking, when a change's session reports done and at every check-in; reviewer sessions start with the change's session, since the desktop app starts sessions only in the principal's turns; home clears itself with a one-time scheduled restart; check-in lines name the next check; and briefs for observability work state their window.
 
 ## 0.1.0
 
