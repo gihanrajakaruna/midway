@@ -118,6 +118,8 @@ def know(args):
         o.save(f"{'Replace' if args.replace else 'Add to'} {args.graph}")
         if args.action == "accept":
             proposal.unlink()
+        if '"always"' in text:  # session start prints "always" rules in full, and its room is fixed
+            session_start_room()
         if written == args.graph:
             print(f"Saved to the {args.graph} graph.")
             return
@@ -137,7 +139,9 @@ def know(args):
         print("Valid." if ok else report)
 
 
-CONTEXT_LIMIT = 9500  # characters; Claude Code keeps about the first 10,000 of a session-start hook's output
+# Characters. Past about 10,000, Claude Code keeps none of a session-start hook's output in context: it saves the whole
+# to a file and shows the session only a 2,000-character preview. So the text must always fit, with a margin.
+CONTEXT_LIMIT = 9500
 
 
 def context(_):
@@ -149,32 +153,54 @@ def context(_):
     except OSError:
         pass
     synced = org.maybe_sync() if org.joined() else ""
-    o = Ontology()
+    print(session_context(Ontology(), synced)[0])
+
+
+def session_start_room():
+    """Say how full session start is, and warn when "always" rules no longer fit in full."""
+    from .ontology import Ontology
+    text, named_only = session_context(Ontology())
+    print(f"Session start is {len(text):,} of {CONTEXT_LIMIT:,} characters.")
+    if named_only:
+        print(f"Warning: it is full, so {len(named_only)} \"always\" rule(s) are named there, not printed: {'; '.join(named_only)}. "
+              "Shorten one, or set it to the stage it matters at (mw:appliesAt) instead of always.")
+
+
+def session_context(o, synced: str = "") -> tuple[str, list[str]]:
+    """The orchestrator's session-start text, and the labels of any "always" rules it names without printing, to fit."""
+    from . import org
     who = o.run("principal")
     guide = (ROOT / "context" / "guide.md").read_text()
     if not who:
         from .launcher import LAUNCHER
-        print(f"Midway is installed but not set up. The principal sets it up by running `{LAUNCHER} setup` in a terminal "
-              "(or `midway setup`, once `midway launcher --link` has put it on their PATH).")
-        return
+        return (f"Midway is installed but not set up. The principal sets it up by running `{LAUNCHER} setup` in a terminal "
+                "(or `midway setup`, once `midway launcher --link` has put it on their PATH)."), []
     w = who[0]
     name = w.get("callName") or w["principalName"]
     guide = guide.format(orchestrator=w["orchestratorName"], principal=name,
                          pronouns=w.get("pronouns") or "they/them", organisation=w.get("organisationName") or "the organisation")
 
-    rules = o.select("""SELECT ?r (SAMPLE(?s) AS ?statement) (SAMPLE(?a) AS ?area) (MAX(?on) AS ?always) WHERE {
-        ?i a mw:Installation ; mw:principal ?p . ?r mw:appliesTo ?p ; mw:statement ?s .
-        FILTER NOT EXISTS { ?r mw:retired true } OPTIONAL { ?r mw:area ?a }
+    rules = o.select("""SELECT ?r (SAMPLE(?s) AS ?statement) (SAMPLE(?l) AS ?label) (SAMPLE(?a) AS ?area) (MAX(?on) AS ?always)
+        WHERE { ?i a mw:Installation ; mw:principal ?p . ?r mw:appliesTo ?p ; mw:statement ?s .
+        FILTER NOT EXISTS { ?r mw:retired true } OPTIONAL { ?r mw:area ?a } OPTIONAL { ?r rdfs:label ?l }
         BIND(EXISTS { ?r mw:appliesAt "always" } AS ?on) } GROUP BY ?r ORDER BY ?area ?r""")
     always = [r for r in rules if r["always"] == "true"]
-    how = ""
-    if rules:  # the rules the principal wants in every session, in full; the rest are read when work reaches them
-        how = f"\n## How {name} works\n"
-        if always:
-            how += "These apply in every session:\n" + "\n".join(f"- {r['statement']}" for r in always) + "\n\n"
-        how += (f"{len(rules) - len(always)} more rules apply to {name} by topic. Read them with `midway know run principal-rules` "
-                "before you act on an approval, a sign-in, a release, a message or anything outward-facing, and find one by topic "
-                "with `midway know run rules-for text=<topic>` or `midway know find <words>`.")
+    full, named_only = list(always), []  # printed in full; named only, when the full text would not fit
+
+    def how() -> str:  # the rules the principal wants in every session, in full; the rest are read when work reaches them
+        if not rules:
+            return ""
+        out = f"\n## How {name} works\n"
+        if full:
+            out += "These apply in every session:\n" + "\n".join(f"- {r['statement']}" for r in full) + "\n"
+        if named_only:
+            out += ("These apply in every session too but do not fit here, so read them now with `midway know run principal-rules`: "
+                    + "; ".join(r.get("label") or r["r"] for r in named_only) + ".\n")
+        if full or named_only:
+            out += "\n"
+        return out + (f"{len(rules) - len(always)} more rules apply to {name} by topic. Read them with `midway know run principal-rules` "
+                      "before you act on an approval, a sign-in, a release, a message or anything outward-facing, and find one by topic "
+                      "with `midway know run rules-for text=<topic>` or `midway know find <words>`.")
 
     shared = [""]
     if not org.joined() and org.unsplit():
@@ -215,18 +241,22 @@ def context(_):
                + ". `midway know queries` says what each does."]
     holds = ["\n\n## What the ontology holds\n" + ", ".join(f"{r['things']} {r['class'].split(':')[1]}" for r in o.stats()), ""]
 
-    # Claude Code keeps only about the first 10,000 characters of a session-start hook's output, so the guide and the
-    # principal's rules come first, and the least needed parts shorten or drop until the whole fits.
+    # The whole must fit CONTEXT_LIMIT, so the least needed parts shorten or drop first. If it still does not fit, the
+    # longest "always" rules are named instead of printed, never cut off, and `midway know add` warns when that starts.
     parts = {"shared": shared, "threads": threads, "queries": queries, "holds": holds}
     pick = {k: 0 for k in parts}
 
     def text() -> str:
-        return guide.rstrip("\n") + "\n" + how + "".join(parts[k][pick[k]] for k in ("shared", "threads", "queries", "holds"))
+        return guide.rstrip("\n") + "\n" + how() + "".join(parts[k][pick[k]] for k in ("shared", "threads", "queries", "holds"))
 
     for k in ("holds", "queries", "threads", "shared"):
         while len(text()) > CONTEXT_LIMIT and pick[k] < len(parts[k]) - 1:
             pick[k] += 1
-    print(text())
+    while len(text()) > CONTEXT_LIMIT and full:
+        longest = max(full, key=lambda r: len(r["statement"]))
+        full.remove(longest)
+        named_only.append(longest)
+    return text(), [r.get("label") or r["r"] for r in named_only]
 
 
 def remember(args):

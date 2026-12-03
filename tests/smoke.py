@@ -167,6 +167,28 @@ class Midway(unittest.TestCase):
         self.assertIn("You are Alex", out)
         self.assertLessEqual(len(out), 9500 + 1)
 
+    def test_always_rules_that_would_overflow_are_named_not_cut_off(self):
+        self.add(INSTALL, graph="install")
+        rules = "".join(f'id:convention-c{i:02} a mw:Convention ; rdfs:label "Rule {i:02}" ; mw:appliesTo id:person-sam-taylor ; '
+                        f'mw:appliesAt "always" ; mw:statement "Statement {i:02}. {"Do this carefully. " * (15 + i)}" ; '
+                        f'mw:evidence "e" .\n' for i in range(30))
+        added = self.add(rules, graph="principal")
+        self.assertIn("Warning: it is full", added)
+        out = self.midway("context")
+        self.assertLessEqual(len(out), 9500 + 1)
+        self.assertIn("do not fit here", out)
+        for i in range(30):  # every rule is printed whole or named, never cut off part-way
+            printed = f"Statement {i:02}. {'Do this carefully. ' * (15 + i)}".strip() in out
+            self.assertTrue(printed or f"Rule {i:02}" in out, f"rule {i} is missing")
+        self.assertNotIn("Statement 29.", out)  # the longest go first
+
+    def test_know_add_says_how_full_session_start_is(self):
+        self.add(INSTALL, graph="install")
+        added = self.add('id:convention-short a mw:Convention ; rdfs:label "Short" ; mw:appliesTo id:person-sam-taylor ; '
+                         'mw:appliesAt "always" ; mw:statement "Be brief." ; mw:evidence "e" .', graph="principal")
+        self.assertIn("of 9,500 characters", added)
+        self.assertNotIn("Warning", added)
+
     def test_a_business_fact_naming_the_principal_is_refused(self):
         self.add(INSTALL, graph="install")
         self.midway("org", "start", "--name", "Example Org")
