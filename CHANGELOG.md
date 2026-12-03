@@ -8,7 +8,7 @@ Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor ve
 - Sessions start in the repository's folder, or the workspace for a change across repositories, with a worktree per change and a model per session.
 - Check-ins keep the machine awake while threads are open, where the desktop app offers it.
 - A workspace setting (`"workspace"` in `settings.json`, the home folder by default): a repository's `mw:checkout` is relative to it, so moving the workspace is one setting.
-- `midway repo <repository>` gives a repository's folder, cloning it into the workspace the first time work needs it; `midway repo` alone prints the workspace.
+- `midway repo <repository>` gives a repository's folder: its recorded checkout, else a clone found in the workspace by its remote, else a fresh clone into the workspace's `clone_into` folder (settings, the workspace itself by default) or `--to <folder>`. It records the checkout it finds or makes in the install's own graph, and refuses to clone into a folder another repository would use. `midway repo` alone prints the workspace, and the `repositories` query shows the install's own checkout first.
 - `midway know reword id:<rule> "<statement>"` replaces one rule's statement where this install holds it, and saves only if the shapes still pass.
 - The `principal` named query returns one row when the same facts are held in more than one graph.
 

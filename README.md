@@ -105,7 +105,7 @@ Placeholders such as `{name}` are shell-quoted, secret values travel on stdin, a
 
 `midway -h` lists everything.
 
-Keep your repositories under one workspace folder, set in `settings.json` as `"workspace": "~/code"` (the home folder if unset), and record each repository's `mw:checkout` relative to it, such as `team/service`. Moving the workspace is then one setting. `midway repo` finds a checkout that is not recorded by its remote, and clones one that is not there.
+Keep your repositories under one workspace folder, set in `settings.json` as `"workspace": "~/code"` (the home folder if unset), and record each repository's `mw:checkout` relative to it, such as `team/service`. Moving the workspace is then one setting. `midway repo` finds a checkout that is not recorded by its remote, clones one that is not there into the workspace's `"clone_into"` folder (the workspace itself if unset), and records the checkout it finds or makes in your own graph.
 
 ## Where your data lives
 

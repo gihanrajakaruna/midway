@@ -464,7 +464,7 @@ class Midway(unittest.TestCase):
 
     # ----- repositories: a workspace, and a clone the first time work needs one -----
 
-    def code_host(self) -> Path:
+    def code_host(self, **settings) -> Path:
         """A GitHub code host whose stand-in gh notes each clone and makes the folder a repository, one repository on it,
         and a workspace."""
         tools = Path(self.tmp.name) / "code-host-bin"
@@ -479,20 +479,29 @@ class Midway(unittest.TestCase):
         """, graph="tools")
         self.add('id:repository-app a mw:Repository ; rdfs:label "app" ; mw:path "owner/app" .', graph="code")
         workspace = Path(self.tmp.name) / "workspace"
-        (Path(self.env["MIDWAY_HOME"]) / "settings.json").write_text(json.dumps({"workspace": str(workspace)}))
+        (Path(self.env["MIDWAY_HOME"]) / "settings.json").write_text(json.dumps({"workspace": str(workspace), **settings}))
         return workspace
 
     def clones(self) -> list[str]:
         calls = Path(self.env["MIDWAY_HOME"]) / "gh-calls"
         return calls.read_text().splitlines() if calls.exists() else []
 
+    def recorded(self, checkout: str) -> bool:
+        return self.midway("know", "sparql", f'ASK {{ GRAPH g:install {{ id:repository-app mw:checkout "{checkout}" }} }}').strip() == "True"
+
     def test_a_repository_is_cloned_into_the_workspace_the_first_time_only(self):
         workspace = self.code_host()
         self.assertEqual(self.midway("repo").strip(), str(workspace))
         self.assertEqual(self.midway("repo", "app").strip(), str(workspace / "app"))
+        self.assertTrue(self.recorded("app"))  # relative to the workspace
         self.assertEqual(self.midway("repo", "owner/app").strip(), str(workspace / "app"))  # by its code-host path, cloned once
         self.assertEqual(self.clones(), [f"repo clone owner/app {workspace / 'app'}"])
         self.assertIn("knows no repository", self.midway("repo", "missing", ok=False))
+
+    def test_a_clone_goes_into_the_folder_settings_name(self):
+        workspace = self.code_host(clone_into="org")
+        self.assertEqual(self.midway("repo", "app").strip(), str(workspace / "org" / "app"))
+        self.assertTrue(self.recorded("org/app"))
 
     def test_a_checkout_is_relative_to_the_workspace(self):
         workspace = self.code_host()
@@ -500,20 +509,24 @@ class Midway(unittest.TestCase):
         self.assertEqual(self.midway("repo", "id:repository-app").strip(), str(workspace / "team" / "app"))
         self.assertEqual(self.clones(), [f"repo clone owner/app {workspace / 'team' / 'app'}"])
 
-    def test_an_unrecorded_checkout_is_found_by_its_remote(self):
-        workspace = self.code_host()
+    def test_an_unrecorded_checkout_is_found_by_its_remote_and_recorded(self):
+        workspace = self.code_host(clone_into="org")
         there = workspace / "elsewhere" / "app-copy"
         subprocess.run(["git", "init", "-q", str(there)], check=True)
         subprocess.run(["git", "-C", str(there), "remote", "add", "origin", "git@github.com:Owner/app.git"], check=True)
         self.assertEqual(self.midway("repo", "app").strip(), str(there))
+        self.assertTrue(self.recorded("elsewhere/app-copy"))
         self.assertEqual(self.clones(), [])
 
-    def test_a_repository_is_cloned_where_it_is_told(self):
+    def test_two_repositories_sharing_a_folder_name_need_a_folder_each(self):
         workspace = self.code_host()
-        self.assertEqual(self.midway("repo", "app", "--to", "team/app").strip(), str(workspace / "team" / "app"))
-        self.assertEqual(self.midway("repo", "app").strip(), str(workspace / "team" / "app"))  # found again by its remote
-        self.assertEqual(len(self.clones()), 1)
-
+        self.add('id:repository-other-app a mw:Repository ; rdfs:label "other app" ; mw:path "other/app" .', graph="code")
+        self.assertIn("--to", self.midway("repo", "app", ok=False))
+        self.assertEqual(self.clones(), [])
+        self.assertEqual(self.midway("repo", "app", "--to", "owner/app").strip(), str(workspace / "owner" / "app"))
+        self.assertEqual(self.midway("repo", "app").strip(), str(workspace / "owner" / "app"))  # recorded, so found directly
+        self.assertEqual(self.midway("repo", "other/app").strip(), str(workspace / "app"))
+        self.assertEqual(len(self.clones()), 2)
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

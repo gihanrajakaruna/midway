@@ -38,10 +38,10 @@ midway know add --graph lessons fact.ttl
 | `lessons` | what the business learnt from work |
 | `wiki`, `application`, `code`, `people` | the refresh jobs' facts only: each job replaces its whole graph, so a fact added there by hand is lost |
 | `principal` | the principal's own way of working, each rule with `mw:appliesTo` the principal; never shared |
-| `install` | this install's own record: the principal, the orchestrator; never shared |
+| `install` | this install's own record: the principal, the orchestrator, where its repositories are checked out; never shared |
 
 - A new thing gets an id from its kind and label, such as `id:lesson-test-sign-in-expires`, and an `rdfs:label`. Link to existing ids; find them with `midway know find`.
-- A repository's `mw:checkout` is its folder relative to the workspace (`midway repo` prints it), such as `team/service`, so a move is one setting, not a fact per repository.
+- A repository's `mw:checkout` is its folder relative to the workspace (`midway repo` prints it), such as `team/service`, so a move is one setting, not a fact per repository. `midway repo <repository>` records the checkout it finds or clones in `install`, this machine's own.
 - Use the schema's classes and properties. A rule (`mw:Rule` or one of its kinds, such as `mw:Lesson`, `mw:Procedure` or `mw:ApprovalPolicy`) needs a `mw:statement`.
 - A rule the principal wants in every session gets `mw:appliesAt "always"`: session start prints it in full. Every other rule is read when work reaches its topic.
 - Provenance on every rule: `mw:evidence` (in words, where and when it was observed or said) or `prov:wasDerivedFrom` (a link to the page or record it came from, never text). `know add` dates a new rule with `dcterms:created`.
