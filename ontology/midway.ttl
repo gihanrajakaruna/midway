@@ -65,7 +65,7 @@ mw:Capability a owl:Class ; rdfs:subClassOf skos:Concept ; rdfs:label "Capabilit
 mw:CodeHost a mw:Capability ; rdfs:label "code host" .
 mw:Tracker a mw:Capability ; rdfs:label "tracker" .
 mw:Wiki a mw:Capability ; rdfs:label "wiki" .
-mw:ChangeManagement a mw:Capability ; rdfs:label "change management" ; rdfs:comment "Where change records are raised and approved before a release; Midway shows and closes one through its binding's show and close operations, and reads its status (the status operation) before a production deploy." .
+mw:ChangeManagement a mw:Capability ; rdfs:label "change management" ; rdfs:comment "Where change records are raised and approved before a release; Midway shows one, writes its close-out fields and closes it through its binding's show, record and close operations, and reads its status (the status operation) before a production deploy." .
 mw:FeatureFlags a mw:Capability ; rdfs:label "feature flags" .
 mw:Observability a mw:Capability ; rdfs:label "observability" .
 mw:Deploy a mw:Capability ; rdfs:label "deploy" ; rdfs:comment "How releases reach each environment; `midway deploy` plays one production job through its binding's job, play and trace operations, guarded by DEPLOY_SCOPE, DEPLOY_JOBS, RELEASE_TAG, DEPLOY_BARRED and DEPLOY_CHANGE_STATUS in its mw:env." .
@@ -115,7 +115,7 @@ mw:env a owl:DatatypeProperty ; rdfs:domain mw:Binding ; rdfs:range xsd:string ;
 mw:secretEnv a owl:DatatypeProperty ; rdfs:domain mw:Binding ; rdfs:range xsd:string ; rdfs:label "secret setting" ;
     rdfs:comment "NAME=SECRET, a setting filled from the keychain (or the environment) when the connector starts; the value is never stored or printed." .
 mw:operation a owl:DatatypeProperty ; rdfs:domain mw:Binding ; rdfs:range xsd:string ; rdfs:label "operation" ;
-    rdfs:comment "NAME=command, an action Midway runs through this binding in the shell: {placeholders} are filled and quoted, a secret value comes on stdin. Shared secrets use list, read, write and check; change management uses show, status and close; deploy uses job, play and trace." .
+    rdfs:comment "NAME=command, an action Midway runs through this binding in the shell: {placeholders} are filled and quoted, a secret value comes on stdin. Shared secrets use list, read, write and check; change management uses show, status, record and close; deploy uses job, play and trace." .
 mw:tokenName a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "token name" ; rdfs:comment "The name of the secret or variable that holds the token, never its value." .
 mw:account a owl:DatatypeProperty ; rdfs:domain mw:Binding ; rdfs:range xsd:string ; rdfs:label "account" ;
     rdfs:comment "The account a binding acts as, such as a review bot; its token is named by mw:tokenName." .

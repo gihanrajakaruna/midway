@@ -61,7 +61,7 @@ id:tool-tracker a mw:Tool ; rdfs:label "Tracker" ; mw:provides mw:Tracker ; mw:r
 id:binding-tracker-mcp a mw:Binding ; mw:mode "mcp" ; mw:mcpServer "tracker" .
 ```
 
-Where Midway runs a tool itself (copying shared secrets into your keychain, or closing a change record), the binding defines the commands as named operations, so any password manager, vault or change-management system fits:
+Where Midway runs a tool itself (copying shared secrets into your keychain, or recording and closing a change record), the binding defines the commands as named operations, so any password manager, vault or change-management system fits:
 
 ```turtle
 id:binding-team-vault a mw:Binding ; mw:mode "cli" ; mw:command "vault" ;
@@ -93,6 +93,7 @@ Placeholders such as `{name}` are shell-quoted, secret values travel on stdin, a
 | `midway know add --graph <graph> <file>` | Add facts, validated against the shapes |
 | `midway know retire id:<old> --by id:<new>` | Retire a fact, or replace it |
 | `midway tool <capability>` | Which tool to use for a job, and how to reach it |
+| `midway change show` / `record --file <json>` / `close --as Completed` `<id>` | Read a change record, write its close-out fields, or close it |
 | `midway deploy <project> <job> --change <id>` | Play one guarded production deploy job and follow it to its end |
 | `midway journeys --environment test` | Run every journey as every persona |
 | `midway secret set <NAME>` / `pull` / `push` | Keep secrets in the keychain, shared through your store |

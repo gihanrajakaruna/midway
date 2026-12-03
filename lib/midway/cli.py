@@ -415,12 +415,13 @@ def main():
     dp.add_argument("--change", required=True, help="the change it runs under, such as CHG-1510")
     dp.set_defaults(fn=lambda a: __import__("midway.deploys", fromlist=["deploy"]).deploy(a.project, a.job, a.change))
 
-    ch = sub.add_parser("change", help="read a change request, or close it as Completed or Failed")
-    ch.add_argument("action", choices=["show", "close"])
+    ch = sub.add_parser("change", help="read a change request, write its close-out fields, or close it as Completed or Failed")
+    ch.add_argument("action", choices=["show", "record", "close"])
     ch.add_argument("change", help="the change's id, such as CHG-1510")
     ch.add_argument("--as", dest="status", choices=["Completed", "Failed"], help="how it closed")
     ch.add_argument("--reason", help="why it failed")
-    ch.set_defaults(fn=lambda a: __import__("midway.changes", fromlist=["main"]).main(a.action, a.change, a.status, a.reason))
+    ch.add_argument("--file", help="for record: a JSON file with the close-out fields, such as implementation_record, validation and evidence")
+    ch.set_defaults(fn=lambda a: __import__("midway.changes", fromlist=["main"]).main(a.action, a.change, a.status, a.reason, a.file))
 
     mr = sub.add_parser("mcp-run", help="start a local MCP connector with its secrets from the keychain (Claude Code runs this)")
     mr.add_argument("server")

@@ -232,6 +232,25 @@ class Midway(unittest.TestCase):
         self.assertIn("closed CHG-1; true as Failed because it broke",  # one quoted word each: the ; is never run
                       self.midway("change", "close", "CHG-1; true", "--as", "Failed", "--reason", "it broke"))
 
+    def test_a_change_records_only_its_close_out_fields(self):
+        written = Path(self.tmp.name) / "written.json"
+        self.add(f"""
+            id:tool-changes a mw:Tool ; rdfs:label "Changes" ; mw:provides mw:ChangeManagement ; mw:reachedBy id:binding-changes .
+            id:binding-changes a mw:Binding ; rdfs:label "Changes CLI" ; mw:mode "cli" ;
+                mw:operation "record=cp {{file}} {written} && echo recorded {{id}}" .
+        """, graph="tools")
+        given = Path(self.tmp.name) / "close-out.json"
+        given.write_text(json.dumps({"implementation_record": "Deployed v1.2.3.", "validation": "Journeys passed.",
+                                     "evidence": "https://example.com/run/1", "status": "Completed", "note": ""}))
+        out = self.midway("change", "record", "CHG-1", "--file", str(given))
+        self.assertIn("recorded CHG-1", out)
+        self.assertIn("Left out, as they are not close-out fields: status", out)
+        self.assertEqual(json.loads(written.read_text()), {"implementation_record": "Deployed v1.2.3.",
+                                                           "validation": "Journeys passed.", "evidence": "https://example.com/run/1"})
+        given.write_text(json.dumps({"status": "Completed"}))
+        self.assertIn("none of the close-out fields", self.midway("change", "record", "CHG-1", "--file", str(given), ok=False))
+        self.assertIn("needs --file", self.midway("change", "record", "CHG-1", ok=False))
+
     # ----- deploys: one guarded production job, through the tool the ontology names -----
 
     def deploy_tool(self, barred: str = "", guards: bool = True) -> Path:

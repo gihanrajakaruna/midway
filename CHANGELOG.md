@@ -7,6 +7,7 @@ Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor ve
 - Session start always fits what Claude Code keeps: once the optional parts are at their shortest, the longest "always" rules are named, never cut off, and `midway know add` warns when that starts.
 - A window guard refuses observability and time-series reads wider than the install allows (logs a day, other data seven days, set in `settings.json`).
 - `midway deploy <project> <job> --change <id>` plays one manual production deploy job only when every guard the deploy tool's binding sets passes, then follows it to its end.
+- `midway change record <id> --file <json>` writes a change record's close-out fields through the change-management tool's `record` operation, and only those fields.
 
 ## 0.1.0
 
