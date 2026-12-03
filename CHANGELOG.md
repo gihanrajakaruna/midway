@@ -2,7 +2,7 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
-## Unreleased
+## 0.3.0
 
 - The orchestrator is chief of staff in its home session: it answers only from its memory, session reports, the ontology and its log, sends all other work to its own session on the model it picks, and keeps its own context small. The guide is shorter overall, leaving more of session start for the principal's rules.
 - Sessions start in the repository's folder, or the workspace for a change across repositories, with a worktree per change and a model per session.
