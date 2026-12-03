@@ -251,6 +251,34 @@ class Midway(unittest.TestCase):
         self.assertIn("none of the close-out fields", self.midway("change", "record", "CHG-1", "--file", str(given), ok=False))
         self.assertIn("needs --file", self.midway("change", "record", "CHG-1", ok=False))
 
+    # ----- refresh jobs run unattended -----
+
+    def fake_claude(self) -> Path:
+        """A stand-in for claude that notes the environment a job's session gets."""
+        fake = Path(self.tmp.name) / "claude"
+        fake.write_text('#!/bin/sh\nenv > "$MIDWAY_HOME/job-env"\necho "Digest: nothing to do."\n')
+        fake.chmod(0o755)
+        self.env["MIDWAY_CLAUDE"] = str(fake)
+        return Path(self.env["MIDWAY_HOME"]) / "job-env"
+
+    def test_a_job_signs_in_to_git_through_the_code_hosts_tool_and_never_prompts(self):
+        noted = self.fake_claude()
+        self.add("""
+            id:tool-host a mw:Tool ; rdfs:label "Host" ; mw:provides mw:CodeHost ; mw:provider "github" ; mw:reachedBy id:binding-host .
+            id:binding-host a mw:Binding ; rdfs:label "Host CLI" ; mw:mode "cli" ; mw:command "gh" .
+        """, graph="tools")
+        self.assertIn("Digest: nothing to do.", self.midway("jobs", "run", "wiki"))
+        env = dict(line.split("=", 1) for line in noted.read_text().splitlines() if "=" in line)
+        self.assertEqual(env["MIDWAY_JOB"], "wiki")
+        self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
+        self.assertEqual([env["GIT_CONFIG_VALUE_0"], env["GIT_CONFIG_VALUE_1"]], ["", "!gh auth git-credential"])
+
+    def test_a_jobs_own_session_never_starts_the_job_again(self):
+        noted = self.fake_claude()
+        self.env["MIDWAY_JOB"] = "code"
+        self.assertIn("already the 'code' job", self.midway("jobs", "run", "code", ok=False))
+        self.assertFalse(noted.exists())
+
     # ----- deploys: one guarded production job, through the tool the ontology names -----
 
     def deploy_tool(self, barred: str = "", guards: bool = True) -> Path:
