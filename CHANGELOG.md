@@ -2,7 +2,7 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
-## Unreleased
+## 0.2.0
 
 - Session start always fits what Claude Code keeps: once the optional parts are at their shortest, the longest "always" rules are named, never cut off, and `midway know add` warns when that starts.
 - A window guard refuses observability and time-series reads wider than the install allows (logs a day, other data seven days, set in `settings.json`).
@@ -12,6 +12,7 @@ Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor ve
 - The guide says the orchestrator never stops, clears or restarts another session; home may clear only itself (sessions skill).
 - Refresh jobs run unattended: a job's own session never starts the job again, and git signs in through the code host's command-line tool (`glab` or `gh`), never a keychain prompt.
 - The people refresh job writes each person's tool account as its own thing (`foaf:OnlineAccount` with label, `mw:username` and source), so links from people pass the link check.
+- A refresh job or other command no longer crashes when the `claude` command is not on PATH; it finds no connectors and uses the command-line tool.
 
 ## 0.1.0
 
