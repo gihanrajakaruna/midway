@@ -153,7 +153,13 @@ def context(_):
     except OSError:
         pass
     synced = org.maybe_sync() if org.joined() else ""
-    print(session_context(Ontology(), synced)[0])
+    o = Ontology()
+    try:  # the window guard reads which connectors and tools to guard without loading the ontology
+        from . import windowguard
+        windowguard.note(o)
+    except Exception:
+        pass
+    print(session_context(o, synced)[0])
 
 
 def session_start_room():
@@ -345,6 +351,9 @@ def main():
     sub.add_parser("context", help="the orchestrator's session-start context").set_defaults(fn=context)
     sub.add_parser("prompt-hook", help="note a plugin command the principal typed (the hook; reads the event on stdin)").set_defaults(
         fn=lambda a: __import__("midway.memory", fromlist=["prompt_hook"]).prompt_hook(sys.stdin.read()))
+    sub.add_parser("window-guard", help="refuse an observability or time-series read wider than the install allows (the hook; "
+                                    "reads the event on stdin)").set_defaults(
+        fn=lambda a: __import__("midway.windowguard", fromlist=["hook"]).hook(sys.stdin.read()))
 
     mem = sub.add_parser("memory", help="the orchestrator's log and open threads").add_subparsers(dest="memory", required=True)
     o = mem.add_parser("open", help="open a thread of work")

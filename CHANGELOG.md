@@ -5,6 +5,7 @@ Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor ve
 ## Unreleased
 
 - Session start always fits what Claude Code keeps: once the optional parts are at their shortest, the longest "always" rules are named, never cut off, and `midway know add` warns when that starts.
+- A window guard refuses observability and time-series reads wider than the install allows (logs a day, other data seven days, set in `settings.json`).
 
 ## 0.1.0
 

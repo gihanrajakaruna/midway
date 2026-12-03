@@ -98,6 +98,7 @@ Everything an install holds is in its Midway home, `~/.midway` (or `MIDWAY_HOME`
 - `org/`: the business's knowledge, a git repository of Turtle files every colleague's install reads.
 - `memory/`: the orchestrator's log and open threads.
 - `settings.json`, `runs/`, `jobs/`: settings, journey results and job digests.
+- `window-queries.log`: each observability or time-series read the window guard checked.
 
 Passwords, keys and tokens live in the system keychain. The ontology holds only their names, and Midway refuses a fact that looks like a secret.
 
@@ -106,6 +107,13 @@ Passwords, keys and tokens live in the system keychain. The ontology holds only 
 - **What leaves your machine:** your prompts and the context Claude Code sends to Claude; during setup, the conversation and what the ontology holds, sent to Claude through your own `claude` command; voice audio to ElevenLabs, only if you turn voice on; and the setup page loads fonts from Google Fonts and its graph library from unpkg.
 - **What never leaves:** your personal graphs, your memory and your keychain. Business knowledge goes only to the repository you choose.
 - **Guard rails:** approvals and merges run only on a specific reviewed commit, refresh jobs get read-only access to the tools they read, and every write is validated before it is saved.
+- **Observability spend:** observability tools charge by the window a query scans, not its filters, so a hook refuses a log read over a day and any other time-series read over seven days, on the observability tool the ontology names and on any tool that reads logs, metrics or traces. Set the limits in `settings.json`:
+
+  ```json
+  "window_guard": {"log_hours": 24, "max_days": 7, "servers": [], "commands": [], "exempt_events": []}
+  ```
+
+  `servers` and `commands` add MCP servers and command-line tools to guard; `exempt_events` adds event types that, like usage and billing data, are never limited. Only you can allow a wider window for a while, by writing an expiry time into `~/.midway/window-wide-until`.
 
 Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).
 

@@ -6,9 +6,11 @@
 Each test gets its own MIDWAY_HOME and MIDWAY_ORG in a temporary folder, so the real install is never touched.
 Standard library only; bin/midway brings its own dependencies through uv.
 """
+import json
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -229,6 +231,72 @@ class Midway(unittest.TestCase):
         self.assertIn("record CHG-1", self.midway("change", "show", "CHG-1"))
         self.assertIn("closed CHG-1; true as Failed because it broke",  # one quoted word each: the ; is never run
                       self.midway("change", "close", "CHG-1; true", "--as", "Failed", "--reason", "it broke"))
+
+    # ----- the window guard: observability reads stay within the install's window -----
+
+    def guard(self, tool: str, **tool_input) -> str:
+        """What the window guard hook says about a call: a refusal's reason, or "" to let it through."""
+        out = self.midway("window-guard", stdin=json.dumps({"tool_name": tool, "tool_input": tool_input, "cwd": "/tmp"}))
+        return json.loads(out)["hookSpecificOutput"]["permissionDecisionReason"] if out.strip() else ""
+
+    def observability_tool(self):
+        self.add("""
+            id:tool-observer a mw:Tool ; rdfs:label "Observer" ; mw:provides mw:Observability ;
+                mw:reachedBy id:binding-observer-mcp, id:binding-observer-cli .
+            id:binding-observer-mcp a mw:Binding ; rdfs:label "Observer MCP" ; mw:mode "mcp" ; mw:mcpServer "observer" .
+            id:binding-observer-cli a mw:Binding ; rdfs:label "Observer CLI" ; mw:mode "cli" ; mw:command "observer-cli" .
+        """, graph="tools")
+        self.midway("context")  # session start notes the servers and commands to guard
+
+    def test_the_guard_covers_the_observability_tool_the_ontology_names(self):
+        wide = "SELECT count(*) FROM Transaction SINCE 30 days ago"
+        self.assertEqual(self.guard("mcp__observer__run_query", query=wide), "")  # not yet known as observability
+        self.observability_tool()
+        self.assertIn("over 30.0 days; the limit is 7.0 days", self.guard("mcp__observer__run_query", query=wide))
+        self.assertEqual(self.guard("mcp__observer__run_query", query="SELECT count(*) FROM Transaction SINCE 3 days ago"), "")
+        self.assertIn("over 2.0 days; the limit is 24.0 hours",
+                      self.guard("mcp__observer__run_query", query="SELECT * FROM Log SINCE 2 days ago UNTIL now"))
+        self.assertIn("limit is 7.0 days",
+                      self.guard("Bash", command="observer-cli query --query 'SELECT count(*) FROM Transaction SINCE 90 days ago'"))
+        self.assertTrue((Path(self.env["MIDWAY_HOME"]) / "window-queries.log").read_text().count("mcp__observer__run_query") >= 3)
+
+    def test_the_guard_reads_start_end_and_spans_on_time_series_tools(self):
+        now = time.time()
+        self.assertIn("limit is 7.0 days", self.guard("mcp__any__get_metric_statistics", start_time=int(now - 30 * 86400), end_time=int(now)))
+        self.assertIn("limit is 7.0 days", self.guard("mcp__any__search_traces", start="now-14d"))
+        self.assertIn("limit is 24.0 hours", self.guard("mcp__any__search_logs", lookback="last_7_days"))
+        self.assertEqual(self.guard("mcp__any__search_logs", lookback="PT6H"), "")
+        self.assertEqual(self.guard("mcp__any__get_metric_statistics", start_time_ms=int((now - 2 * 86400) * 1000)), "")
+        self.assertEqual(self.guard("mcp__any__list_metric_names"), "")  # no window of its own
+        self.assertIn("could not be worked out", self.guard("mcp__any__search_logs", start="whenever"))
+
+    def test_the_guard_leaves_other_tools_and_usage_data_alone(self):
+        self.observability_tool()
+        a_month = {"from": "2026-01-01", "to": "2026-02-01"}
+        self.assertEqual(self.guard("mcp__mail__search_messages", **a_month), "")
+        self.assertEqual(self.guard("Bash", command="git log --since=90.days"), "")
+        self.assertEqual(self.guard("mcp__observer__run_query", query="SELECT sum(gb) FROM DataUsage SINCE 30 days ago"), "")
+
+    def test_the_guard_reads_common_log_commands(self):
+        self.assertIn("limit is 24.0 hours", self.guard("Bash", command="kubectl logs deploy/api --since=72h"))
+        self.assertEqual(self.guard("Bash", command="kubectl logs deploy/api --since=1h"), "")
+        self.assertEqual(self.guard("Bash", command="kubectl logs deploy/api"), "")
+
+    def test_the_guard_takes_its_limits_from_settings_and_the_principals_override(self):
+        self.observability_tool()
+        log_read = "SELECT * FROM Log SINCE 3 days ago"
+        self.assertIn("limit is 24.0 hours", self.guard("mcp__observer__run_query", query=log_read))
+        home = Path(self.env["MIDWAY_HOME"])
+        (home / "settings.json").write_text(json.dumps({"window_guard": {"log_hours": 96}}))
+        self.assertEqual(self.guard("mcp__observer__run_query", query=log_read), "")
+        (home / "settings.json").write_text("{}")
+        (home / "window-wide-until").write_text(str(int(time.time()) + 600))
+        self.assertEqual(self.guard("mcp__observer__run_query", query=log_read), "")
+        (home / "window-wide-until").write_text(str(int(time.time()) - 600))  # expired
+        self.assertIn("limit is 24.0 hours", self.guard("mcp__observer__run_query", query=log_read))
+
+    def test_a_broken_event_lets_the_call_through(self):
+        self.assertEqual(self.midway("window-guard", stdin="not json").strip(), "")
 
     # ----- the plugin's own folder holds nothing of an install's -----
 
