@@ -38,9 +38,10 @@ midway know add --graph lessons fact.ttl
 | `lessons` | what the business learnt from work |
 | `wiki`, `application`, `code`, `people` | the refresh jobs' facts only: each job replaces its whole graph, so a fact added there by hand is lost |
 | `principal` | the principal's own way of working, each rule with `mw:appliesTo` the principal; never shared |
-| `install` | this install's own record: the principal, the orchestrator; never shared |
+| `install` | this install's own record: the principal, the orchestrator, where its repositories are checked out; never shared |
 
 - A new thing gets an id from its kind and label, such as `id:lesson-test-sign-in-expires`, and an `rdfs:label`. Link to existing ids; find them with `midway know find`.
+- A repository's `mw:checkout` is its folder relative to the workspace (`midway repo` prints it), such as `team/service`, so a move is one setting, not a fact per repository. `midway repo <repository>` records the checkout it finds or clones in `install`, this machine's own.
 - Use the schema's classes and properties. A rule (`mw:Rule` or one of its kinds, such as `mw:Lesson`, `mw:Procedure` or `mw:ApprovalPolicy`) needs a `mw:statement`.
 - A rule the principal wants in every session gets `mw:appliesAt "always"`: session start prints it in full. Every other rule is read when work reaches its topic.
 - Provenance on every rule: `mw:evidence` (in words, where and when it was observed or said) or `prov:wasDerivedFrom` (a link to the page or record it came from, never text). `know add` dates a new rule with `dcterms:created`.
@@ -66,6 +67,7 @@ The business's knowledge is a git repository of its own. The organisation's firs
 ## Correct or retire
 - Retire: `midway know retire id:<thing>`. It finds the thing's graph itself; the thing stays in the history and drops out of queries.
 - Correct: add the new fact, then `midway know retire id:<old> --by id:<new>`, which records that the new one supersedes the old.
+- Reword a rule held on this install: `midway know reword id:<rule> "<new statement>"` (or the statement on stdin). It keeps the rule's id, date and links, and saves only if the shapes still pass. A shared rule is corrected by a new one and `retire --by`.
 - `midway know run gaps` lists what is missing: repositories with no system, tools with no way to reach them, capabilities with no tool, and kinds of thing not recorded at all. Fill a gap when work needs it, not all at once.
 - A wrong fact in a job's graph is fixed at its source (the page, the code, the directory), then by the job's next run (refresh skill).
 

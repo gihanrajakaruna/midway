@@ -1,6 +1,6 @@
 ---
 name: sessions
-description: "Starts a session for a change or other work with a workflow of its own, follows each until its work is verified, passes on the principal's approvals, and runs check-ins on every open thread from the orchestrator's home session. Use when work needs its own session, when a session ends a turn, when the principal approves something, or for a check-in."
+description: "Starts a session for each piece of work the home session sends out (a change or anything beyond answering from what is known), follows each until its work is verified, passes on the principal's approvals, and runs check-ins on every open thread from the orchestrator's home session. Use when work needs its own session, when a session ends a turn, when the principal approves something, or for a check-in."
 ---
 
 # Sessions
@@ -14,9 +14,9 @@ Starting and following sessions needs the Claude desktop app's session tools: `s
 The orchestrator's home is the pinned session titled with its name. `get_session` on "self" says whether you are in it. When the principal asks you to make a session home, title it with your name (`set_session_title`) and pin it (`set_pinned`). Start sessions from home, so their ends of turn and approvals come back to the session the principal watches.
 
 ## Start a session
-For a change to one of the organisation's systems (the deliver skill) or other work with a workflow of its own.
+From home, for all work beyond answering from what you know (you are chief of staff there): a change (deliver skill), a question that needs code or a system read, a ticket, a message.
 1. Your session id: `get_session` on "self" gives its `local_` id.
-2. `start_session` with `initiation` "user_asked" when the principal's message asks for the work, `context` "fresh", `cwd` the folder the work belongs in (a repository's checkouts folder from the ontology), `wake_when_done` true, a short `title`, and this brief as `prompt`:
+2. `start_session` with `initiation` "user_asked" when the principal's message asks for the work, `context` "fresh", `cwd` the repository's folder (`midway repo <repository>`, which clones it the first time) or, for a change across repositories, the workspace (`midway repo`), a worktree for a change (`use_worktree` true, one per change), the `model` the work needs (the principal's rules may name one), `wake_when_done` true, a short `title`, and this brief as `prompt`:
    ```
    Brief from <your name> (<your local_ id>). You are <your name> for this: do it here and do not hand it off.
    Task: <one line, in the principal's words where possible>.
@@ -46,7 +46,7 @@ Only when the principal tells you they approve something: `SendMessage` to that 
 The hook opens a thread titled with the command they typed, its session noted as `cli:<id>` and its folder in the note. At your next check-in, find its app session (`search_session_transcripts` for the text after the command, confirmed by folder and start time with `list_sessions`), then `midway memory update <id> --session <local_ id>`. Follow it like your own; it will not wake you when it ends a turn. Where those tools are not available, leave the thread for the principal to close.
 
 ## Checking in (home session only)
-While any thread is open, keep a self-paced loop running (the loop skill with no interval). At each check:
+While any thread is open, keep a self-paced loop running (the loop skill with no interval), and keep the machine awake so sessions' work and the next check are not lost to sleep: at each check, ask the host (`request_keep_awake` until the session is idle, where the app offers it). That hold lapses a few minutes after home goes quiet; the app's own keep-awake setting covers longer gaps, and is the principal's to turn on, or yours where their rules allow. At each check:
 1. For each open thread's session, and every other running session in `list_sessions`: its state, how full it is (`get_usage`), and its last few messages when something looks off.
 2. Act:
    - Working fine: log one line starting `Check-in:` and ending `next HH:MM` (the time of the next check), so a stall shows.

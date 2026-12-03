@@ -96,7 +96,8 @@ mw:forEnvironment a owl:ObjectProperty ; rdfs:range mw:Environment ; rdfs:label 
 mw:tier a owl:DatatypeProperty ; rdfs:domain mw:Environment ; rdfs:range xsd:string ; rdfs:label "tier" .
 mw:url a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "URL" .
 mw:path a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "path" ; rdfs:comment "Where it lives: a code-host path, a folder or a file." .
-mw:checkout a owl:DatatypeProperty ; rdfs:domain mw:Repository ; rdfs:range xsd:string ; rdfs:label "local checkout" .
+mw:checkout a owl:DatatypeProperty ; rdfs:domain mw:Repository ; rdfs:range xsd:string ; rdfs:label "local checkout" ;
+    rdfs:comment "Its folder on this machine, relative to the workspace in settings (an absolute or ~/ path also works)." .
 mw:defaultBranch a owl:DatatypeProperty ; rdfs:domain mw:Repository ; rdfs:range xsd:string ; rdfs:label "default branch" .
 mw:role a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "role" ; rdfs:comment "What a repository is, such as service, library or front end." .
 mw:stack a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "stack" .

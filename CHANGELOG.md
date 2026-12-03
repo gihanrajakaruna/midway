@@ -4,6 +4,13 @@ Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor ve
 
 ## Unreleased
 
+- The orchestrator is chief of staff in its home session: it answers only from its memory, session reports, the ontology and its log, sends all other work to its own session on the model it picks, and keeps its own context small. The guide is shorter overall, leaving more of session start for the principal's rules.
+- Sessions start in the repository's folder, or the workspace for a change across repositories, with a worktree per change and a model per session.
+- Check-ins keep the machine awake while threads are open, where the desktop app offers it.
+- A workspace setting (`"workspace"` in `settings.json`, the home folder by default): a repository's `mw:checkout` is relative to it, so moving the workspace is one setting.
+- `midway repo <repository>` gives a repository's folder: its recorded checkout, else a clone found in the workspace by its remote, else a fresh clone into the workspace's `clone_into` folder (settings, the workspace itself by default) or `--to <folder>`. It records the checkout it finds or makes in the install's own graph, and refuses to clone into a folder another repository would use. `midway repo` alone prints the workspace, and the `repositories` query shows the install's own checkout first.
+- `midway know reword id:<rule> "<statement>"` replaces one rule's statement where this install holds it, and saves only if the shapes still pass.
+- The `principal` named query returns one row when the same facts are held in more than one graph.
 - A scheduled job no longer keeps a Midway copy's own `bin` folder on its PATH. Installed from a Claude Code session, it kept that session's plugin copy there, which an update removes and a move to another install leaves pointing at the old one. Run `midway jobs install` once to rewrite the schedule.
 
 ## 0.2.0

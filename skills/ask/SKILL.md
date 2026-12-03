@@ -14,7 +14,7 @@ Answer the question and show where each part of the answer comes from. Change no
 ## 2. Find the sources
 Work down this list and stop when every part is cited:
 1. The ontology: the named queries, `midway know find`, `midway know show` or SPARQL (knowledge skill). A wiki fact is `prov:wasDerivedFrom` its page: cite the page.
-2. The code: `midway know run repositories` gives each checkout; read it on its default branch. A search across many files or repositories goes to `midway:explorer` agents, one per repository, all in one message.
+2. The code: `midway know run repositories` lists them and `midway repo <repository>` gives one's folder, cloning it the first time; read it on its default branch. A search across many files or repositories goes to `midway:explorer` agents, one per repository, all in one message.
 3. The wiki, the tracker and the code host's history, through `midway tool wiki`, `midway tool tracker` and `midway tool code host`. An open ticket can be part of the answer ("known, not yet fixed"): cite it beside the code, never instead of it.
 4. What a user sees: observe it with `midway:browser-verifier` on a non-production environment. What happened in production: `midway tool observability`.
 5. Long material (logs, exports, many pages) goes to `midway:researcher`.
