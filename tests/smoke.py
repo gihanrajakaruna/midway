@@ -86,6 +86,12 @@ class Midway(unittest.TestCase):
         self.add('id:environment-x a mw:Environment ; rdfs:label "X" ; mw:tier "prod" .', graph="code", ok=False)
         self.add('id:environment-x a mw:Environment ; rdfs:label "X" ; mw:tier "production" .', graph="code")
 
+    def test_a_persons_account_is_a_typed_thing(self):
+        person = 'id:person-sam a mw:Person ; rdfs:label "Sam" ; mw:hasAccount id:account-host-sam .\n'
+        self.assertIn("does not know", self.add(person, graph="people", ok=False))
+        self.add(person + 'id:account-host-sam a foaf:OnlineAccount ; rdfs:label "Sam on the code host" ; mw:username "sam" ; '
+                 'prov:wasDerivedFrom <https://code.example.com/sam> .', graph="people")
+
     # ----- retiring -----
 
     def test_retire_drops_a_rule_from_the_queries(self):

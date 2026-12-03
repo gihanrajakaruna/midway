@@ -11,6 +11,7 @@ Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor ve
 - Sessions: finished sessions are archived without asking, when a change's session reports done and at every check-in; reviewer sessions start with the change's session, since the desktop app starts sessions only in the principal's turns; home clears itself with a one-time scheduled restart; check-in lines name the next check; and briefs for observability work state their window.
 - The guide's top priority: never ask the principal to start a session; start it yourself where you can. A stuck session gets a "how's it going?", then a message to the principal.
 - Refresh jobs run unattended: a job's own session never starts the job again, and git signs in through the code host's command-line tool (`glab` or `gh`), never a keychain prompt.
+- The people refresh job writes each person's tool account as its own thing (`foaf:OnlineAccount` with label, `mw:username` and source), so links from people pass the link check.
 
 ## 0.1.0
 

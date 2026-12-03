@@ -25,7 +25,7 @@ Background jobs keep the ontology current with no one involved. `midway jobs lis
 | `wiki` | Weekly | Finds the pages changed since its last run (`GRAPH g:meta { g:wiki prov:generatedAtTime ?t }`), rereads them, and turns them into facts: systems, owners, rules, procedures. Each fact is `prov:wasDerivedFrom` its page, with the page's `dcterms:modified`. Facts from unchanged pages are carried over; facts from deleted pages are kept with `mw:retired true`. |
 | `application` | Weekly | Runs `midway walk --environment test`: signs in as each persona through the journey suite, opens every screen the apps link to (read-only), records new screens and which screens each persona reaches or is refused on (`mw:reaches`, `mw:refusedOn`); journeys runs keep `mw:visits`. New or changed screens update the journey catalogue, and any journey without a test is named in the digest. |
 | `code` | Nightly | Mirrors every repository read-only and maps repositories, services, dependencies (`mw:dependsOn`), routes, and the components behind each screen (`mw:builtFrom`). |
-| `people` | Weekly | Teams and membership (`mw:memberOf`, `mw:leads`, `mw:reportsTo`) from the code host, the tracker or the directory, whichever the ontology names. |
+| `people` | Weekly | Teams and membership (`mw:memberOf`, `mw:leads`, `mw:reportsTo`) from the code host, the tracker or the directory, whichever the ontology names. Each person's account in a tool is its own thing, `a foaf:OnlineAccount` with its label, `mw:username` and source, so every link from a person names something the ontology knows. |
 | `journeys` | Nightly | Runs every journey as every persona on test (`midway journeys --environment test`) and keeps the trend, so a break shows before anyone asks. |
 
 ## Run one by hand
