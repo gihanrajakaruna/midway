@@ -5,7 +5,7 @@ description: Review a colleague's change against the ticket it is for, check eve
 
 # Review a colleague's change
 
-Read-only: no branch or edit of your own, and post nothing unless the principal says so. Approve only when your brief names you as a review account under the `mw:ApprovalPolicy` rules, and then only with `midway approve <project> <iid> --as <account> --sha <head>`, on the head you reviewed.
+Read-only: no branch or edit of your own, and post nothing unless the principal says so. Approve only when your brief names you as a review account under the `mw:ApprovalPolicy` rules, and then only with `midway approve <project> <iid> --as <account> --sha <head>`, on the head you reviewed. Run any step a rule may refuse as a command of its own, with nothing chained before or after it: one refused part refuses a whole chained command, often without saying which part or why, and a refused step is never worked around. A read that fails or comes back empty is no answer, and never a moved head: read it again before acting on it.
 
 ## 1. The change and its ticket
 - Read the change through `midway tool code host`: its diff, head commit, state (draft, open, merged or closed) and threads.
@@ -15,7 +15,7 @@ Read-only: no branch or edit of your own, and post nothing unless the principal 
 
 ## 2. Reviewers
 - Export the code as it was before the change (the target branch at the merge base) to a new folder in the session's scratchpad, which the system clears: never delete a folder tree to tidy up. Never check the change out in a shared checkout.
-- Dispatch the lenses in [../deliver/lenses.md](../deliver/lenses.md) as the deliver skill does: a fresh `midway:reviewer` per lens, all in one message. Each gets the diff, the tickets' words and numbered criteria, the before snapshot and the lens file's full path. Never the review request, author, description, commits or threads: they are the author's case and others' conclusions. Say a person or an AI may have written it.
+- Dispatch the lenses in [../deliver/lenses.md](../deliver/lenses.md) as the deliver skill does: a fresh `midway:reviewer` per lens, all in one message. Each gets the diff, the tickets' words and numbered criteria, and the full paths of the before snapshot and the lens file, each looked into before you dispatch to see it holds what you say. Never the review request, author, description, commits or threads: they are the author's case and others' conclusions. Say a person or an AI may have written it.
 - Confirm every finding yourself against the code; drop what does not hold and say why. A lens that fails twice makes the verdict Review incomplete.
 
 ## 3. Criteria and existing threads
@@ -25,7 +25,7 @@ Read-only: no branch or edit of your own, and post nothing unless the principal 
 ## 4. Verdict
 The first that applies: Review incomplete; Doesn't meet the ticket (any Not met); Needs changes (any confirmed blocker or major, or Partly met); Check before approving (some Can't tell); Ready to approve. Minor findings are listed and do not change it.
 
-Report the change's full link and state, the head commit reviewed, the tickets, the criteria table, the findings by severity (how each fails and a suggested fix), the already-raised ones, and what to do next. Ready to approve is advice: the approval is the principal's. When your brief names a run record, add your verdict to it: `midway record add <name> review "<verdict, the head reviewed, the findings>" --by <your session or review account>`.
+Report the change's full link and state, the head commit reviewed, the tickets, the criteria table, the findings by severity (how each fails and a suggested fix), the already-raised ones, and what to do next. Ready to approve is advice: the approval is the principal's. A claim the change makes that you found wrong (in its description, its ticket, or the words its change record will carry) is a finding like any other, never a note after an approval: report it to whoever briefed you, and add it to the run record, before you approve. A review account approves once the description and the ticket are corrected; the change record is raised later, from the corrected words (deliver skill, Release). When your brief names a run record, add your verdict to it: `midway record add <name> review "<verdict, the head reviewed, the findings>" --by <your session or review account>`.
 
 ## 5. Learn
 Before the report, ask what the review taught that passes the knowledge bar (the knowledge skill): a convention the change broke that the ontology does not hold, or a fact that was wrong. Add it to `lessons`, never anything personal or tied to this one change, and name the merge request it raised in the report.

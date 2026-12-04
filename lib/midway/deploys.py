@@ -34,14 +34,15 @@ POLL, POLLS = 15, 60  # seconds between reads, and how many: 15 minutes
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
-def read_job(ops, values: dict) -> dict:
+def read_job(ops, values: dict, hint: str = "") -> dict:
     done = ops.run("job", values)
     if done.returncode:
-        sys.exit(f"{ops.tool} could not read job {values['job']}: {(done.stderr or done.stdout).strip()[:300]}")
+        said = (done.stderr or done.stdout).strip()[:300].rstrip(".")
+        sys.exit(f"{ops.tool} could not read job {values['job']}{': ' + said if said else ''}.{hint}")
     try:
         job = json.loads(done.stdout)
     except ValueError:
-        sys.exit(f"{ops.tool}'s job operation printed no JSON for job {values['job']}.")
+        sys.exit(f"{ops.tool}'s job operation printed no JSON for job {values['job']}.{hint}")
     return job if isinstance(job, dict) else {}
 
 
@@ -79,11 +80,15 @@ def problems(project: str, job_id: str, job: dict, env: dict, status: str | None
 def deploy(project: str, job_id: str, change: str):
     ops = needed("mw:Deploy", "deploy", "job", "play", "trace")
     values = {"project": quote(project, safe=""), "job": job_id}
-    job = read_job(ops, values)
+    # A session that knows a deploy job's name tends to give it. Tools differ in how they answer one: an error, no
+    # JSON, or JSON for no job at all, so each of those says to give the id. A tool that finds the job by its name is left be.
+    named = job_id in ops.env.get("DEPLOY_JOBS", "").split()
+    by_id = f" {job_id} is a deploy job's name: give the id of that job in the release's pipeline." if named else ""
+    job = read_job(ops, values, hint=by_id)
     status = change_status(change) if ops.env.get("DEPLOY_CHANGE_STATUS", "").strip() else None
     refused = problems(project, job_id, job, ops.env, status)
     if refused:
-        sys.exit(f"Not deployed, under {change}: " + "; ".join(refused) + ".")
+        sys.exit(f"Not deployed, under {change}: " + "; ".join(refused) + "." + ("" if job.get("name") else by_id))
     played = ops.run("play", values)
     if played.returncode:
         sys.exit(f"{ops.tool} refused to play {job['name']}: {(played.stderr or played.stdout).strip()[:300]}")

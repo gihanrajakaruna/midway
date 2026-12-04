@@ -2,6 +2,29 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## Unreleased
+
+From the later stages of a trial run of one change (approval, release, production, monitoring and close-out):
+
+- Deliver: when the release stands, the monitoring stage closes each ticket the change delivers, with the outcome against the frame and the change record's link, where a rule allows it. A release that failed or was rolled back leaves its ticket open. The report names each ticket and whether it is closed, and a delivery whose release stands is not reported as done while one is open. The orchestrator does the same when it runs the close-out from home.
+- `midway change record` refused by the tool says which fields it sent and that the fields a tool takes are named in its binding's `RECORD_FIELDS`; the deliver skill says the same, and no longer gives the default fields as if every tool took them.
+- `midway record add <name> <stage> -` keeps an entry's lines: the first line on stdin is stamped, and the lines after it sit beneath it, indented, where the command reads none of them as an entry or a heading of its own. A line given on the command line is one line, as before.
+- `midway deploy` given a deploy job's name says to give the job's id, and the deliver skill and the README write the command as `midway deploy <project> <job id> --change <id>`.
+- Production monitoring: the monitor agent reads what has already passed and never waits on a timer. A session waits for the window's end inside its turn and then dispatches it, and an orchestrator monitoring from its home dispatches it at the first check-in after the window ends. The monitor compares rates and never counts, reports each place a service runs on its own (a quiet standby proves nothing), and names another release of the same service inside the window.
+- The frame: a production criterion says where it can show, such as the region, tenant or route that carries the traffic it needs, and the plan names that place with the signal.
+- Deliver, review and sessions: a step a rule may refuse runs as a command of its own, since one refused part refuses a whole chained command; a read that fails or comes back empty is read again before it is acted on, and is never taken for a moved head; reviewers are given full paths that have been looked into first; and the run's evaluation says whether each refusal's cause is gone or will stop the next run too.
+
+From the trial's evaluation of itself:
+
+- The frame: each thing the value promises has a criterion that would show it. A criterion that compares with today (nothing new is sent, nothing changes for a user) is measured against what is held or seen today, read from where it lands. Where a request names some of a kind, such as two services of three, every one of that kind is listed and the rest are settled as in or out of scope.
+- A criterion that an environment or a monitoring window gave nothing to show ends as not shown, never as proved. The evaluation judges the value promise by promise and each criterion as proved, partly proved, not proved, not shown or not run, and the orchestrator says which proofs it read again and which are a session's claim only.
+- Deliver and sessions: a delivery's report, and the orchestrator's report on it, ends with Outstanding: each criterion short of proved with its owner and what happens next, each follow-up with its ticket or draft, and anything else not done, or "Outstanding: nothing". A criterion still due in a later stage is handed on as open, not raised as a follow-up.
+- The run record: a number is written once, with the query or command it came from and its window, and reports and hand-overs cite that entry. A second measurement or verdict that differs is its own entry, naming the one it differs from; both are reported as differing until that is settled, and an elevated reading is never held back.
+- Production proof is given as something another session can read again, or said to rest on a screenshot. The orchestrator reads it again or looks at that screen itself, or reports it as the session's claim.
+- Before it reports, a session raises a ticket for each follow-up the work leaves, where a rule allows, or drafts it; the orchestrator takes up what was only drafted, under the same rule. Learn starts from the record's `lacked` lines for what the ontology lacked, and what Midway lacked goes to the evaluation.
+- Review and release: a wrong claim in a change's description, ticket or change-record wording is a finding reported before any approval, and the change record is raised from the corrected words. A correction that lands later is made in the record while it is not yet approved; once it is approved it goes into the close-out, and the record's own fields are edited only on the principal's word.
+- Asking: a step only the principal can take by hand is asked for as soon as it is known to be coming. A brief leaves the rules to the session's own reads, and gives the query and its result where it says no rule applies.
+
 ## 0.4.0
 
 - Deliver: before any plan the work has a frame of four parts: the request (a ticket, or with no ticket the principal's words and any text they passed on), its intent, its value (what it is worth and to whom) and its verification (numbered criteria for the tests, a non-production environment and production, against a baseline). The plan maps each criterion to a named check, reviewers get the request's words with the stated intent, the production criteria are checked in the monitoring window, and the report gives the outcome against the frame.

@@ -71,7 +71,7 @@ id:binding-team-vault a mw:Binding ; mw:mode "cli" ; mw:command "vault" ;
                  "write=vault kv put secret/team/{name} value=-" .
 ```
 
-A production deploy works the same way. `midway deploy <project> <job> --change <id>` plays one manual deploy job only when every guard on the deploy tool's binding passes (the project's scope, the production job names, a release tag, nothing you have barred, and the change in the status you set, read through the change-management tool's `status` operation), then follows the job to its end:
+A production deploy works the same way. `midway deploy <project> <job id> --change <id>` plays one manual deploy job, given by its id and not its name, only when every guard on the deploy tool's binding passes (the project's scope, the production job names, a release tag, nothing you have barred, and the change in the status you set, read through the change-management tool's `status` operation), then follows the job to its end:
 
 ```turtle
 id:binding-ci-deploy a mw:Binding ; mw:mode "cli" ; mw:command "ci" ;
@@ -96,7 +96,7 @@ Placeholders such as `{name}` are shell-quoted, secret values travel on stdin, a
 | `midway tool <capability>` | Which tool to use for a job, and how to reach it |
 | `midway repo <repository>` | A repository's folder in your workspace, cloned the first time work needs it |
 | `midway change show` / `record --file <json>` / `close --as Completed` `<id>` | Read a change record, write its close-out fields, or close it |
-| `midway deploy <project> <job> --change <id>` | Play one guarded production deploy job and follow it to its end |
+| `midway deploy <project> <job id> --change <id>` | Play one guarded production deploy job and follow it to its end |
 | `midway journeys --environment test` | Run every journey as every persona |
 | `midway secret set <NAME>` / `pull` / `push` | Keep secrets in the keychain, shared through your store |
 | `midway org status` / `sync` / `publish` | The organisation's shared knowledge |
