@@ -729,6 +729,7 @@ class Midway(unittest.TestCase):
         for command in ("restart arm", "restart running", "restart task", "watchdog task"):
             self.assertIn(f"midway {command}", skill)
         self.assertNotIn("When home's own context is at 60%", skill, "home no longer clears for size: auto-compact does")
+        self.assertNotIn("clear itself at its next safe point", skill, "nor does a working session: auto-compact covers it too")
         self.assertIn("/reload-plugins", skill)
 
     def test_a_compaction_keeps_the_hand_over_and_names_the_open_work(self):
