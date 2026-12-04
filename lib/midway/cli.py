@@ -112,7 +112,12 @@ def know(args):
                 or (sys.stdin.read() if words in ("", "-") else open(words).read()))
         import pyoxigraph as ox
         from .ontology import TURTLE_PREFIXES
-        unread = o.unread(list(ox.parse(TURTLE_PREFIXES + text, format=ox.RdfFormat.TURTLE)))
+        try:
+            triples = list(ox.parse(TURTLE_PREFIXES + text, format=ox.RdfFormat.TURTLE))
+        except SyntaxError as e:
+            sys.exit(f"Not valid Turtle, so nothing was added: {e} (the {TURTLE_PREFIXES.count(chr(10))} prefix lines "
+                     "`know add` supplies come first, so subtract them from the line number).")
+        unread = o.unread(triples)
         if unread["lookalike"]:
             sys.exit("Refused: these use Midway's term names under another namespace, so no query would ever read them. Write "
                      "them with Midway's own prefixes (mw: and id:, which `midway know add` supplies):\n- " + "\n- ".join(unread["lookalike"]))
