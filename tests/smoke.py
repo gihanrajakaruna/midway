@@ -71,8 +71,128 @@ class Midway(unittest.TestCase):
         dated = self.midway("know", "sparql", "ASK { id:lesson-one dcterms:created ?d FILTER(DATATYPE(?d) = xsd:date) }")
         self.assertEqual(dated.strip(), "True")
 
+    def test_invalid_turtle_is_refused_with_a_message(self):
+        out = self.add('id:lesson-a a mw:Lesson ; mw:statement "x" ', ok=False)
+        self.assertIn("Not valid Turtle, so nothing was added", out)
+        self.assertNotIn("Traceback", out)
+
     def test_a_rule_without_a_source_is_refused(self):
         self.assertIn("where it came from", self.add('id:rule-x a mw:Rule ; mw:statement "x" .', ok=False))
+
+    def typed(self, *args, answer: str) -> str:
+        """Run with a terminal on stdin and the answer typed into it, as the principal would."""
+        import pty
+        main, sub = pty.openpty()
+        os.write(main, answer.encode() + b"\n")
+        try:
+            done = subprocess.run([str(MIDWAY), *args], stdin=sub, capture_output=True, text=True, env=self.env, timeout=300)
+        finally:
+            os.close(sub)
+            os.close(main)
+        return done.stdout + done.stderr
+
+    def test_permissions_come_from_the_principals_rules_and_only_the_principal_applies_them(self):
+        self.add(INSTALL, graph="install")
+        rule = 'mw:statement "x" ; mw:evidence "e" ; mw:appliesTo id:person-sam-taylor'
+        for bad in ('"rm -rf"', '"Bash"', '"Bash(*)"', '"Bash(:*)"', '"Read(**)"', '"WebFetch(domain:*)"', '"mcp__github"'):
+            self.assertIn("one Claude Code permission rule", self.add(f"id:policy-x a mw:Policy ; {rule} ; mw:permits {bad} .",
+                                                                        graph="principal", ok=False))
+        self.assertIn("Only a rule", self.add(f'id:x {rule} ; mw:permits "Bash(ls:*)" .', graph="principal", ok=False))
+        self.assertIn("invisible formatting", self.add('id:policy-y a mw:Policy ; mw:statement "Fine.\\u202e" ; '
+                                                       'mw:evidence "e" ; mw:appliesTo id:person-sam-taylor ; mw:permits "Bash(ls:*)" .',
+                                                       graph="principal", ok=False))
+        self.env["MIDWAY_JOB"] = "wiki"
+        self.assertIn("never writes what lets sessions act", self.add(f'id:policy-z a mw:Policy ; {rule} ; mw:permits "Bash(ls:*)" .',
+                                                                      graph="principal", ok=False))
+        escaped = "<urn:midway:\\u0070ermits>"  # the same term, spelt with an escape: still refused
+        self.assertIn("never writes what lets sessions act", self.add(f'id:policy-z a mw:Policy ; {rule} ; {escaped} "Bash(ls:*)" .',
+                                                                      graph="principal", ok=False))
+        del self.env["MIDWAY_JOB"]
+        self.add('id:policy-archive a mw:Policy ; mw:statement "Archive finished sessions without asking." ; mw:evidence "Said in a '
+                 'session." ; mw:appliesTo id:person-sam-taylor ; mw:permits "mcp__sessions__archive_session" .\n'
+                 f'id:policy-old a mw:Policy ; {rule} ; mw:permits "Bash(old:*)" ; mw:retired true .', graph="principal")
+        self.add(f'id:lesson-elsewhere a mw:Lesson ; {rule} ; mw:permits "Bash(curl:*)" .', graph="lessons")
+        target = Path(self.tmp.name) / "dotfiles" / "settings.json"
+        target.parent.mkdir()
+        target.write_text(json.dumps({"permissions": {"allow": ["Read"], "deny": ["Bash(rm -rf *)"]}, "theme": "dark"}))
+        settings = Path(self.tmp.name) / "settings.json"
+        settings.symlink_to(target)
+        before = target.read_text()
+        shown = self.midway("permissions", "--settings", str(settings))
+        self.assertIn("permissions.allow + mcp__sessions__archive_session", shown)
+        self.assertIn("autoMode.allow    + Archive finished sessions without asking.", shown)
+        self.assertNotIn("Bash(old:*)", shown, "a retired rule permits nothing")
+        self.assertNotIn("Bash(curl:*)", shown, "only the principal's own graph permits anything")
+        self.assertEqual(target.read_text(), before, "shown only, unless --apply")
+        self.env.pop("CLAUDECODE", None)
+        self.assertIn("terminal of their own", self.midway("permissions", "--settings", str(settings), "--apply", ok=False))
+        self.env["CLAUDECODE"] = "1"
+        self.assertIn("terminal of their own", self.typed("permissions", "--settings", str(settings), "--apply", answer="apply"))
+        del self.env["CLAUDECODE"]
+        self.assertIn("Nothing written", self.typed("permissions", "--settings", str(settings), "--apply", answer="yes"))
+        self.assertIn("Nothing written", self.typed("permissions", "--settings", str(settings), "--apply", answer=chr(4)))
+        self.assertEqual(target.read_text(), before)
+        self.assertIn("the old file is kept", self.typed("permissions", "--settings", str(settings), "--apply", answer="apply"))
+        self.assertTrue(settings.is_symlink(), "a linked settings file is changed where it lives")
+        after = json.loads(target.read_text())
+        self.assertEqual(after["permissions"], {"allow": ["Read", "mcp__sessions__archive_session"], "deny": ["Bash(rm -rf *)"]})
+        self.assertEqual(after["autoMode"], {"allow": ["$defaults", "Archive finished sessions without asking."]},
+                         "Claude Code's own auto-mode rules are kept")
+        self.assertEqual(after["theme"], "dark")
+        self.assertEqual([json.loads(b.read_text()) for b in target.parent.glob("settings.json.bak-*")], [json.loads(before)])
+        self.assertIn("Nothing to add", self.midway("permissions", "--settings", str(settings), "--apply"))
+        # one entry from two rules is added once; a rule retired later is named as no longer permitted, never removed
+        self.add('id:policy-again a mw:Policy ; mw:statement "Archive sessions." ; mw:evidence "e" ; '
+                 'mw:appliesTo id:person-sam-taylor ; mw:permits "mcp__sessions__archive_session" .', graph="principal")
+        self.midway("know", "retire", "id:policy-archive")
+        shown = self.midway("permissions", "--settings", str(settings))
+        self.assertIn("autoMode.allow    - Archive finished sessions without asking.", shown)
+        self.assertNotIn("permissions.allow - mcp__sessions__archive_session", shown, "another live rule still permits it")
+        self.assertEqual(json.loads(target.read_text())["permissions"]["allow"], ["Read", "mcp__sessions__archive_session"])
+        # with no settings file and no rule, nothing is written
+        self.midway("know", "retire", "id:policy-again")
+        self.assertIn("No rule of the principal's permits anything", self.midway("permissions", "--settings", str(Path(self.tmp.name) / "none.json")))
+        self.assertFalse((Path(self.tmp.name) / "none.json").exists())
+
+    def test_a_rule_under_another_namespace_is_refused_and_named(self):
+        """A rule written with Midway's term names under another namespace matches no query: it is refused on the way in,
+        and one already held is named by validate and at session start, never skipped in silence."""
+        lookalike = ('@prefix x: <https://example.org/ontology#> .\n<https://example.org/id/rule-x> a x:Policy ; '
+                     'x:statement "Say hello." ; x:evidence "e" ; x:appliesTo id:person-sam-taylor ; x:appliesAt "always" .')
+        self.add(INSTALL, graph="install")
+        out = self.add(lookalike, graph="principal", ok=False)
+        self.assertIn("https://example.org/ontology#statement", out)
+        self.assertIn("mw:statement", out)
+        self.assertNotIn("Say hello.", self.midway("know", "find", "hello"))
+        # held already, as an older version or a hand edit would leave it: validate and session start name it
+        trig = Path(self.env["MIDWAY_HOME"]) / "ontology.trig"
+        trig.write_text(trig.read_text() + "\n@prefix x: <https://example.org/ontology#> .\n<urn:midway:graph:principal> {\n"
+                        + lookalike.split("\n", 1)[1].replace("id:person-sam-taylor", "<urn:midway:id:person-sam-taylor>") + "\n}\n")
+        self.assertIn("x:statement", self.midway("know", "sparql", "SELECT ?p WHERE { ?s ?p \"Say hello.\" }").replace(
+            "https://example.org/ontology#", "x:"))
+        report = self.midway("know", "validate")
+        self.assertIn("https://example.org/ontology#appliesTo", report)
+        self.assertIn("mw:appliesTo", report)
+        context = self.midway("context")
+        self.assertNotIn("Say hello.", context)
+        self.assertIn("1 entry is written under a namespace Midway does not read", context)
+
+    def test_another_vocabularys_terms_are_its_own(self):
+        self.add(INSTALL, graph="install")
+        out = self.add('@prefix schema: <https://schema.org/> .\nid:person-sam-taylor schema:email "sam@example.com" ; '
+                       'schema:jobTitle "Developer" .', graph="install")
+        self.assertNotIn("namespace", out)
+        self.assertNotIn("schema.org", self.midway("know", "validate"))
+        self.assertIn("mw:appliesAt", self.add('@prefix w: <https://midway.example/ns#> .\nid:lesson-w a mw:Lesson ; mw:statement "w" ; '
+                                               'mw:evidence "e" ; w:appliesAt "always" .', ok=False), "a namespace that names Midway")
+
+    def test_a_term_the_schema_lacks_is_kept_with_a_warning(self):
+        out = self.add('id:lesson-one a mw:Lesson ; rdfs:label "One" ; mw:statement "Do one thing." ; mw:evidence "e" ; '
+                       'mw:secton "Intro" .')
+        self.assertIn("mw:secton", out)
+        self.assertIn("Saved to the lessons graph.", out)
+        self.assertIn("mw:secton", self.midway("know", "validate"))
+        self.assertNotIn("namespace Midway does not read", self.midway("context"))
 
     def test_a_link_to_an_unknown_thing_is_refused(self):
         out = self.add('id:rule-x a mw:Rule ; mw:statement "x" ; mw:evidence "e" ; mw:appliesTo id:system-mistyped .', ok=False)
@@ -765,6 +885,20 @@ class Midway(unittest.TestCase):
             out = self.midway("compact-hook", "after", stdin="{}")  # a broken file never fails the session
             self.assertIn("could not be read", out)
             self.assertIn(reminder, out, "the reminder never depends on the threads")
+
+    def test_the_framework_holds_nothing_of_one_install(self):
+        """Midway takes only what every install needs: what is one principal's or organisation's is a fact in that install's
+        ontology. A check cannot judge that, but it can catch what gives one away: a real email address or a home folder."""
+        root = MIDWAY.parents[1]
+        files = subprocess.run(["git", "-C", str(root), "ls-files"], capture_output=True, text=True).stdout.split()
+        email = re.compile(r"(?<![\w.+-])(?!git@)[\w.+-]+@(?!example\.(?:com|org|net)\b|users\.noreply\.github\.com\b|anthropic\.com\b)"
+                           r"[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b")
+        home = re.compile(r"/(?:Users|home)/(?!<|\$|\{|runner\b)[a-z][\w.-]*")
+        found = [f"{name}: {m[0]}" for name in files if (root / name).is_file() and not name.endswith((".png", ".jpg", ".ico"))
+                 for m in [*email.finditer((root / name).read_text(errors="ignore")), *home.finditer((root / name).read_text(errors="ignore"))]]
+        self.assertEqual(found, [], "an address or a home folder of one install")
+        for doc in ("CONTRIBUTING.md", "CLAUDE.md"):
+            self.assertIn("every install", (root / doc).read_text(), f"{doc} states that the framework takes only what is generic")
 
     def test_the_skills_name_only_what_the_record_command_has(self):
         """The deliver skill tells a session what a frame holds and which record commands to run: both must match the command."""
