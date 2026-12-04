@@ -2,7 +2,7 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
-## Unreleased
+## 0.6.0
 
 - Neither home nor a working session clears its context for size (check-ins no longer tell a session at 60 per cent to write a hand-over and clear itself): Claude Code compacts it when it fills, at the size the principal sets. A PreCompact hook (`midway compact-hook before`) tells the summary to keep what a hand-over would (the principal's unfinished orders and approvals in their exact words, every head, gate and check in play, the sessions waiting and the next step), and a SessionStart hook for a compaction (`midway compact-hook after`) names the sessions working on open threads and reminds home to keep its check-in loop. Home clears only to load a new version of the plugin or of Midway, which a compaction does not load.
 - Clearing home runs as commands instead of steps in words: `midway restart arm` writes `ARMED` to the state file and prints the time to fire the restart task at; `midway restart running` is home's first step after the clear, a lone first tool call whose exact command the restart task's message carries so home writes it before reading anything, and names the hand-over (now kept at `restart/handover.md` in the Midway home, so a cleared home can find it); `midway restart check [--wait N]` says RESTARTED or PENDING, so the task never judges by how home looks; and `midway restart task --home <id>` prints the task's prompt, filled in with the orchestrator's name, home's session id and the launcher's path.
