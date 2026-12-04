@@ -73,6 +73,35 @@ class Midway(unittest.TestCase):
     def test_a_rule_without_a_source_is_refused(self):
         self.assertIn("where it came from", self.add('id:rule-x a mw:Rule ; mw:statement "x" .', ok=False))
 
+    def test_permissions_come_from_rules_and_only_the_principal_applies_them(self):
+        self.add(INSTALL, graph="install")
+        self.assertIn("one Claude Code permission rule", self.add(
+            'id:policy-x a mw:Policy ; mw:statement "x" ; mw:evidence "e" ; mw:appliesTo id:person-sam-taylor ; mw:permits "rm -rf" .',
+            graph="principal", ok=False))
+        self.add('id:policy-archive a mw:Policy ; mw:statement "Archive finished sessions without asking." ; mw:evidence "Said in a '
+                 'session." ; mw:appliesTo id:person-sam-taylor ; mw:permits "mcp__sessions__archive_session" .\n'
+                 'id:policy-old a mw:Policy ; mw:statement "Old." ; mw:evidence "e" ; mw:appliesTo id:person-sam-taylor ; '
+                 'mw:permits "Bash(old:*)" ; mw:retired true .', graph="principal")
+        settings = Path(self.tmp.name) / "settings.json"
+        settings.write_text(json.dumps({"permissions": {"allow": ["Read"], "deny": ["Bash(rm -rf *)"]}, "theme": "dark"}))
+        before = settings.read_text()
+        shown = self.midway("permissions", "--settings", str(settings))
+        self.assertIn("permissions.allow + mcp__sessions__archive_session", shown)
+        self.assertIn("autoMode.allow    + Archive finished sessions without asking.", shown)
+        self.assertNotIn("Bash(old:*)", shown, "a retired rule permits nothing")
+        self.assertEqual(settings.read_text(), before, "shown only, unless --apply")
+        self.env["CLAUDECODE"] = "1"
+        self.assertIn("terminal of their own", self.midway("permissions", "--settings", str(settings), "--apply", ok=False))
+        self.assertEqual(settings.read_text(), before)
+        del self.env["CLAUDECODE"]
+        self.assertIn("the old file is kept", self.midway("permissions", "--settings", str(settings), "--apply"))
+        after = json.loads(settings.read_text())
+        self.assertEqual(after["permissions"], {"allow": ["Read", "mcp__sessions__archive_session"], "deny": ["Bash(rm -rf *)"]})
+        self.assertEqual(after["autoMode"], {"allow": ["Archive finished sessions without asking."]})
+        self.assertEqual(after["theme"], "dark")
+        self.assertEqual([json.loads(b.read_text()) for b in settings.parent.glob("settings.json.bak-*")], [json.loads(before)])
+        self.assertIn("Nothing to add", self.midway("permissions", "--settings", str(settings), "--apply"))
+
     def test_a_link_to_an_unknown_thing_is_refused(self):
         out = self.add('id:rule-x a mw:Rule ; mw:statement "x" ; mw:evidence "e" ; mw:appliesTo id:system-mistyped .', ok=False)
         self.assertIn("does not know", out)

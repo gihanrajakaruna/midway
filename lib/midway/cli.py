@@ -518,6 +518,12 @@ def main():
     ln.set_defaults(fn=lambda a: __import__("midway.launcher", fromlist=["main"]).main(a.pin, a.unpin, a.link))
     sub.add_parser("root", help="the plugin folder this command runs from").set_defaults(fn=lambda a: print(ROOT))
 
+    pm = sub.add_parser("permissions", help="the Claude Code permission entries the principal's rules permit (mw:permits): shown, "
+                                            "or added to Claude Code's settings by the principal with --apply")
+    pm.add_argument("--apply", action="store_true", help="add them, with a dated backup (the principal, in their own terminal)")
+    pm.add_argument("--settings", help="another settings file (default ~/.claude/settings.json)")
+    pm.set_defaults(fn=lambda a: __import__("midway.permissions", fromlist=["main"]).main(a))
+
     d = sub.add_parser("diagram", help="draw the architecture and the ontology")
     d.add_argument("--out", help="where to write the page (default: midway.html in the Midway home)")
     d.set_defaults(fn=lambda a: __import__("midway.diagram", fromlist=["build"]).build(a.out))

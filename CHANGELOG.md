@@ -2,6 +2,10 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## Unreleased
+
+- A rule of the principal's can say which Claude Code permission it lets sessions use without asking (`mw:permits`, such as `mcp__server__tool` or `Bash(command:*)`), since such a rule still meets a permission prompt or an auto-mode refusal until Claude Code's settings say so. `midway permissions` shows the entries the live rules permit that the settings lack; the principal adds them with `--apply` in a terminal of their own (it is refused inside a session), which adds each to `permissions.allow` and the rule's statement to `autoMode.allow`, keeps a dated backup, changes nothing else and adds nothing on a second run.
+
 ## 0.5.0
 
 From the later stages of a trial run of one change (approval, release, production, monitoring and close-out):

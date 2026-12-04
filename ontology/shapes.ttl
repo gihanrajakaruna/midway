@@ -17,6 +17,8 @@ mw:NamedShape a sh:NodeShape ;
 mw:RuleShape a sh:NodeShape ;
     sh:targetClass mw:Rule ;
     sh:property [ sh:path mw:statement ; sh:minCount 1 ; sh:message "A rule says what it is." ] ;
+    sh:property [ sh:path mw:permits ; sh:datatype xsd:string ; sh:pattern "^(mcp__[A-Za-z0-9_-]+|[A-Z][A-Za-z]*(\\(.+\\))?)$" ;
+                  sh:message "mw:permits is one Claude Code permission rule, such as mcp__server__tool or Bash(command:*)." ] ;
     sh:property [ sh:path prov:wasDerivedFrom ; sh:nodeKind sh:IRI ;
                   sh:message "prov:wasDerivedFrom links to a source, such as a page's address; say where something was heard or seen in mw:evidence." ] ;
     sh:or ( [ sh:path mw:evidence ; sh:minCount 1 ] [ sh:path prov:wasDerivedFrom ; sh:minCount 1 ] ) ;

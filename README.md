@@ -102,6 +102,7 @@ Placeholders such as `{name}` are shell-quoted, secret values travel on stdin, a
 | `midway org status` / `sync` / `publish` | The organisation's shared knowledge |
 | `midway jobs list` / `install` / `run <job>` | The refresh jobs |
 | `midway memory threads` | The orchestrator's open work |
+| `midway permissions [--apply]` | The Claude Code permission entries the principal's rules permit; the principal adds them, in their own terminal |
 | `midway record show <name>` | A piece of work's run record: its intent, value and verification, what each stage did, and the run's evaluation |
 
 `midway -h` lists everything.
