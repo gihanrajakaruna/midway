@@ -692,15 +692,20 @@ class Midway(unittest.TestCase):
         log.write_text(log.read_text() + f"- {now:%H:%M} [t-002] Check-in: no next time given\n")
         self.assertTrue(check(now + timedelta(minutes=30)).startswith("OK the last check-in was at"), "a thread tag still counts")
         self.assertTrue(check(now + timedelta(minutes=36)).startswith("WAKE the last check-in was at"))
-        log.write_text(log.read_text() + f"- {now:%H:%M} Check-in: fine. Next {(now + timedelta(minutes=5)).hour}:"
-                       f"{(now + timedelta(minutes=5)).minute:02d}\n")
-        self.assertTrue(check(now + timedelta(minutes=14)).startswith("OK the next check-in was due"), "one-digit hours and Next")
-        self.assertTrue(check(now + timedelta(minutes=16)).startswith("WAKE the next check-in was due"))
+        # at fixed times on yesterday's log, which today's lines never reach: a one-digit hour with "Next", and a slip
+        day = now - timedelta(days=1)
+        (log.parent / f"{day:%Y-%m-%d}.md").write_text("- 08:00 Check-in: fine. Next 8:05\n- 14:00 Check-in: fine. next 2:30\n")
+        at = lambda hh, mm: day.replace(hour=hh, minute=mm)  # noqa: E731
+        self.assertTrue(check(at(8, 14)).startswith("OK the next check-in was due at 08:05"), "a one-digit hour and Next")
+        self.assertTrue(check(at(8, 16)).startswith("WAKE the next check-in was due at 08:05"))
+        self.assertTrue(check(at(14, 36)).startswith("WAKE the last check-in was at 14:00"), "02:30 tomorrow is a slip, not a plan")
         (home / "restart").mkdir()
         (home / "restart" / "state").write_text(f"ARMED {(now - timedelta(minutes=5)).isoformat()}\n")
         self.assertTrue(check(now).startswith("WAKE a restart was armed"))
         (home / "settings.json").write_text(json.dumps({"watchdog": {"pickup": 10}}))
         self.assertFalse(check(now).startswith("WAKE a restart was armed"), "an install sets its own limits")
+        (home / "settings.json").write_text(json.dumps({"watchdog": {"pickup": "soon"}}))
+        self.assertTrue(check(now).startswith("WAKE a restart was armed"), "a value that is not a number is the default")
 
     def test_the_task_prompts_are_this_installs(self):
         self.add(INSTALL, graph="install")

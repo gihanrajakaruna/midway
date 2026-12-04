@@ -18,16 +18,25 @@ FOLDER = HOME / "restart"
 STATE = FOLDER / "state"
 ARMED_AT = FOLDER / "armed"
 HANDOVER = FOLDER / "handover.md"
+PICKED_UP = FOLDER / "picked-up"  # when home last wrote RUNNING, so a hand-over from before then is known to be old
 # How long the watchdog waits before it wakes home, in minutes; an install changes them in settings.json ("watchdog").
 WATCHDOG = {"pickup": 4,  # an armed restart not picked up in this long has failed
             "grace": 10,  # how late a check-in may be after the time the last one gave
-            "unplanned": 35}  # how long after a check-in that gave no next time (the skill's default pace is 30)
+            "unplanned": 35,  # how long after a check-in that gave no next time (the skill's default pace is 30)
+            "furthest": 180}  # a next time further ahead than this is taken as none (a slip, such as 2:30 for 14:30)
 
 
 def limits() -> dict[str, timedelta]:
     from .home import settings
-    given = settings().get("watchdog") or {}
-    return {k: timedelta(minutes=float(given.get(k, v))) for k, v in WATCHDOG.items()}
+    given = settings().get("watchdog")
+    given = given if isinstance(given, dict) else {}
+    out = {}
+    for key, default in WATCHDOG.items():
+        try:
+            out[key] = timedelta(minutes=float(given.get(key, default)))
+        except (TypeError, ValueError):  # a value that is not a number is the default, never a failed check
+            out[key] = timedelta(minutes=default)
+    return out
 CHECK_IN = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\d) (?:\[[^\]]*\] )?Check-in")  # with or without a thread
 
 
@@ -66,15 +75,16 @@ def arm(ahead: int = 20) -> str:
 def running() -> str:
     """Home is running: its first step after a clear, and how an arming whose task could not be set is undone."""
     FOLDER.mkdir(parents=True, exist_ok=True)
-    now, armed = datetime.now(), parse(read(ARMED_AT))
+    now, before = datetime.now(), parse(read(PICKED_UP))
     STATE.write_text(f"RUNNING {stamp(now)}\n")
+    PICKED_UP.write_text(stamp(now) + "\n")
     if not HANDOVER.exists():
         return (f"RUNNING written at {now:%H:%M:%S}. There is no hand-over at {HANDOVER}: if one was written elsewhere before "
                 "this clear (before this version, the skill said home's own folder), read it there.")
     written = datetime.fromtimestamp(HANDOVER.stat().st_mtime)
-    if armed and written < armed - timedelta(minutes=30):
-        return (f"RUNNING written at {now:%H:%M:%S}. The hand-over at {HANDOVER} was last written {written:%Y-%m-%d %H:%M}, well "
-                f"before the restart was armed at {armed:%H:%M}: it is an older one, so take nothing in it as current.")
+    if before and written < before:
+        return (f"RUNNING written at {now:%H:%M:%S}. The hand-over at {HANDOVER} was last written {written:%Y-%m-%d %H:%M}, before "
+                f"home last picked up at {before:%Y-%m-%d %H:%M}: it is an older one, so take nothing in it as current.")
     return f"RUNNING written at {now:%H:%M:%S}. Read the hand-over now: {HANDOVER} (written {written:%Y-%m-%d %H:%M})."
 
 
@@ -119,8 +129,8 @@ def stalled(now: datetime | None = None) -> str:
         if next_at < when:
             next_at += timedelta(days=1)
         until, why = next_at + limit["grace"], f"the next check-in was due at {next_at:%H:%M}"
-    else:
-        until, why = when + limit["unplanned"], f"the last check-in was at {when:%H:%M} and gave no next time"
+    if not due or next_at - when > limit["furthest"]:
+        until, why = when + limit["unplanned"], f"the last check-in was at {when:%H:%M} and gave no next time it could use"
     return ("WAKE " if now > until else "OK ") + why
 
 
