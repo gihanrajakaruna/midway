@@ -4,6 +4,7 @@ Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor ve
 
 ## Unreleased
 
+- A fact written with Midway's term names under another namespace (such as `https://example.org/ontology#statement` for `mw:statement`) matches no query, so a rule written that way was never loaded, at session start or anywhere, and nothing said so. `midway know add` and the setup page now refuse it and name each such term with the one Midway reads (a namespace counts when it names Midway or gives a rule its statement, so another vocabulary's terms, such as schema.org's `email`, are kept as before); `midway know validate` lists any already held; and session start says how many entries are written that way. A term under Midway's own namespace that the schema does not define is kept, with a warning on `know add` and in `know validate`.
 - A fundamental rule, stated in the contributor notes, CLAUDE.md and the deliver skill's Learn step: Midway takes only what every install needs, whatever its tools and policies. What exists because of one principal's or organisation's circumstance is a fact or rule in that install's ontology, and a script that serves it stays with that install. A smoke test fails on an email address or a home folder in any tracked file and checks that the rule is stated.
 
 ## 0.5.0

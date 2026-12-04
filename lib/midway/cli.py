@@ -110,6 +110,19 @@ def know(args):
             sys.exit(f"Nothing is proposed for the {args.graph} graph: {proposal} does not exist.")
         text = (proposal.read_text() if args.action == "accept" else getattr(args, "text", None)
                 or (sys.stdin.read() if words in ("", "-") else open(words).read()))
+        import pyoxigraph as ox
+        from .ontology import TURTLE_PREFIXES
+        try:
+            triples = list(ox.parse(TURTLE_PREFIXES + text, format=ox.RdfFormat.TURTLE))
+        except SyntaxError as e:
+            sys.exit(f"Not valid Turtle, so nothing was added: {e} (the {TURTLE_PREFIXES.count(chr(10))} prefix lines "
+                     "`know add` supplies come first, so subtract them from the line number).")
+        unread = o.unread(triples)
+        if unread["lookalike"]:
+            sys.exit("Refused: these use Midway's term names under another namespace, so no query would ever read them. Write "
+                     "them with Midway's own prefixes (mw: and id:, which `midway know add` supplies):\n- " + "\n- ".join(unread["lookalike"]))
+        if unread["unknown"]:
+            print("Midway's schema does not define these terms, so its own queries will not read them:\n- " + "\n- ".join(unread["unknown"]))
         mine = org.joined() and org.maintainer() and org.business(args.graph)
         if args.replace and (graph(args.graph) in o.shared or mine):  # a refresh of a shared graph: only a maintainer's install does it
             if not text.strip():
@@ -171,6 +184,12 @@ def know(args):
             sys.exit("Personal facts refer to the business's, so validate both together, or the business's alone.")
         ok, report = o.validate()
         print("Valid." if ok else report)
+        unread = o.unread()
+        if unread["lookalike"]:
+            print("\nWritten under a namespace Midway does not read, so no query or session start sees them; write them again "
+                  "under a new id with mw: and id:, then delete the old entries on the setup page's Knowledge step (`midway setup`):\n- " + "\n- ".join(unread["lookalike"]))
+        if unread["unknown"]:
+            print("\nNot defined in Midway's schema, so its own queries do not read them:\n- " + "\n- ".join(unread["unknown"]))
 
 
 # Characters. Past about 10,000, Claude Code keeps none of a session-start hook's output in context: it saves the whole
@@ -242,6 +261,13 @@ def session_context(o, synced: str = "") -> tuple[str, list[str]]:
                       "before you act on an approval, a sign-in, a release, a message or anything outward-facing, and find one by topic "
                       "with `midway know run rules-for text=<topic>` or `midway know find <words>`.")
 
+    try:  # rules written under another namespace are never loaded: say so rather than skip them in silence
+        unread = o.unread_entries()
+    except Exception:
+        unread = 0
+    lost = (f"\n{unread} entr{'y is' if unread == 1 else 'ies are'} written under a namespace Midway does not read, so no rule "
+            "among them is loaded: `midway know validate` names them.\n") if unread else ""
+
     shared = [""]
     if not org.joined() and org.unsplit():
         shared = ["\n\n## Personal and business knowledge\nThey are still in one store on this install. `midway org start --name "
@@ -287,7 +313,7 @@ def session_context(o, synced: str = "") -> tuple[str, list[str]]:
     pick = {k: 0 for k in parts}
 
     def text() -> str:
-        return guide.rstrip("\n") + "\n" + how() + "".join(parts[k][pick[k]] for k in ("shared", "threads", "queries", "holds"))
+        return guide.rstrip("\n") + "\n" + how() + lost + "".join(parts[k][pick[k]] for k in ("shared", "threads", "queries", "holds"))
 
     for k in ("holds", "queries", "threads", "shared"):
         while len(text()) > CONTEXT_LIMIT and pick[k] < len(parts[k]) - 1:

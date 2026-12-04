@@ -70,8 +70,53 @@ class Midway(unittest.TestCase):
         dated = self.midway("know", "sparql", "ASK { id:lesson-one dcterms:created ?d FILTER(DATATYPE(?d) = xsd:date) }")
         self.assertEqual(dated.strip(), "True")
 
+    def test_invalid_turtle_is_refused_with_a_message(self):
+        out = self.add('id:lesson-a a mw:Lesson ; mw:statement "x" ', ok=False)
+        self.assertIn("Not valid Turtle, so nothing was added", out)
+        self.assertNotIn("Traceback", out)
+
     def test_a_rule_without_a_source_is_refused(self):
         self.assertIn("where it came from", self.add('id:rule-x a mw:Rule ; mw:statement "x" .', ok=False))
+
+    def test_a_rule_under_another_namespace_is_refused_and_named(self):
+        """A rule written with Midway's term names under another namespace matches no query: it is refused on the way in,
+        and one already held is named by validate and at session start, never skipped in silence."""
+        lookalike = ('@prefix x: <https://example.org/ontology#> .\n<https://example.org/id/rule-x> a x:Policy ; '
+                     'x:statement "Say hello." ; x:evidence "e" ; x:appliesTo id:person-sam-taylor ; x:appliesAt "always" .')
+        self.add(INSTALL, graph="install")
+        out = self.add(lookalike, graph="principal", ok=False)
+        self.assertIn("https://example.org/ontology#statement", out)
+        self.assertIn("mw:statement", out)
+        self.assertNotIn("Say hello.", self.midway("know", "find", "hello"))
+        # held already, as an older version or a hand edit would leave it: validate and session start name it
+        trig = Path(self.env["MIDWAY_HOME"]) / "ontology.trig"
+        trig.write_text(trig.read_text() + "\n@prefix x: <https://example.org/ontology#> .\n<urn:midway:graph:principal> {\n"
+                        + lookalike.split("\n", 1)[1].replace("id:person-sam-taylor", "<urn:midway:id:person-sam-taylor>") + "\n}\n")
+        self.assertIn("x:statement", self.midway("know", "sparql", "SELECT ?p WHERE { ?s ?p \"Say hello.\" }").replace(
+            "https://example.org/ontology#", "x:"))
+        report = self.midway("know", "validate")
+        self.assertIn("https://example.org/ontology#appliesTo", report)
+        self.assertIn("mw:appliesTo", report)
+        context = self.midway("context")
+        self.assertNotIn("Say hello.", context)
+        self.assertIn("1 entry is written under a namespace Midway does not read", context)
+
+    def test_another_vocabularys_terms_are_its_own(self):
+        self.add(INSTALL, graph="install")
+        out = self.add('@prefix schema: <https://schema.org/> .\nid:person-sam-taylor schema:email "sam@example.com" ; '
+                       'schema:jobTitle "Developer" .', graph="install")
+        self.assertNotIn("namespace", out)
+        self.assertNotIn("schema.org", self.midway("know", "validate"))
+        self.assertIn("mw:appliesAt", self.add('@prefix w: <https://midway.example/ns#> .\nid:lesson-w a mw:Lesson ; mw:statement "w" ; '
+                                               'mw:evidence "e" ; w:appliesAt "always" .', ok=False), "a namespace that names Midway")
+
+    def test_a_term_the_schema_lacks_is_kept_with_a_warning(self):
+        out = self.add('id:lesson-one a mw:Lesson ; rdfs:label "One" ; mw:statement "Do one thing." ; mw:evidence "e" ; '
+                       'mw:secton "Intro" .')
+        self.assertIn("mw:secton", out)
+        self.assertIn("Saved to the lessons graph.", out)
+        self.assertIn("mw:secton", self.midway("know", "validate"))
+        self.assertNotIn("namespace Midway does not read", self.midway("context"))
 
     def test_a_link_to_an_unknown_thing_is_refused(self):
         out = self.add('id:rule-x a mw:Rule ; mw:statement "x" ; mw:evidence "e" ; mw:appliesTo id:system-mistyped .', ok=False)

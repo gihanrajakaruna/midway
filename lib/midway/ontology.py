@@ -244,6 +244,57 @@ class Ontology:
             ?p a owl:ObjectProperty ; rdfs:label ?label . ?to rdfs:label ?l }}""")
         return {"nodes": nodes, "edges": [e for e in edges if e["from"] in keep and e["to"] in keep]}
 
+    def unread(self, triples: list | None = None) -> dict[str, list[str]]:
+        """Predicates and kinds that no query of Midway's reads, in the given triples or, with none given, in every graph
+        but the schema and the derived one. "lookalike": a term outside every namespace Midway knows whose name is one of
+        Midway's own, such as https://example.org/ontology#statement for mw:statement. Written with the wrong prefix, it
+        matches nothing, so a rule written that way is never loaded, at session start or by any query. "unknown": a term
+        under Midway's namespace that the schema does not define, which Midway's own queries do not read either. A namespace
+        counts as a lookalike when it names Midway or gives something a statement: another vocabulary's terms (schema.org's
+        email, say) are its own."""
+        if triples is None:
+            rows = self.query("""SELECT ?g ?term (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o }
+                FILTER(?g NOT IN (g:schema, g:inferred)) BIND(IF(?p = rdf:type, ?o, ?p) AS ?term) FILTER(isIRI(?term))
+                } GROUP BY ?g ?term""")
+            counts = [(short(r["g"]).removeprefix("g:"), r["term"].value, int(r["n"].value)) for r in rows]
+        else:
+            seen: dict = {}
+            for t in triples:
+                term = t.object if t.predicate.value == NS["rdf"] + "type" else t.predicate
+                if isinstance(term, ox.NamedNode):
+                    seen[term.value] = seen.get(term.value, 0) + 1
+            counts = [("", term, n) for term, n in seen.items()]
+        defined = {s.value for s, in self.query("SELECT DISTINCT ?s WHERE { GRAPH g:schema { ?s ?p ?o } FILTER(isIRI(?s)) }")}
+        mine = {term[len(NS["mw"]):]: term for term in defined if term.startswith(NS["mw"]) and ":" not in term[len(NS["mw"]):]}
+        def split(term: str) -> tuple[str, str]:
+            name = re.split(r"[#/:]", term.rstrip("/#"))[-1]
+            return term[: len(term.rstrip("/#")) - len(name)], name
+
+        foreign = [t for _, t, _ in counts if not t.startswith(tuple(NS.values()))]
+        # A namespace stands in for Midway's when it names Midway or gives a rule its statement, as only Midway's rules have;
+        # another vocabulary that shares a word with Midway's (schema.org's email) is its own.
+        posing = {split(t)[0] for t in foreign if "midway" in split(t)[0].lower() or split(t)[1] == "statement"}
+        found: dict[str, list[str]] = {"lookalike": [], "unknown": []}
+        for g, term, n in sorted(counts):
+            where = f" in {g}" if g else ""
+            facts = f"{n} fact{'s' * (n != 1)}"
+            if term.startswith(NS["mw"]):
+                if term not in defined:
+                    found["unknown"].append(f"{short(ox.NamedNode(term))}{where} ({facts}): the schema does not define it")
+            elif term in foreign and split(term)[0] in posing and split(term)[1] in mine:
+                found["lookalike"].append(f"{term}{where} ({facts}): Midway reads mw:{split(term)[1]}, so nothing reads this")
+        return found
+
+    def unread_entries(self) -> int:
+        """How many entries use a lookalike term, so that session start can say none of them is loaded."""
+        terms = [line.split(" ", 1)[0] for line in self.unread()["lookalike"]]
+        if not terms:
+            return 0
+        values = " ".join(f"<{t}>" for t in dict.fromkeys(terms))
+        rows = self.select(f"""SELECT (COUNT(DISTINCT ?s) AS ?n) WHERE {{ GRAPH ?g {{ {{ ?s ?t ?o }} UNION {{ ?s a ?t }} }}
+            VALUES ?t {{ {values} }} FILTER(?g NOT IN (g:schema, g:inferred)) }}""")
+        return int(rows[0]["n"]) if rows else 0
+
     def stats(self) -> list[dict]:
         """How many things of each kind the install knows, each counted once by its narrowest kind; the schema's own
         entries (such as the capabilities) and retired things are left out."""

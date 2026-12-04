@@ -92,6 +92,10 @@ def write(parts: dict[str, list], message: str, replaced: list = (), deleted: se
     secret = [t for ts in parts.values() for t in ts if org.SECRET.search(t.object.value)]
     if secret:
         return {"ok": False, "problems": ["One of these looks like a secret. Keep it in the keychain, not in a fact."]}
+    lookalike = onto.unread([t for ts in parts.values() for t in ts])["lookalike"]
+    if lookalike:
+        return {"ok": False, "problems": ["These use Midway's term names under another namespace, so nothing would read them: "
+                                          + "; ".join(lookalike)]}
     kept = protected()
     stays = [kept[i] for i in deleted if i in kept]
     if stays:
