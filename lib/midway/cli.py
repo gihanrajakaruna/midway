@@ -416,7 +416,7 @@ def main():
     rec = sub.add_parser("record", help="the run record of a piece of work: its frame, a time-stamped line per stage and event, "
                                         "and the run's evaluation of itself").add_subparsers(dest="record", required=True)
     ro = rec.add_parser("open", help="open a record with its frame on stdin: ## Request, ## Intent, ## Value and ## Verification")
-    ra = rec.add_parser("add", help="add one time-stamped line: what a stage did and proved, or a marked event")
+    ra = rec.add_parser("add", help="add one time-stamped entry: what a stage did and proved, or a marked event")
     rv = rec.add_parser("evaluate", help="add the run's evaluation of itself, read from stdin, with its verdict against the frame")
     rs = rec.add_parser("show", help="print a record")
     for parser in (ro, ra, rv, rs):
@@ -425,7 +425,8 @@ def main():
     for parser in (ro, ra, rv):
         parser.add_argument("--by", help="the session writing, where more than one writes to the record")
     ra.add_argument("stage", help="one word, such as understand, plan, build, verify, review, ship, release or monitor")
-    ra.add_argument("text", help="the line, or - to read it from stdin")
+    ra.add_argument("text", help="the line, or - to read the entry from stdin: its first line is stamped and the lines "
+                                 "after it are kept beneath it")
     ra.add_argument("--mark", choices=["question", "refused", "stalled", "lacked"],
                     help="a question asked, a step refused, a stall, or something the ontology or Midway lacked")
     rs.add_argument("--marks", action="store_true", help="only the marked lines: questions, refusals, stalls and gaps")
@@ -471,7 +472,7 @@ def main():
 
     dp = sub.add_parser("deploy", help="play one manual production deploy job of a release tag, when every guard the ontology sets passes")
     dp.add_argument("project", help="the project's path, such as group/project or owner/repo")
-    dp.add_argument("job", help="the deploy job's id")
+    dp.add_argument("job", help="the deploy job's id in the release's pipeline, not its name")
     dp.add_argument("--change", required=True, help="the change it runs under, such as CHG-1510")
     dp.set_defaults(fn=lambda a: __import__("midway.deploys", fromlist=["deploy"]).deploy(a.project, a.job, a.change))
 

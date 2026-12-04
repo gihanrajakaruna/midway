@@ -400,6 +400,26 @@ class Midway(unittest.TestCase):
         self.assertIn("sets no DEPLOY_SCOPE, DEPLOY_JOBS, RELEASE_TAG, DEPLOY_CHANGE_STATUS", out)
         self.assertFalse((d / "played-42").exists())
 
+    def test_a_deploy_given_a_jobs_name_is_told_to_give_its_id(self):
+        d = self.deploy_tool()
+        (d / "change-CHG-9").write_text("Implementing\n")
+        out = self.midway("deploy", "example/app", "deploy_production", "--change", "CHG-9", ok=False)
+        self.assertIn("deploy_production is a deploy job's name: give the id of that job in the release's pipeline.", out)
+        (d / "job-deploy_eu.json").write_text(json.dumps({"message": "404 Job Not Found"}))  # a tool that answers with no job and no error
+        out = self.midway("deploy", "example/app", "deploy_eu", "--change", "CHG-9", ok=False)
+        self.assertIn("Not deployed, under CHG-9: ", out)
+        self.assertIn("deploy_eu is a deploy job's name: give the id of that job in the release's pipeline.", out)
+        out = self.midway("deploy", "example/app", "99", "--change", "CHG-9", ok=False)  # an id that cannot be read is not called a name
+        self.assertIn("Deployer could not read job 99", out)
+        self.assertNotIn("job's name", out)
+        self.job(d, "7", name="build", status="success", ref="main", tag=False)  # nor is an id that fails its guards
+        self.assertNotIn("job's name", self.midway("deploy", "example/app", "7", "--change", "CHG-9", ok=False))
+        self.assertEqual([p.name for p in d.glob("played-*")], [])
+        for page in ("README.md", "skills/deliver/SKILL.md"):  # what a session reads before it runs the command
+            text = (MIDWAY.parents[1] / page).read_text()
+            self.assertIn("midway deploy <project> <job id> --change <id>", text)
+            self.assertNotIn("midway deploy <project> <job> ", text)
+
     # ----- the window guard: observability reads stay within the install's window -----
 
     def guard(self, tool: str, **tool_input) -> str:
@@ -587,6 +607,23 @@ class Midway(unittest.TestCase):
         times = self.midway("record", "show", "fix-export", "--times")
         self.assertIn("understand: ", times)
         self.assertIn("Marked: 1 question, 1 refused, 0 stalled, 0 lacked.", times)
+
+    def test_an_entry_from_stdin_keeps_its_lines_under_the_stamped_one(self):
+        self.record()
+        block = ("Released 1.4.2 to Test.\n- Evidence: the export of 50,000 rows finished in 40 s.\n\n"
+                 "- Not covered: production.\n## Evaluation\n- 2026-01-01 00:00 · build · refused · not an entry of its own\n")
+        self.midway("record", "add", "fix-export", "release", "-", "--by", "delivery", stdin=block)
+        self.midway("record", "add", "fix-export", "monitor", "No time-out in the window.")
+        lines = self.record_text().split("## Entries\n")[1].splitlines()
+        self.assertRegex(lines[0], r"^- \d{4}-\d\d-\d\d \d\d:\d\d · release · note · \[delivery\] Released 1\.4\.2 to Test\.$")
+        self.assertEqual(lines[1:5], ["  - Evidence: the export of 50,000 rows finished in 40 s.", "  - Not covered: production.",
+                                      "  ## Evaluation", "  - 2026-01-01 00:00 · build · refused · not an entry of its own"])
+        self.assertRegex(lines[5], r" · monitor · note · No time-out in the window\.$")  # not put under a new Entries heading
+        self.assertEqual(len(lines), 6)
+        self.assertEqual(self.midway("record", "show", "fix-export", "--marks").strip(), "Nothing marked.")
+        times = self.midway("record", "show", "fix-export", "--times")
+        self.assertIn(", 1 entry", times.split("release: ")[1].splitlines()[0])
+        self.assertIn("Say what was done", self.midway("record", "add", "fix-export", "release", "-", stdin=" \n\n", ok=False))
 
     def test_an_evaluation_needs_a_verdict_and_later_lines_stay_out_of_it(self):
         self.record()

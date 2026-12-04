@@ -1,7 +1,7 @@
 """The run record: one file for each piece of work, in the Midway home and never in a repository.
 
 It opens with the request and the frame the work is judged against (intent, value, verification), takes one
-time-stamped line per stage and event from every session on the work, and ends with the run's evaluation of itself.
+time-stamped entry per stage and event from every session on the work, and ends with the run's evaluation of itself.
 The frame is written once and lines are only ever added, so the verdict is given against what was set at the start.
 """
 from __future__ import annotations
@@ -73,16 +73,20 @@ def _append(file, text: str) -> None:
         fh.write(text)
 
 
-def add(name: str, stage: str, text: str, mark: str | None = None, by: str | None = None) -> str:
-    file, text = path(name), " ".join(text.split())
+def add(name: str, stage: str, text: str, mark: str | None = None, by: str | None = None, block: bool = False) -> str:
+    """One stamped line. A block (an entry read from stdin) keeps the lines after its first beneath that line, indented,
+    so this module reads none of them as an entry or a heading of its own."""
+    file = path(name)
+    rows = [row.rstrip() for row in text.expandtabs(2).splitlines() if row.strip()] if block else [text]
     if not STAGE.fullmatch(stage):
         raise SystemExit("A stage is one lower-case word, such as understand, plan, build, verify, review, ship, release or monitor.")
-    if not text:
+    first = " ".join(rows[0].split()) if rows else ""
+    if not first:
         raise SystemExit("Say what was done and what it proved, after the stage or on stdin.")
-    line = f"- {now()} · {stage} · {mark or NOTE} · {f'[{by}] ' if by else ''}{text}"
+    line = f"- {now()} · {stage} · {mark or NOTE} · {f'[{by}] ' if by else ''}{first}"
     headings = [h for h in file.read_text(encoding="utf-8").splitlines() if h.startswith("## ")]
     after_evaluation = bool(headings) and headings[-1].startswith("## Evaluation")  # keep later lines out of its section
-    _append(file, ("\n## Entries\n" if after_evaluation else "") + line + "\n")
+    _append(file, ("\n## Entries\n" if after_evaluation else "") + "\n".join([line] + ["  " + row for row in rows[1:]]) + "\n")
     return line
 
 
@@ -136,7 +140,8 @@ def main(args) -> None:
     if args.record == "open":
         print(open_record(args.name, sys.stdin.read(), args.by))
     elif args.record == "add":
-        print(add(args.name, args.stage, sys.stdin.read() if args.text == "-" else args.text, args.mark, args.by))
+        stdin = args.text == "-"
+        print(add(args.name, args.stage, sys.stdin.read() if stdin else args.text, args.mark, args.by, block=stdin))
     elif args.record == "evaluate":
         print(evaluate(args.name, sys.stdin.read(), args.by))
     elif args.marks:
