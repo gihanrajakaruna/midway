@@ -2,7 +2,7 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
-## Unreleased
+## 0.5.0
 
 From the later stages of a trial run of one change (approval, release, production, monitoring and close-out):
 
