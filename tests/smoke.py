@@ -76,21 +76,21 @@ class Midway(unittest.TestCase):
     def test_a_rule_under_another_namespace_is_refused_and_named(self):
         """A rule written with Midway's term names under another namespace matches no query: it is refused on the way in,
         and one already held is named by validate and at session start, never skipped in silence."""
-        lookalike = ('@prefix x: <https://midway.example/ontology#> .\n<https://midway.example/id/rule-x> a x:Policy ; '
+        lookalike = ('@prefix x: <https://example.org/ontology#> .\n<https://example.org/id/rule-x> a x:Policy ; '
                      'x:statement "Say hello." ; x:evidence "e" ; x:appliesTo id:person-sam-taylor ; x:appliesAt "always" .')
         self.add(INSTALL, graph="install")
         out = self.add(lookalike, graph="principal", ok=False)
-        self.assertIn("https://midway.example/ontology#statement", out)
+        self.assertIn("https://example.org/ontology#statement", out)
         self.assertIn("mw:statement", out)
         self.assertNotIn("Say hello.", self.midway("know", "find", "hello"))
         # held already, as an older version or a hand edit would leave it: validate and session start name it
         trig = Path(self.env["MIDWAY_HOME"]) / "ontology.trig"
-        trig.write_text(trig.read_text() + "\n@prefix x: <https://midway.example/ontology#> .\n<urn:midway:graph:principal> {\n"
+        trig.write_text(trig.read_text() + "\n@prefix x: <https://example.org/ontology#> .\n<urn:midway:graph:principal> {\n"
                         + lookalike.split("\n", 1)[1].replace("id:person-sam-taylor", "<urn:midway:id:person-sam-taylor>") + "\n}\n")
         self.assertIn("x:statement", self.midway("know", "sparql", "SELECT ?p WHERE { ?s ?p \"Say hello.\" }").replace(
-            "https://midway.example/ontology#", "x:"))
+            "https://example.org/ontology#", "x:"))
         report = self.midway("know", "validate")
-        self.assertIn("https://midway.example/ontology#appliesTo", report)
+        self.assertIn("https://example.org/ontology#appliesTo", report)
         self.assertIn("mw:appliesTo", report)
         context = self.midway("context")
         self.assertNotIn("Say hello.", context)
@@ -102,6 +102,8 @@ class Midway(unittest.TestCase):
                        'schema:jobTitle "Developer" .', graph="install")
         self.assertNotIn("namespace", out)
         self.assertNotIn("schema.org", self.midway("know", "validate"))
+        self.assertIn("mw:appliesAt", self.add('@prefix w: <https://midway.example/ns#> .\nid:lesson-w a mw:Lesson ; mw:statement "w" ; '
+                                               'mw:evidence "e" ; w:appliesAt "always" .', ok=False), "a namespace that names Midway")
 
     def test_a_term_the_schema_lacks_is_kept_with_a_warning(self):
         out = self.add('id:lesson-one a mw:Lesson ; rdfs:label "One" ; mw:statement "Do one thing." ; mw:evidence "e" ; '
