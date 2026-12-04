@@ -2,7 +2,7 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
-## Unreleased
+## 0.4.0
 
 - Deliver: before any plan the work has a frame of four parts: the request (a ticket, or with no ticket the principal's words and any text they passed on), its intent, its value (what it is worth and to whom) and its verification (numbered criteria for the tests, a non-production environment and production, against a baseline). The plan maps each criterion to a named check, reviewers get the request's words with the stated intent, the production criteria are checked in the monitoring window, and the report gives the outcome against the frame.
 - A run record for each piece of work, in the Midway home (`records/`): `midway record open <name>` takes the frame on stdin, refuses one missing any of the four parts and never replaces one; `midway record add <name> <stage> "<line>"` adds a time-stamped line, marked when it is a question, a refusal, a stall or something the ontology or Midway lacked; `midway record show <name>` prints it, with `--marks` and `--times`; `midway record evaluate <name>` adds the run's evaluation of itself. Every session on the work writes to the same record.
