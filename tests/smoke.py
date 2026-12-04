@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 
 MIDWAY = Path(__file__).resolve().parents[1] / "bin" / "midway"
@@ -649,6 +650,57 @@ class Midway(unittest.TestCase):
         self.assertRegex(text, r"\n## Evaluation \(\d{4}-\d\d-\d\d \d\d:\d\d, home\)\nVerdict: intent met")
         self.assertTrue(text.rstrip().splitlines()[-2] == "## Entries" and " · monitor · note · V2 proved" in text.splitlines()[-1])
         self.assertEqual(text.count("## Intent"), 1)
+
+    # ----- clearing home, and the watchdog -----
+
+    def test_a_restart_is_confirmed_only_by_running_after_the_arming(self):
+        before = time.time()
+        fire = self.midway("restart", "arm").strip()
+        ahead = datetime.fromisoformat(fire).timestamp() - before
+        self.assertTrue(fire[-6] in "+-" and 15 <= ahead <= 25, fire)
+        self.assertIn("PENDING state is still ARMED", self.midway("restart", "check"))
+        state = Path(self.env["MIDWAY_HOME"]) / "restart" / "state"
+        state.write_text("RUNNING 2001-01-01T00:00:00\n")  # an old RUNNING is not this restart
+        self.assertIn("PENDING state is RUNNING, older than the arming", self.midway("restart", "check"))
+        self.assertIn("There is no hand-over", self.midway("restart", "running"))
+        self.assertRegex(self.midway("restart", "check"), r"^RESTARTED home wrote RUNNING at \d\d:\d\d:\d\d, \d+s after arming")
+        (state.parent / "handover.md").write_text("Next: carry on.")
+        self.assertIn(str(state.parent / "handover.md"), self.midway("restart", "running"))
+
+    def test_the_watchdog_wakes_only_a_home_that_has_stalled(self):
+        home = Path(self.env["MIDWAY_HOME"])
+        now = datetime.now().replace(second=0, microsecond=0)
+        check = lambda at: self.midway("watchdog", "check", "--now", at.isoformat()).strip()  # noqa: E731
+        self.assertTrue(check(now).startswith("OK nothing open"))
+        self.midway("memory", "open", "--title", "Waiting on the principal")
+        self.midway("memory", "update", "t-001", "--state", "waiting on the principal's approval")
+        self.assertTrue(check(now).startswith("OK nothing open"), "a thread only the principal can move needs no check-ins")
+        self.midway("memory", "open", "--title", "A change in progress")
+        self.assertEqual(check(now), "WAKE no check-in in the last 48 hours")
+        log = home / "memory" / "log" / f"{now:%Y-%m-%d}.md"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text((log.read_text() if log.exists() else "") + f"- {now:%H:%M} Check-in: all well. next {now + timedelta(minutes=30):%H:%M}\n")
+        self.assertTrue(check(now + timedelta(minutes=39)).startswith("OK the next check-in was due"))
+        self.assertTrue(check(now + timedelta(minutes=41)).startswith("WAKE the next check-in was due"))
+        (home / "restart").mkdir()
+        (home / "restart" / "state").write_text(f"ARMED {(now - timedelta(minutes=5)).isoformat()}\n")
+        self.assertTrue(check(now).startswith("WAKE a restart was armed"))
+
+    def test_the_task_prompts_are_this_installs(self):
+        self.add(INSTALL, graph="install")
+        self.assertIn("--home local_", self.midway("restart", "task", "--home", "Alex", ok=False))
+        restart = self.midway("restart", "task", "--home", "local_0123-abcd")
+        watchdog = self.midway("watchdog", "task")
+        launcher = str(Path(self.env["MIDWAY_HOME"]) / "bin" / "midway")
+        for prompt in (restart, watchdog):
+            self.assertNotRegex(prompt, r"[{}]", "every placeholder is filled")
+            self.assertIn(f"`{launcher} ", prompt)
+            self.assertIn('titled "Alex"' if prompt is restart else 'titled exactly "Alex"', prompt)
+        self.assertIn("SendMessage to local_0123-abcd", restart)
+        self.assertIn('"Alex check-in watchdog"', watchdog)
+        skill = (MIDWAY.parents[1] / "skills" / "sessions" / "SKILL.md").read_text()
+        for command in ("restart arm", "restart running", "restart task", "watchdog task"):
+            self.assertIn(f"midway {command}", skill)
 
     def test_the_skills_name_only_what_the_record_command_has(self):
         """The deliver skill tells a session what a frame holds and which record commands to run: both must match the command."""

@@ -2,6 +2,11 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## Unreleased
+
+- Clearing home runs as commands instead of steps in words: `midway restart arm` writes `ARMED` to the state file and prints the time to fire the restart task at; `midway restart running` is home's first step after the clear and names the hand-over (now kept at `restart/handover.md` in the Midway home, so a cleared home can find it); `midway restart check [--wait N]` says RESTARTED or PENDING, so the task never judges by how home looks; and `midway restart task --home <id>` prints the task's prompt, filled in with the orchestrator's name, home's session id and the launcher's path.
+- A check-in watchdog: an hourly scheduled task, with the prompt `midway watchdog task` prints, runs `midway watchdog check`, which says WAKE when a restart was armed and not picked up, or when work is open and the check-ins stopped (ten minutes past the next time the last one gave, or 35 minutes after one that gave none), and messages home to carry on. The sessions skill says how to set it up.
+
 ## 0.5.0
 
 From the later stages of a trial run of one change (approval, release, production, monitoring and close-out):

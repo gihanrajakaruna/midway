@@ -1,0 +1,142 @@
+"""Clearing the orchestrator's home session and making sure it comes back, and a watchdog for a home that has stalled.
+
+A wake-up set inside a session dies with it, so a home that clears its context is brought back by a one-time scheduled
+task of the desktop app, and one that stops checking in (Claude Code restarted, say) by an hourly one. Neither judges
+by how home looks: both read the state file in the Midway home (`restart/state`), which says `ARMED <time>` once home
+has armed its restart and `RUNNING <time>` once it has picked up, and the watchdog also reads the open threads and the
+`Check-in:` lines of the orchestrator's log. The tasks start with no context, so their prompts are printed here, filled
+in from the ontology and the launcher, for the orchestrator to give the scheduled-task tools."""
+import re
+import sys
+import time
+from datetime import datetime, timedelta
+
+from . import memory
+from .home import HOME, ROOT
+
+FOLDER = HOME / "restart"
+STATE = FOLDER / "state"
+ARMED_AT = FOLDER / "armed"
+HANDOVER = FOLDER / "handover.md"
+PICKUP = timedelta(minutes=4)  # an armed restart not picked up in this long has failed
+GRACE = timedelta(minutes=10)  # how late a check-in may be after the time the last one gave
+UNPLANNED = timedelta(minutes=35)  # how long after a check-in that gave no next time
+CHECK_IN = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\d) Check-in")
+
+
+def stamp(at: datetime) -> str:
+    return at.isoformat(timespec="seconds")
+
+
+def parse(text: str) -> datetime | None:
+    try:
+        return datetime.fromisoformat(text.split()[0])
+    except (ValueError, IndexError):
+        return None
+
+
+def read(path) -> str:
+    try:
+        return path.read_text().strip()
+    except FileNotFoundError:
+        return ""
+
+
+def state() -> tuple[str, datetime | None]:
+    words = read(STATE).split()
+    return (words[0] if words else "NONE"), (parse(words[1]) if len(words) > 1 else None)
+
+
+def arm(ahead: int = 20) -> str:
+    """Write ARMED and the arming time, and give the time to fire the restart task at, with its offset."""
+    now = datetime.now()
+    FOLDER.mkdir(parents=True, exist_ok=True)
+    STATE.write_text(f"ARMED {stamp(now)}\n")
+    ARMED_AT.write_text(stamp(now) + "\n")
+    return stamp((now + timedelta(seconds=ahead)).astimezone())
+
+
+def running() -> str:
+    """Home has picked up: the first thing it does after a clear."""
+    FOLDER.mkdir(parents=True, exist_ok=True)
+    now = datetime.now()
+    STATE.write_text(f"RUNNING {stamp(now)}\n")
+    handover = f" Read the hand-over now: {HANDOVER}" if HANDOVER.exists() else f" There is no hand-over at {HANDOVER}."
+    return f"RUNNING written at {now:%H:%M:%S}.{handover}"
+
+
+def check(wait: int = 0) -> str:
+    """RESTARTED once home has written RUNNING at or after the arming time, else PENDING; waits up to `wait` seconds."""
+    armed = parse(read(ARMED_AT))
+    start = time.time()
+    while True:
+        kind, at = state()
+        waited = int(time.time() - start)
+        if kind == "RUNNING" and (armed is None or at is None or at >= armed):
+            took = f", {int((at - armed).total_seconds())}s after arming" if armed and at else ""
+            return f"RESTARTED home wrote RUNNING at {at:%H:%M:%S}{took}" if at else "RESTARTED home wrote RUNNING"
+        if waited >= wait:
+            why = "state is still ARMED" if kind == "ARMED" else f"state is {kind}, older than the arming"
+            return f"PENDING {why} (armed {armed:%H:%M:%S}, waited {waited}s)" if armed else f"PENDING {why}"
+        time.sleep(2)
+
+
+def stalled(now: datetime | None = None) -> str:
+    """OK, or WAKE with the reason: an armed restart not picked up, or check-ins that stopped while work is open."""
+    now = now or datetime.now()
+    kind, at = state()
+    if kind == "ARMED" and at and now - at > PICKUP:
+        return f"WAKE a restart was armed at {at:%H:%M} and not picked up"
+    active = [t for t in memory.threads() if memory.is_open(t) and not str(t.get("state", "")).startswith("waiting")]
+    if not active:
+        return "OK nothing open that needs check-ins"
+    last = None
+    for line in memory.recent(48):
+        found = CHECK_IN.match(line)
+        if found:
+            when = datetime.strptime(found[1], "%Y-%m-%d %H:%M")
+            if when <= now:
+                last = (when, line)
+    if not last:
+        return "WAKE no check-in in the last 48 hours"
+    when, line = last
+    due = re.search(r"\bnext (\d\d):(\d\d)\b", line)
+    if due:
+        next_at = when.replace(hour=int(due[1]), minute=int(due[2]))
+        if next_at < when:
+            next_at += timedelta(days=1)
+        limit, why = next_at + GRACE, f"the next check-in was due at {next_at:%H:%M}"
+    else:
+        limit, why = when + UNPLANNED, f"the last check-in was at {when:%H:%M} and gave no next time"
+    return ("WAKE " if now > limit else "OK ") + why
+
+
+def task(kind: str, home: str = "") -> str:
+    """The prompt of the restart or watchdog task, filled in for this install."""
+    from .launcher import command
+    from .ontology import Ontology
+    who = (Ontology().run("principal") or [{}])[0]
+    text = (ROOT / "templates" / f"{kind}-task.md").read_text()
+    return text.format(orchestrator=who.get("orchestratorName") or "the orchestrator",
+                       principal=who.get("callName") or who.get("principalName") or "the principal",
+                       midway=command(), home=home).strip()
+
+
+def main(args):
+    if args.restart == "arm":
+        print(arm(args.ahead))
+    elif args.restart == "running":
+        print(running())
+    elif args.restart == "check":
+        print(check(args.wait))
+    elif args.restart == "task":
+        if not re.fullmatch(r"local_[\w-]+", args.home or ""):
+            sys.exit("Give home's session id, as `get_session` on \"self\" gives it: --home local_<id>.")
+        print(task("restart", args.home))
+
+
+def watchdog(args):
+    if args.watchdog == "check":
+        print(stalled(datetime.fromisoformat(args.now) if args.now else None))
+    else:
+        print(task("watchdog"))
