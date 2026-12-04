@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 
 MIDWAY = Path(__file__).resolve().parents[1] / "bin" / "midway"
@@ -769,6 +770,121 @@ class Midway(unittest.TestCase):
         self.assertRegex(text, r"\n## Evaluation \(\d{4}-\d\d-\d\d \d\d:\d\d, home\)\nVerdict: intent met")
         self.assertTrue(text.rstrip().splitlines()[-2] == "## Entries" and " · monitor · note · V2 proved" in text.splitlines()[-1])
         self.assertEqual(text.count("## Intent"), 1)
+
+    # ----- clearing home, and the watchdog -----
+
+    def test_a_restart_is_confirmed_only_by_running_after_the_arming(self):
+        before = time.time()
+        fire = self.midway("restart", "arm").strip()
+        ahead = datetime.fromisoformat(fire).timestamp() - before
+        self.assertTrue(fire[-6] in "+-" and 15 <= ahead <= 25, fire)
+        self.assertIn("PENDING state is still ARMED", self.midway("restart", "check"))
+        state = Path(self.env["MIDWAY_HOME"]) / "restart" / "state"
+        state.write_text("RUNNING 2001-01-01T00:00:00\n")  # an old RUNNING is not this restart
+        self.assertIn("PENDING state is RUNNING, older than the arming", self.midway("restart", "check"))
+        self.assertIn("There is no hand-over", self.midway("restart", "running"))
+        self.assertRegex(self.midway("restart", "check"), r"^RESTARTED home wrote RUNNING at \d\d:\d\d:\d\d, \d+s after arming")
+        (state.parent / "handover.md").write_text("Next: carry on.")
+        self.assertIn(f"Read the hand-over now: {state.parent / 'handover.md'}", self.midway("restart", "running"))
+        os.utime(state.parent / "handover.md", (time.time() - 7200, time.time() - 7200))
+        self.midway("restart", "arm")
+        self.assertIn("it is an older one", self.midway("restart", "running"))
+        self.midway("restart", "arm")
+        started = time.time()
+        self.assertIn("PENDING state is still ARMED", self.midway("restart", "check", "--wait", "3"))
+        self.assertGreaterEqual(time.time() - started, 3)
+
+    def test_the_watchdog_wakes_only_a_home_that_has_stalled(self):
+        home = Path(self.env["MIDWAY_HOME"])
+        now = datetime.now().replace(second=0, microsecond=0)
+        check = lambda at: self.midway("watchdog", "check", "--now", at.isoformat()).strip()  # noqa: E731
+        self.assertTrue(check(now).startswith("OK nothing open"))
+        self.midway("memory", "open", "--title", "Waiting on the principal")
+        self.midway("memory", "update", "t-001", "--state", "waiting on the principal's approval")
+        self.assertTrue(check(now).startswith("OK nothing open"), "a thread only the principal can move needs no check-ins")
+        self.midway("memory", "open", "--title", "A change in progress")
+        self.assertEqual(check(now), "WAKE no check-in in the last 48 hours")
+        log = home / "memory" / "log" / f"{now:%Y-%m-%d}.md"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text((log.read_text() if log.exists() else "") + f"- {now:%H:%M} Check-in: all well. next {now + timedelta(minutes=30):%H:%M}\n")
+        self.assertTrue(check(now + timedelta(minutes=39)).startswith("OK the next check-in was due"))
+        self.assertTrue(check(now + timedelta(minutes=41)).startswith("WAKE the next check-in was due"))
+        log.write_text(log.read_text() + f"- {now:%H:%M} [t-002] Check-in: no next time given\n")
+        self.assertTrue(check(now + timedelta(minutes=30)).startswith("OK the last check-in was at"), "a thread tag still counts")
+        self.assertTrue(check(now + timedelta(minutes=36)).startswith("WAKE the last check-in was at"))
+        # at fixed times on yesterday's log, which today's lines never reach: a one-digit hour with "Next", and a slip
+        day = now - timedelta(days=1)
+        (log.parent / f"{day:%Y-%m-%d}.md").write_text("- 08:00 Check-in: fine. Next 8:05\n- 14:00 Check-in: fine. next 2:30\n")
+        at = lambda hh, mm: day.replace(hour=hh, minute=mm)  # noqa: E731
+        self.assertTrue(check(at(8, 14)).startswith("OK the next check-in was due at 08:05"), "a one-digit hour and Next")
+        self.assertTrue(check(at(8, 16)).startswith("WAKE the next check-in was due at 08:05"))
+        self.assertTrue(check(at(14, 36)).startswith("WAKE the last check-in was at 14:00"), "02:30 tomorrow is a slip, not a plan")
+        (home / "restart").mkdir()
+        (home / "restart" / "state").write_text(f"ARMED {(now - timedelta(minutes=5)).isoformat()}\n")
+        self.assertTrue(check(now).startswith("WAKE a restart was armed"))
+        (home / "settings.json").write_text(json.dumps({"watchdog": {"pickup": 10}}))
+        self.assertFalse(check(now).startswith("WAKE a restart was armed"), "an install sets its own limits")
+        (home / "settings.json").write_text(json.dumps({"watchdog": {"pickup": "soon"}}))
+        self.assertTrue(check(now).startswith("WAKE a restart was armed"), "a value that is not a number is the default")
+
+    def test_the_task_prompts_are_this_installs(self):
+        self.add(INSTALL, graph="install")
+        self.assertIn("--home local_", self.midway("restart", "task", "--home", "Alex", ok=False))
+        restart = self.midway("restart", "task", "--home", "local_0123-abcd")
+        watchdog = self.midway("watchdog", "task")
+        launcher = str(Path(self.env["MIDWAY_HOME"]) / "bin" / "midway")
+        for prompt in (restart, watchdog):
+            self.assertNotRegex(prompt, r"[{}]", "every placeholder is filled")
+            self.assertIn(f"`{launcher} ", prompt)
+            self.assertIn('titled "Alex"' if prompt is restart else 'titled exactly "Alex"', prompt)
+        self.assertIn("SendMessage to local_0123-abcd", restart)
+        message = restart.split('SendMessage to local_0123-abcd: "')[1].split('"\n')[0]
+        first = f"`{launcher} restart running`"
+        self.assertIn(first, message, "the message carries the exact command, so home need not look anything up")
+        self.assertLess(message.index("earlier conversation"), message.index(first), "a home that did not clear never writes RUNNING")
+        self.assertLess(message.index("alone"), message.index(first))
+        self.assertLess(message.index(first), message.index("hand-over"), "home writes RUNNING before it reads anything")
+        self.assertIn('"Alex check-in watchdog"', watchdog)
+        skill = (MIDWAY.parents[1] / "skills" / "sessions" / "SKILL.md").read_text()
+        for command in ("restart arm", "restart running", "restart task", "watchdog task"):
+            self.assertIn(f"midway {command}", skill)
+        self.assertNotIn("When home's own context is at 60%", skill, "home no longer clears for size: auto-compact does")
+        self.assertNotIn("clear itself at its next safe point", skill, "nor does a working session: auto-compact covers it too")
+        self.assertIn("/reload-plugins", skill)
+
+    def test_a_compaction_keeps_the_hand_over_and_names_the_open_work(self):
+        hooks = json.loads((MIDWAY.parents[1] / "hooks" / "hooks.json").read_text())["hooks"]
+        commands = {(event, entry.get("matcher", "")): [h["command"] for h in entry["hooks"]]
+                    for event, entries in hooks.items() for entry in entries}
+        self.assertIn('"${CLAUDE_PLUGIN_ROOT}/bin/midway" compact-hook before || true', commands[("PreCompact", "")],
+                      "a launcher that fails with exit 2 must not block the compaction")
+        self.assertIn('"${CLAUDE_PLUGIN_ROOT}/bin/midway" compact-hook after || true', commands[("SessionStart", "compact")])
+        before = self.midway("compact-hook", "before", stdin='{"trigger": "auto"}')
+        for kept in ("exact words", "approval", "head", "waiting", "next step"):
+            self.assertIn(kept, before)
+        reminder = "Check-in:"
+        empty = self.midway("compact-hook", "after", stdin="{}")
+        self.assertIn("No open thread has a session", empty)
+        self.assertIn(reminder, empty, "a home that runs check-ins is told to make sure its loop survived")
+        self.midway("memory", "open", "--title", "A change in progress", "--session", "local_0123-abcd")
+        self.midway("memory", "open", "--title", "Waiting on the principal")
+        self.midway("memory", "update", "t-002", "--state", "waiting on the principal's approval")
+        after = self.midway("compact-hook", "after", stdin="{}")
+        for shown in ("t-001", "local_0123-abcd", "A change in progress", reminder):
+            self.assertIn(shown, after)
+        self.assertNotIn("t-002", after, "a thread with no session is left to session start, which lists every thread")
+        threads = Path(self.env["MIDWAY_HOME"]) / "memory" / "threads.json"
+        threads.write_text(json.dumps({"threads": [{"id": f"t-{n:03d}", "title": "x" * 300, "state": "open",
+                                                    "session": f"local_{n:04d}"} for n in range(80)]}))
+        many = self.midway("compact-hook", "after", stdin="{}")
+        self.assertLess(len(many), 2500, "it stays small: session start's own text runs after a compaction too")
+        self.assertIn(f"- and {80 - many.count('- t-')} more", many)
+        self.assertIn(reminder, many)
+        for broken in ("not json", '{"threads": null}', "[]"):
+            threads.write_text(broken)
+            out = self.midway("compact-hook", "after", stdin="{}")  # a broken file never fails the session
+            self.assertIn("could not be read", out)
+            self.assertIn(reminder, out, "the reminder never depends on the threads")
 
     def test_the_framework_holds_nothing_of_one_install(self):
         """Midway takes only what every install needs: what is one principal's or organisation's is a fact in that install's

@@ -548,6 +548,29 @@ def main():
     ln.set_defaults(fn=lambda a: __import__("midway.launcher", fromlist=["main"]).main(a.pin, a.unpin, a.link))
     sub.add_parser("root", help="the plugin folder this command runs from").set_defaults(fn=lambda a: print(ROOT))
 
+    cp = sub.add_parser("compact-hook", help="the compaction hooks: before, what the summary must keep; after, the open work "
+                                             "(the hooks; read the event on stdin)")
+    cp.add_argument("when", choices=("before", "after"))
+    cp.set_defaults(fn=lambda a: __import__("midway.restart", fromlist=["compact_hook"]).compact_hook(a.when))
+    rst = sub.add_parser("restart", help="clear the home session to load a new version and make sure it comes back: the state "
+                                         "file the restart task reads, and that task's prompt").add_subparsers(dest="restart", required=True)
+    ar = rst.add_parser("arm", help="write ARMED to the state file and print the time to fire the restart task at")
+    ar.add_argument("--ahead", type=int, default=20, help="seconds ahead (default 20)")
+    rr = rst.add_parser("running", help="write RUNNING to the state file: home's first step after a clear; names the hand-over")
+    ck = rst.add_parser("check", help="RESTARTED once home has written RUNNING since the arming, else PENDING")
+    ck.add_argument("--wait", type=int, default=0, help="seconds to wait for RESTARTED (default 0)")
+    tk = rst.add_parser("task", help="the restart task's prompt, filled in for this install")
+    tk.add_argument("--home", required=True, help="home's session id (local_...)")
+    for parser in (ar, rr, ck, tk):
+        parser.set_defaults(fn=lambda a: __import__("midway.restart", fromlist=["main"]).main(a))
+    wd = sub.add_parser("watchdog", help="whether the home session has stalled, and the hourly watchdog task's prompt"
+                        ).add_subparsers(dest="watchdog", required=True)
+    wc = wd.add_parser("check", help="OK, or WAKE with the reason: a restart not picked up, or check-ins stopped while work is open")
+    wc.add_argument("--now", help=argparse.SUPPRESS)
+    wt = wd.add_parser("task", help="the watchdog task's prompt, filled in for this install")
+    for parser in (wc, wt):
+        parser.set_defaults(fn=lambda a: __import__("midway.restart", fromlist=["watchdog"]).watchdog(a))
+
     pm = sub.add_parser("permissions", help="the Claude Code permission entries the principal's rules permit (mw:permits): shown, "
                                             "or added to Claude Code's settings by the principal with --apply")
     pm.add_argument("--apply", action="store_true", help="add them, with a dated backup (the principal, in their own terminal)")
