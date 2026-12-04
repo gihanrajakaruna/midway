@@ -18,9 +18,16 @@ FOLDER = HOME / "restart"
 STATE = FOLDER / "state"
 ARMED_AT = FOLDER / "armed"
 HANDOVER = FOLDER / "handover.md"
-PICKUP = timedelta(minutes=4)  # an armed restart not picked up in this long has failed
-GRACE = timedelta(minutes=10)  # how late a check-in may be after the time the last one gave
-UNPLANNED = timedelta(minutes=35)  # how long after a check-in that gave no next time
+# How long the watchdog waits before it wakes home, in minutes; an install changes them in settings.json ("watchdog").
+WATCHDOG = {"pickup": 4,  # an armed restart not picked up in this long has failed
+            "grace": 10,  # how late a check-in may be after the time the last one gave
+            "unplanned": 35}  # how long after a check-in that gave no next time (the skill's default pace is 30)
+
+
+def limits() -> dict[str, timedelta]:
+    from .home import settings
+    given = settings().get("watchdog") or {}
+    return {k: timedelta(minutes=float(given.get(k, v))) for k, v in WATCHDOG.items()}
 CHECK_IN = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\d) (?:\[[^\]]*\] )?Check-in")  # with or without a thread
 
 
@@ -89,9 +96,9 @@ def check(wait: int = 0) -> str:
 
 def stalled(now: datetime | None = None) -> str:
     """OK, or WAKE with the reason: an armed restart not picked up, or check-ins that stopped while work is open."""
-    now = now or datetime.now()
+    now, limit = now or datetime.now(), limits()
     kind, at = state()
-    if kind == "ARMED" and at and now - at > PICKUP:
+    if kind == "ARMED" and at and now - at > limit["pickup"]:
         return f"WAKE a restart was armed at {at:%H:%M} and not picked up"
     active = [t for t in memory.threads() if memory.is_open(t) and not str(t.get("state", "")).startswith("waiting")]
     if not active:
@@ -111,10 +118,10 @@ def stalled(now: datetime | None = None) -> str:
         next_at = when.replace(hour=int(due[1]), minute=int(due[2]))
         if next_at < when:
             next_at += timedelta(days=1)
-        limit, why = next_at + GRACE, f"the next check-in was due at {next_at:%H:%M}"
+        until, why = next_at + limit["grace"], f"the next check-in was due at {next_at:%H:%M}"
     else:
-        limit, why = when + UNPLANNED, f"the last check-in was at {when:%H:%M} and gave no next time"
-    return ("WAKE " if now > limit else "OK ") + why
+        until, why = when + limit["unplanned"], f"the last check-in was at {when:%H:%M} and gave no next time"
+    return ("WAKE " if now > until else "OK ") + why
 
 
 def task(kind: str, home: str = "") -> str:

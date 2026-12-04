@@ -699,6 +699,8 @@ class Midway(unittest.TestCase):
         (home / "restart").mkdir()
         (home / "restart" / "state").write_text(f"ARMED {(now - timedelta(minutes=5)).isoformat()}\n")
         self.assertTrue(check(now).startswith("WAKE a restart was armed"))
+        (home / "settings.json").write_text(json.dumps({"watchdog": {"pickup": 10}}))
+        self.assertFalse(check(now).startswith("WAKE a restart was armed"), "an install sets its own limits")
 
     def test_the_task_prompts_are_this_installs(self):
         self.add(INSTALL, graph="install")
