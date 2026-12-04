@@ -481,7 +481,8 @@ def main():
     ch.add_argument("change", help="the change's id, such as CHG-1510")
     ch.add_argument("--as", dest="status", choices=["Completed", "Failed"], help="how it closed")
     ch.add_argument("--reason", help="why it failed")
-    ch.add_argument("--file", help="for record: a JSON file with the close-out fields, such as implementation_record, validation and evidence")
+    ch.add_argument("--file", help="for record: a JSON file with the close-out fields the tool takes: its binding's RECORD_FIELDS, or by "
+                                   "default implementation_record, validation, evidence and note")
     ch.set_defaults(fn=lambda a: __import__("midway.changes", fromlist=["main"]).main(a.action, a.change, a.status, a.reason, a.file))
 
     mr = sub.add_parser("mcp-run", help="start a local MCP connector with its secrets from the keychain (Claude Code runs this)")

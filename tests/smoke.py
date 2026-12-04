@@ -295,6 +295,21 @@ class Midway(unittest.TestCase):
         self.assertIn("none of the close-out fields", self.midway("change", "record", "CHG-1", "--file", str(given), ok=False))
         self.assertIn("needs --file", self.midway("change", "record", "CHG-1", ok=False))
 
+    def test_a_refused_change_record_names_the_fields_it_sent_and_where_they_are_set(self):
+        """A tool that takes only some close-out fields refuses the lot: the session is told which went and where the list lives."""
+        self.add("""
+            id:tool-changes a mw:Tool ; rdfs:label "Changes" ; mw:provides mw:ChangeManagement ; mw:reachedBy id:binding-changes .
+            id:binding-changes a mw:Binding ; rdfs:label "Changes CLI" ; mw:mode "cli" ;
+                mw:operation "record=echo HTTP 422 for {id}. >&2 && false" .
+        """, graph="tools")
+        given = Path(self.tmp.name) / "close-out.json"
+        given.write_text(json.dumps({"implementation_record": "Deployed v1.2.3.", "validation": "Journeys passed.", "status": "Completed"}))
+        out = self.midway("change", "record", "CHG-1", "--file", str(given), ok=False)
+        self.assertIn("Changes could not record CHG-1: HTTP 422 for CHG-1. It was sent implementation_record, validation: ", out)
+        self.assertIn("RECORD_FIELDS", out)
+        deliver = (MIDWAY.parents[1] / "skills" / "deliver" / "SKILL.md").read_text()
+        self.assertIn("RECORD_FIELDS", deliver)  # the skill says where the tool's own fields are named
+
     # ----- refresh jobs run unattended -----
 
     def fake_claude(self) -> Path:

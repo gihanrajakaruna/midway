@@ -41,8 +41,11 @@ def record(change: str, file: str | None):
         done = ops.run("record", {"id": change, "file": out.name})
     finally:
         os.unlink(out.name)
-    if done.returncode:
-        sys.exit(f"{ops.tool} could not record {change}: {(done.stderr or done.stdout).strip()[:300]}")
+    if done.returncode:  # one field the tool does not take refuses them all, and its error seldom says which
+        said = (done.stderr or done.stdout).strip()[:300].rstrip(".")
+        sys.exit(f"{ops.tool} could not record {change}{': ' + said if said else ''}. It was sent {', '.join(fields)}: "
+                 "where the tool takes only some of these, name them in its binding's RECORD_FIELDS (mw:env) and put "
+                 "the rest in a field it takes.")
     print(done.stdout.strip() or f"{change}: recorded {', '.join(fields)} in {ops.tool}.")
     if left_out:
         print(f"Left out, as they are not close-out fields: {', '.join(left_out)}.")
