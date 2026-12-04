@@ -37,12 +37,13 @@ def path(name: str, must_exist: bool = True):
 
 
 def parts(text: str) -> dict[str, str]:
-    """The text under each `## ` heading."""
+    """The text under each part's `## ` heading. Any other heading is part of the text it sits in, since a request
+    passed on in full can carry headings of its own."""
     found: dict[str, list[str]] = {}
     current = None
     for line in text.splitlines():
         heading = re.fullmatch(r"##\s+(.+?)\s*", line)
-        if heading:
+        if heading and heading.group(1).capitalize() in PARTS:
             current = heading.group(1).capitalize()
             found[current] = []
         elif current:

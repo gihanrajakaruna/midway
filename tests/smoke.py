@@ -553,7 +553,11 @@ class Midway(unittest.TestCase):
         for part in ("Request", "Intent", "Value", "Verification"):
             out = self.midway("record", "open", "fix-export", stdin=self.FRAME.replace(f"## {part}", "## Other"), ok=False)
             self.assertIn(f"Missing: {part}.", out)
-        self.assertIn("Missing: Value.", self.midway("record", "open", "fix-export", stdin=self.FRAME.replace("The support team", "\n## Next\nIt"), ok=False))
+        self.assertIn("Missing: Value.", self.midway("record", "open", "fix-export", stdin=self.FRAME.replace("The support team stops re-running about ten exports a week by hand.", ""), ok=False))
+        passed_on = self.FRAME.replace("time out.\n", "time out.\n\n## Steps\nExport an account of 50,000 rows.\n")
+        file = Path(self.midway("record", "open", "fix-export", stdin=passed_on).strip())
+        self.assertIn("time out.\n\n## Steps\nExport an account of 50,000 rows.\n\n## Intent", file.read_text())  # kept in the request
+        file.unlink()
         file = self.record()
         self.assertEqual(file, Path(self.env["MIDWAY_HOME"]) / "records" / "fix-export.md")  # in the Midway home, never a repository
         self.assertIn("## Value\nThe support team stops", file.read_text())
