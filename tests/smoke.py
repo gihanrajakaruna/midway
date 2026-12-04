@@ -8,6 +8,7 @@ Standard library only; bin/midway brings its own dependencies through uv.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -538,6 +539,79 @@ class Midway(unittest.TestCase):
         self.assertEqual(self.midway("repo", "app").strip(), str(workspace / "owner" / "app"))  # recorded, so found directly
         self.assertEqual(self.midway("repo", "other/app").strip(), str(workspace / "app"))
         self.assertEqual(len(self.clones()), 2)
+
+    # ----- the run record: the frame a piece of work is judged against, and the run's evaluation of itself -----
+
+    FRAME = ("## Request\nSam: exports of large accounts time out.\n\n## Intent\nAn export of any size finishes; its file is unchanged.\n\n"
+             "## Value\nThe support team stops re-running about ten exports a week by hand.\n\n"
+             "## Verification\n- V1 A test exports 50,000 rows.\n- V2 Production shows no export time-out for a week.\n")
+
+    def record(self) -> Path:
+        return Path(self.midway("record", "open", "fix-export", stdin=self.FRAME).strip())
+
+    def test_a_record_opens_only_with_the_request_intent_value_and_verification(self):
+        for part in ("Request", "Intent", "Value", "Verification"):
+            out = self.midway("record", "open", "fix-export", stdin=self.FRAME.replace(f"## {part}", "## Other"), ok=False)
+            self.assertIn(f"Missing: {part}.", out)
+        self.assertIn("Missing: Value.", self.midway("record", "open", "fix-export", stdin=self.FRAME.replace("The support team stops re-running about ten exports a week by hand.", ""), ok=False))
+        passed_on = self.FRAME.replace("time out.\n", "time out.\n\n## Steps\nExport an account of 50,000 rows.\n")
+        file = Path(self.midway("record", "open", "fix-export", stdin=passed_on).strip())
+        self.assertIn("time out.\n\n## Steps\nExport an account of 50,000 rows.\n\n## Intent", file.read_text())  # kept in the request
+        file.unlink()
+        file = self.record()
+        self.assertEqual(file, Path(self.env["MIDWAY_HOME"]) / "records" / "fix-export.md")  # in the Midway home, never a repository
+        self.assertIn("## Value\nThe support team stops", file.read_text())
+        self.assertIn("letters, digits", self.midway("record", "open", "../elsewhere", stdin=self.FRAME, ok=False))
+
+    def test_a_records_frame_is_never_replaced(self):
+        first = self.record().read_text()
+        out = self.midway("record", "open", "fix-export", stdin=self.FRAME.replace("any size", "small size"), ok=False)
+        self.assertIn("stays as first written", out)
+        self.assertEqual(self.record_text(), first)
+
+    def record_text(self) -> str:
+        return self.midway("record", "show", "fix-export")
+
+    def test_a_record_takes_stamped_lines_and_lists_the_marked_ones(self):
+        self.assertIn("No record", self.midway("record", "add", "fix-export", "plan", "Too early.", ok=False))
+        self.record()
+        self.midway("record", "add", "fix-export", "understand", "Traced the time-out to\nthe row loop.")
+        self.midway("record", "add", "fix-export", "plan", "Which accounts count as large?", "--mark", "question", "--by", "review")
+        self.midway("record", "add", "fix-export", "build", "-", "--mark", "refused", stdin="The push was refused: no rule allows it.")
+        self.assertIn("one lower-case word", self.midway("record", "add", "fix-export", "Build It", "x", ok=False))
+        lines = [line for line in self.record_text().splitlines() if line.startswith("- 20")]
+        self.assertRegex(lines[0], r"^- \d{4}-\d\d-\d\d \d\d:\d\d · understand · note · Traced the time-out to the row loop\.$")
+        self.assertRegex(lines[1], r" · plan · question · \[review\] Which accounts count as large\?$")
+        marked = self.midway("record", "show", "fix-export", "--marks").splitlines()
+        self.assertEqual([line.split(" · ")[2] for line in marked], ["question", "refused"])
+        times = self.midway("record", "show", "fix-export", "--times")
+        self.assertIn("understand: ", times)
+        self.assertIn("Marked: 1 question, 1 refused, 0 stalled, 0 lacked.", times)
+
+    def test_an_evaluation_needs_a_verdict_and_later_lines_stay_out_of_it(self):
+        self.record()
+        self.assertIn("verdict against the frame", self.midway("record", "evaluate", "fix-export", stdin="It went well.", ok=False))
+        self.midway("record", "evaluate", "fix-export", "--by", "home", stdin="Verdict: intent met; V1 proved, V2 not yet run.")
+        self.midway("record", "add", "fix-export", "monitor", "V2 proved: no time-out in seven days.")
+        text = self.record_text()
+        self.assertRegex(text, r"\n## Evaluation \(\d{4}-\d\d-\d\d \d\d:\d\d, home\)\nVerdict: intent met")
+        self.assertTrue(text.rstrip().splitlines()[-2] == "## Entries" and " · monitor · note · V2 proved" in text.splitlines()[-1])
+        self.assertEqual(text.count("## Intent"), 1)
+
+    def test_the_skills_name_only_what_the_record_command_has(self):
+        """The deliver skill tells a session what a frame holds and which record commands to run: both must match the command."""
+        skills = MIDWAY.parents[1] / "skills"
+        needs = self.midway("record", "open", "fix-export", stdin="", ok=False).split("Missing: ")[1].rstrip(".\n").split(", ")
+        deliver = (skills / "deliver" / "SKILL.md").read_text()
+        for part in needs:
+            self.assertIn(f"`## {part}`", deliver)
+            self.assertIn(f"**{part}**", deliver)
+        self.assertLess(deliver.index("## The frame"), deliver.index("## 2. Plan"), "The frame is settled before any plan.")
+        used = {word for text in (p.read_text() for p in skills.glob("*/*.md")) for word in re.findall(r"midway record (\w+)", text)}
+        self.assertEqual(used - {"open", "add", "show", "evaluate"}, set())
+        takes = self.midway("record", "add", "-h")
+        for mark in set(re.findall(r"--mark (\w+)", deliver)):
+            self.assertIn(mark, takes)
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

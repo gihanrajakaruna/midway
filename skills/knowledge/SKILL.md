@@ -23,7 +23,7 @@ Ask of each fact: would a new hire need it? Then it is business. Is it about the
 - Anything else: `midway know sparql "SELECT ..."` (or `-` to read the query from stdin). The prefixes `mw:`, `id:`, `g:`, `rdfs:`, `prov:`, `dcterms:`, `skos:`, `org:`, `foaf:` and `doap:` are declared for you.
 - The default graph is every graph together. `GRAPH g:wiki { ... }` reads one source; `GRAPH g:meta { ?g prov:generatedAtTime ?t }` says when each source last changed.
 - Leave out anything with `mw:retired true`; the named queries already do.
-- When the ontology cannot answer, ask the principal, then add the answer.
+- When the ontology cannot answer, ask the principal, then add the answer before carrying on, with their words as its evidence, so no session asks it twice. An answer that does not pass the bar below (it is about one piece of work) goes into that work's run record or ticket.
 
 ## Add a fact
 Write Turtle without prefix lines and add it to the graph of its source, from a file or stdin:

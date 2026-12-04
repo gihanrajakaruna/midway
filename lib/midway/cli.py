@@ -413,6 +413,24 @@ def main():
     for parser in (o, u, c, lg, th, rc):
         parser.set_defaults(fn=remember)
 
+    rec = sub.add_parser("record", help="the run record of a piece of work: its frame, a time-stamped line per stage and event, "
+                                        "and the run's evaluation of itself").add_subparsers(dest="record", required=True)
+    ro = rec.add_parser("open", help="open a record with its frame on stdin: ## Request, ## Intent, ## Value and ## Verification")
+    ra = rec.add_parser("add", help="add one time-stamped line: what a stage did and proved, or a marked event")
+    rv = rec.add_parser("evaluate", help="add the run's evaluation of itself, read from stdin, with its verdict against the frame")
+    rs = rec.add_parser("show", help="print a record")
+    for parser in (ro, ra, rv, rs):
+        parser.add_argument("name", help="the record's name, such as a ticket's key or fix-export-timeout")
+        parser.set_defaults(fn=lambda a: __import__("midway.records", fromlist=["main"]).main(a))
+    for parser in (ro, ra, rv):
+        parser.add_argument("--by", help="the session writing, where more than one writes to the record")
+    ra.add_argument("stage", help="one word, such as understand, plan, build, verify, review, ship, release or monitor")
+    ra.add_argument("text", help="the line, or - to read it from stdin")
+    ra.add_argument("--mark", choices=["question", "refused", "stalled", "lacked"],
+                    help="a question asked, a step refused, a stall, or something the ontology or Midway lacked")
+    rs.add_argument("--marks", action="store_true", help="only the marked lines: questions, refusals, stalls and gaps")
+    rs.add_argument("--times", action="store_true", help="how long the run and each stage took, from the lines' times")
+
     s = sub.add_parser("secret", help="keep secrets in the keychain, and copy shared ones from the organisation's store")
     s.add_argument("action", choices=["set", "check", "pull", "push"],
                    help="set or check one; pull the shared ones (or those named) into the keychain; push named ones to the shared store")

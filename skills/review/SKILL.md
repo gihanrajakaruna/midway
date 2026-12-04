@@ -9,12 +9,12 @@ Read-only: no branch or edit of your own, and post nothing unless the principal 
 
 ## 1. The change and its ticket
 - Read the change through `midway tool code host`: its diff, head commit, state (draft, open, merged or closed) and threads.
-- Find the ticket: keys given with the request, then the title, branch name, description and commits. A key counts only when it resolves in the tracker (`midway tool tracker`). None, or the sources disagree: ask the principal once. No ticket at all: stop, since this review is against a ticket.
+- Find the ticket: keys given with the request, then the title, branch name, description and commits. A key counts only when it resolves in the tracker (`midway tool tracker`). None, or the sources disagree: ask the principal once. No ticket at all: when your brief names a run record, review against its frame (`midway record show <name>`), where the request's words stand for the ticket and the verification criteria for the acceptance criteria; otherwise stop, since a review is against a ticket or a frame.
 - Read each ticket with its comments. Number the acceptance criteria `AC1`, `AC2`...; a later comment that changes a criterion changes what the diff owes. No criteria: derive them, mark each one derived, and say so.
 - Leave out lock files, generated code, snapshots and binaries, and list them as not reviewed.
 
 ## 2. Reviewers
-- Export the code as it was before the change (the target branch at the merge base) to a scratch folder, and remove it at the end. Never check the change out in a shared checkout.
+- Export the code as it was before the change (the target branch at the merge base) to a new folder in the session's scratchpad, which the system clears: never delete a folder tree to tidy up. Never check the change out in a shared checkout.
 - Dispatch the lenses in [../deliver/lenses.md](../deliver/lenses.md) as the deliver skill does: a fresh `midway:reviewer` per lens, all in one message. Each gets the diff, the tickets' words and numbered criteria, the before snapshot and the lens file's full path. Never the review request, author, description, commits or threads: they are the author's case and others' conclusions. Say a person or an AI may have written it.
 - Confirm every finding yourself against the code; drop what does not hold and say why. A lens that fails twice makes the verdict Review incomplete.
 
@@ -25,7 +25,7 @@ Read-only: no branch or edit of your own, and post nothing unless the principal 
 ## 4. Verdict
 The first that applies: Review incomplete; Doesn't meet the ticket (any Not met); Needs changes (any confirmed blocker or major, or Partly met); Check before approving (some Can't tell); Ready to approve. Minor findings are listed and do not change it.
 
-Report the change's full link and state, the head commit reviewed, the tickets, the criteria table, the findings by severity (how each fails and a suggested fix), the already-raised ones, and what to do next. Ready to approve is advice: the approval is the principal's.
+Report the change's full link and state, the head commit reviewed, the tickets, the criteria table, the findings by severity (how each fails and a suggested fix), the already-raised ones, and what to do next. Ready to approve is advice: the approval is the principal's. When your brief names a run record, add your verdict to it: `midway record add <name> review "<verdict, the head reviewed, the findings>" --by <your session or review account>`.
 
 ## 5. Learn
 Before the report, ask what the review taught that passes the knowledge bar (the knowledge skill): a convention the change broke that the ontology does not hold, or a fact that was wrong. Add it to `lessons`, never anything personal or tied to this one change, and name the merge request it raised in the report.
