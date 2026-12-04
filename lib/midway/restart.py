@@ -1,6 +1,9 @@
-"""Clearing the orchestrator's home session and making sure it comes back, and a watchdog for a home that has stalled.
+"""What a compaction keeps, clearing the orchestrator's home session to load a new version and making sure it comes back,
+and a watchdog for a home that has stalled.
 
-A wake-up set inside a session dies with it, so a home that clears its context is brought back by a one-time scheduled
+Claude Code compacts a session's context by itself when it fills, so home no longer clears for size: the compaction hooks
+tell the summary what a hand-over would keep, and name the open work after it. Home clears only to load a new version of
+the plugin. A wake-up set inside a session dies with it, so a home that clears is brought back by a one-time scheduled
 task of the desktop app, and one that stops checking in (Claude Code restarted, say) by an hourly one. Neither judges
 by how home looks: both read the state file in the Midway home (`restart/state`), which says `ARMED <time>` once home
 has armed its restart and `RUNNING <time>` once it has picked up, and the watchdog also reads the open threads and the
@@ -132,6 +135,45 @@ def stalled(now: datetime | None = None) -> str:
     if not due or next_at - when > limit["furthest"]:
         until, why = when + limit["unplanned"], f"the last check-in was at {when:%H:%M} and gave no next time it could use"
     return ("WAKE " if now > until else "OK ") + why
+
+
+# Printed before a compaction, where Claude Code gives it to the summary as instructions: what a hand-over keeps.
+KEEP = """When you summarise this conversation, keep what a hand-over would, word for word where it says so:
+- every order or request of the principal's that is not finished, in their exact words, with when they gave it;
+- every approval the principal gave or still has to give, in their exact words, and what it covers;
+- every branch, commit head, merge request or pull request, change record, gate and check in play, with its state;
+- every session working for this one or waiting on it (its local_ id and what it waits for), and every open thread's id;
+- the next step, the time of the next check-in if one is due, and every rule or limit the work runs under;
+- what is verified, what is only claimed, and what is not done.
+Tool output and file contents need not be kept: they can be read again."""
+AFTER_LIMIT = 3500  # characters: well inside what Claude Code keeps of a hook's output
+
+
+def compact_hook(when: str) -> None:
+    """The PreCompact hook prints KEEP; the SessionStart hook for a compaction names the open threads. Neither ever fails:
+    a PreCompact hook that exits 2 would block the compaction."""
+    try:
+        sys.stdin.read()
+        print(KEEP if when == "before" else after_compact())
+    except Exception:  # noqa: BLE001 - a broken file must never block a compaction or a session
+        pass
+
+
+def after_compact() -> str:
+    open_ = [t for t in memory.threads() if memory.is_open(t)]
+    if not open_:
+        return "This session's context was just compacted. No thread is open in Midway's memory."
+    lines = ["This session's context was just compacted. Open threads in Midway's memory (`midway memory threads` has their notes):"]
+    for t in open_:
+        line = (f"- {t.get('id', '?')} [{str(t.get('state', 'open'))[:60]}] {str(t.get('title', ''))[:100]}"
+                + (f" (session {t['session']})" if t.get("session") else ""))
+        if sum(len(x) + 1 for x in lines) + len(line) > AFTER_LIMIT - 400:
+            lines.append(f"- and {len(open_) - len(lines) + 1} more")
+            break
+        lines.append(line)
+    lines.append("If this is the home session and it runs check-ins: make sure the next wake-up of the check-in loop is still set "
+                 "(start the loop again if not), and log a `Check-in:` line with its next time, so the watchdog sees home is live.")
+    return "\n".join(lines)
 
 
 def task(kind: str, home: str = "") -> str:

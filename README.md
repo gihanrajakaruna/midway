@@ -102,7 +102,7 @@ Placeholders such as `{name}` are shell-quoted, secret values travel on stdin, a
 | `midway org status` / `sync` / `publish` | The organisation's shared knowledge |
 | `midway jobs list` / `install` / `run <job>` | The refresh jobs |
 | `midway memory threads` | The orchestrator's open work |
-| `midway restart arm`, `running`, `check`, `task --home <id>` | Clear the home session and make sure it comes back: the state file its restart task reads, and that task's prompt |
+| `midway restart arm`, `running`, `check`, `task --home <id>` | Clear the home session to load a new version and make sure it comes back: the state file its restart task reads, and that task's prompt |
 | `midway watchdog check`, `task` | Whether the home session has stalled, and the hourly watchdog task's prompt |
 | `midway record show <name>` | A piece of work's run record: its intent, value and verification, what each stage did, and the run's evaluation |
 

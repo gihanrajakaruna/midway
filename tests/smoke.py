@@ -718,10 +718,41 @@ class Midway(unittest.TestCase):
             self.assertIn(f"`{launcher} ", prompt)
             self.assertIn('titled "Alex"' if prompt is restart else 'titled exactly "Alex"', prompt)
         self.assertIn("SendMessage to local_0123-abcd", restart)
+        message = restart.split('SendMessage to local_0123-abcd: "')[1]
+        first = f"`{launcher} restart running`"
+        self.assertIn(first, message, "the message carries the exact command, so home need not look anything up")
+        self.assertLess(message.index(first), message.index("hand-over"), "home writes RUNNING before it reads anything")
+        self.assertIn("alone", message)
         self.assertIn('"Alex check-in watchdog"', watchdog)
         skill = (MIDWAY.parents[1] / "skills" / "sessions" / "SKILL.md").read_text()
         for command in ("restart arm", "restart running", "restart task", "watchdog task"):
             self.assertIn(f"midway {command}", skill)
+        self.assertNotIn("When home's own context is at 60%", skill, "home no longer clears for size: auto-compact does")
+        self.assertIn("/reload-plugins", skill)
+
+    def test_a_compaction_keeps_the_hand_over_and_names_the_open_work(self):
+        hooks = json.loads((MIDWAY.parents[1] / "hooks" / "hooks.json").read_text())["hooks"]
+        commands = {(event, entry.get("matcher", "")): [h["command"] for h in entry["hooks"]]
+                    for event, entries in hooks.items() for entry in entries}
+        self.assertIn('"${CLAUDE_PLUGIN_ROOT}/bin/midway" compact-hook before', commands[("PreCompact", "")])
+        self.assertIn('"${CLAUDE_PLUGIN_ROOT}/bin/midway" compact-hook after', commands[("SessionStart", "compact")])
+        before = self.midway("compact-hook", "before", stdin='{"trigger": "auto"}')
+        for kept in ("exact words", "approval", "head", "waiting", "next step"):
+            self.assertIn(kept, before)
+        self.assertIn("No thread is open", self.midway("compact-hook", "after", stdin="{}"))
+        self.midway("memory", "open", "--title", "A change in progress", "--session", "local_0123-abcd")
+        self.midway("memory", "open", "--title", "Waiting on the principal")
+        self.midway("memory", "update", "t-002", "--state", "waiting on the principal's approval")
+        after = self.midway("compact-hook", "after", stdin="{}")
+        for shown in ("t-001", "local_0123-abcd", "A change in progress", "t-002", "waiting on the principal's approval"):
+            self.assertIn(shown, after)
+        self.assertIn("Check-in:", after, "a home that runs check-ins is told to make sure its loop survived")
+        threads = Path(self.env["MIDWAY_HOME"]) / "memory" / "threads.json"
+        threads.write_text(json.dumps({"threads": [{"id": f"t-{n:03d}", "title": "x" * 300, "state": "open"} for n in range(80)]}))
+        self.assertLess(len(self.midway("compact-hook", "after", stdin="{}")), 5000, "it stays well inside a hook's output limit")
+        threads.write_text("not json")
+        self.midway("compact-hook", "after", stdin="{}")  # a broken file never fails the session or blocks a compaction
+        self.midway("compact-hook", "before", stdin="not json")
 
     def test_the_skills_name_only_what_the_record_command_has(self):
         """The deliver skill tells a session what a frame holds and which record commands to run: both must match the command."""
