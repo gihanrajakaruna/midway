@@ -21,7 +21,7 @@ HANDOVER = FOLDER / "handover.md"
 PICKUP = timedelta(minutes=4)  # an armed restart not picked up in this long has failed
 GRACE = timedelta(minutes=10)  # how late a check-in may be after the time the last one gave
 UNPLANNED = timedelta(minutes=35)  # how long after a check-in that gave no next time
-CHECK_IN = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\d) Check-in")
+CHECK_IN = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\d) (?:\[[^\]]*\] )?Check-in")  # with or without a thread
 
 
 def stamp(at: datetime) -> str:
@@ -57,12 +57,18 @@ def arm(ahead: int = 20) -> str:
 
 
 def running() -> str:
-    """Home has picked up: the first thing it does after a clear."""
+    """Home is running: its first step after a clear, and how an arming whose task could not be set is undone."""
     FOLDER.mkdir(parents=True, exist_ok=True)
-    now = datetime.now()
+    now, armed = datetime.now(), parse(read(ARMED_AT))
     STATE.write_text(f"RUNNING {stamp(now)}\n")
-    handover = f" Read the hand-over now: {HANDOVER}" if HANDOVER.exists() else f" There is no hand-over at {HANDOVER}."
-    return f"RUNNING written at {now:%H:%M:%S}.{handover}"
+    if not HANDOVER.exists():
+        return (f"RUNNING written at {now:%H:%M:%S}. There is no hand-over at {HANDOVER}: if one was written elsewhere before "
+                "this clear (before this version, the skill said home's own folder), read it there.")
+    written = datetime.fromtimestamp(HANDOVER.stat().st_mtime)
+    if armed and written < armed - timedelta(minutes=30):
+        return (f"RUNNING written at {now:%H:%M:%S}. The hand-over at {HANDOVER} was last written {written:%Y-%m-%d %H:%M}, well "
+                f"before the restart was armed at {armed:%H:%M}: it is an older one, so take nothing in it as current.")
+    return f"RUNNING written at {now:%H:%M:%S}. Read the hand-over now: {HANDOVER} (written {written:%Y-%m-%d %H:%M})."
 
 
 def check(wait: int = 0) -> str:
@@ -100,7 +106,7 @@ def stalled(now: datetime | None = None) -> str:
     if not last:
         return "WAKE no check-in in the last 48 hours"
     when, line = last
-    due = re.search(r"\bnext (\d\d):(\d\d)\b", line)
+    due = re.search(r"\bnext (\d{1,2}):(\d\d)\b", line, re.IGNORECASE)
     if due:
         next_at = when.replace(hour=int(due[1]), minute=int(due[2]))
         if next_at < when:
