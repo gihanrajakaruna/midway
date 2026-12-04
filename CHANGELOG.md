@@ -2,6 +2,10 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## Unreleased
+
+- A fact written with Midway's term names under another namespace (such as `https://example.org/ontology#statement` for `mw:statement`) matches no query, so a rule written that way was never loaded, at session start or anywhere, and nothing said so. `midway know add` now refuses it and names each such term with the one Midway reads; `midway know validate` lists any already held; and session start says how many entries are written that way. A term under Midway's own namespace that the schema does not define is kept, with a warning on `know add` and in `know validate`.
+
 ## 0.5.0
 
 From the later stages of a trial run of one change (approval, release, production, monitoring and close-out):
