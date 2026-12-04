@@ -189,6 +189,7 @@ mw:Document a owl:Class ; rdfs:subClassOf foaf:Document ; rdfs:label "Document" 
 mw:statement a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "statement" .
 mw:appliesTo a owl:ObjectProperty ; rdfs:domain mw:Rule ; rdfs:label "applies to" .
 mw:appliesAt a owl:DatatypeProperty ; rdfs:domain mw:Rule ; rdfs:range xsd:string ; rdfs:label "applies at" ; rdfs:comment "The stage of work it matters in." .
+mw:permits a owl:DatatypeProperty ; rdfs:domain mw:Rule ; rdfs:range xsd:string ; rdfs:label "permits" ; rdfs:comment "One Claude Code permission rule, such as mcp__server__tool or Bash(command:*), that this rule of the principal's lets sessions use without asking. The principal adds it to Claude Code's settings with midway permissions --apply." .
 mw:area a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "area" .
 mw:documentedIn a owl:ObjectProperty ; rdfs:range mw:Document ; rdfs:label "documented in" .
 mw:supersedes a owl:ObjectProperty ; rdfs:label "supersedes" .

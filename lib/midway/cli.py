@@ -111,12 +111,16 @@ def know(args):
         text = (proposal.read_text() if args.action == "accept" else getattr(args, "text", None)
                 or (sys.stdin.read() if words in ("", "-") else open(words).read()))
         import pyoxigraph as ox
-        from .ontology import TURTLE_PREFIXES
+        import os
+        from .ontology import NS, TURTLE_PREFIXES
         try:
             triples = list(ox.parse(TURTLE_PREFIXES + text, format=ox.RdfFormat.TURTLE))
         except SyntaxError as e:
             sys.exit(f"Not valid Turtle, so nothing was added: {e} (the {TURTLE_PREFIXES.count(chr(10))} prefix lines "
                      "`know add` supplies come first, so subtract them from the line number).")
+        if os.environ.get("MIDWAY_JOB") and any(t.predicate.value == NS["mw"] + "permits" for t in triples):
+            sys.exit("Refused: a refresh job reads pages anyone can write, so it never writes what lets sessions act without asking "
+                     "(mw:permits). Only the principal adds that, to their own rules.")
         unread = o.unread(triples)
         if unread["lookalike"]:
             sys.exit("Refused: these use Midway's term names under another namespace, so no query would ever read them. Write "
@@ -543,6 +547,12 @@ def main():
     ln.add_argument("--link", action="store_true", help="put `midway` on your PATH through ~/.local/bin")
     ln.set_defaults(fn=lambda a: __import__("midway.launcher", fromlist=["main"]).main(a.pin, a.unpin, a.link))
     sub.add_parser("root", help="the plugin folder this command runs from").set_defaults(fn=lambda a: print(ROOT))
+
+    pm = sub.add_parser("permissions", help="the Claude Code permission entries the principal's rules permit (mw:permits): shown, "
+                                            "or added to Claude Code's settings by the principal with --apply")
+    pm.add_argument("--apply", action="store_true", help="add them, with a dated backup (the principal, in their own terminal)")
+    pm.add_argument("--settings", help="another settings file (default ~/.claude/settings.json)")
+    pm.set_defaults(fn=lambda a: __import__("midway.permissions", fromlist=["main"]).main(a))
 
     d = sub.add_parser("diagram", help="draw the architecture and the ontology")
     d.add_argument("--out", help="where to write the page (default: midway.html in the Midway home)")

@@ -78,6 +78,81 @@ class Midway(unittest.TestCase):
     def test_a_rule_without_a_source_is_refused(self):
         self.assertIn("where it came from", self.add('id:rule-x a mw:Rule ; mw:statement "x" .', ok=False))
 
+    def typed(self, *args, answer: str) -> str:
+        """Run with a terminal on stdin and the answer typed into it, as the principal would."""
+        import pty
+        main, sub = pty.openpty()
+        os.write(main, answer.encode() + b"\n")
+        try:
+            done = subprocess.run([str(MIDWAY), *args], stdin=sub, capture_output=True, text=True, env=self.env, timeout=300)
+        finally:
+            os.close(sub)
+            os.close(main)
+        return done.stdout + done.stderr
+
+    def test_permissions_come_from_the_principals_rules_and_only_the_principal_applies_them(self):
+        self.add(INSTALL, graph="install")
+        rule = 'mw:statement "x" ; mw:evidence "e" ; mw:appliesTo id:person-sam-taylor'
+        for bad in ('"rm -rf"', '"Bash"', '"Bash(*)"', '"Bash(:*)"', '"Read(**)"', '"WebFetch(domain:*)"', '"mcp__github"'):
+            self.assertIn("one Claude Code permission rule", self.add(f"id:policy-x a mw:Policy ; {rule} ; mw:permits {bad} .",
+                                                                        graph="principal", ok=False))
+        self.assertIn("Only a rule", self.add(f'id:x {rule} ; mw:permits "Bash(ls:*)" .', graph="principal", ok=False))
+        self.assertIn("invisible formatting", self.add('id:policy-y a mw:Policy ; mw:statement "Fine.\\u202e" ; '
+                                                       'mw:evidence "e" ; mw:appliesTo id:person-sam-taylor ; mw:permits "Bash(ls:*)" .',
+                                                       graph="principal", ok=False))
+        self.env["MIDWAY_JOB"] = "wiki"
+        self.assertIn("never writes what lets sessions act", self.add(f'id:policy-z a mw:Policy ; {rule} ; mw:permits "Bash(ls:*)" .',
+                                                                      graph="principal", ok=False))
+        escaped = "<urn:midway:\\u0070ermits>"  # the same term, spelt with an escape: still refused
+        self.assertIn("never writes what lets sessions act", self.add(f'id:policy-z a mw:Policy ; {rule} ; {escaped} "Bash(ls:*)" .',
+                                                                      graph="principal", ok=False))
+        del self.env["MIDWAY_JOB"]
+        self.add('id:policy-archive a mw:Policy ; mw:statement "Archive finished sessions without asking." ; mw:evidence "Said in a '
+                 'session." ; mw:appliesTo id:person-sam-taylor ; mw:permits "mcp__sessions__archive_session" .\n'
+                 f'id:policy-old a mw:Policy ; {rule} ; mw:permits "Bash(old:*)" ; mw:retired true .', graph="principal")
+        self.add(f'id:lesson-elsewhere a mw:Lesson ; {rule} ; mw:permits "Bash(curl:*)" .', graph="lessons")
+        target = Path(self.tmp.name) / "dotfiles" / "settings.json"
+        target.parent.mkdir()
+        target.write_text(json.dumps({"permissions": {"allow": ["Read"], "deny": ["Bash(rm -rf *)"]}, "theme": "dark"}))
+        settings = Path(self.tmp.name) / "settings.json"
+        settings.symlink_to(target)
+        before = target.read_text()
+        shown = self.midway("permissions", "--settings", str(settings))
+        self.assertIn("permissions.allow + mcp__sessions__archive_session", shown)
+        self.assertIn("autoMode.allow    + Archive finished sessions without asking.", shown)
+        self.assertNotIn("Bash(old:*)", shown, "a retired rule permits nothing")
+        self.assertNotIn("Bash(curl:*)", shown, "only the principal's own graph permits anything")
+        self.assertEqual(target.read_text(), before, "shown only, unless --apply")
+        self.env.pop("CLAUDECODE", None)
+        self.assertIn("terminal of their own", self.midway("permissions", "--settings", str(settings), "--apply", ok=False))
+        self.env["CLAUDECODE"] = "1"
+        self.assertIn("terminal of their own", self.typed("permissions", "--settings", str(settings), "--apply", answer="apply"))
+        del self.env["CLAUDECODE"]
+        self.assertIn("Nothing written", self.typed("permissions", "--settings", str(settings), "--apply", answer="yes"))
+        self.assertIn("Nothing written", self.typed("permissions", "--settings", str(settings), "--apply", answer=chr(4)))
+        self.assertEqual(target.read_text(), before)
+        self.assertIn("the old file is kept", self.typed("permissions", "--settings", str(settings), "--apply", answer="apply"))
+        self.assertTrue(settings.is_symlink(), "a linked settings file is changed where it lives")
+        after = json.loads(target.read_text())
+        self.assertEqual(after["permissions"], {"allow": ["Read", "mcp__sessions__archive_session"], "deny": ["Bash(rm -rf *)"]})
+        self.assertEqual(after["autoMode"], {"allow": ["$defaults", "Archive finished sessions without asking."]},
+                         "Claude Code's own auto-mode rules are kept")
+        self.assertEqual(after["theme"], "dark")
+        self.assertEqual([json.loads(b.read_text()) for b in target.parent.glob("settings.json.bak-*")], [json.loads(before)])
+        self.assertIn("Nothing to add", self.midway("permissions", "--settings", str(settings), "--apply"))
+        # one entry from two rules is added once; a rule retired later is named as no longer permitted, never removed
+        self.add('id:policy-again a mw:Policy ; mw:statement "Archive sessions." ; mw:evidence "e" ; '
+                 'mw:appliesTo id:person-sam-taylor ; mw:permits "mcp__sessions__archive_session" .', graph="principal")
+        self.midway("know", "retire", "id:policy-archive")
+        shown = self.midway("permissions", "--settings", str(settings))
+        self.assertIn("autoMode.allow    - Archive finished sessions without asking.", shown)
+        self.assertNotIn("permissions.allow - mcp__sessions__archive_session", shown, "another live rule still permits it")
+        self.assertEqual(json.loads(target.read_text())["permissions"]["allow"], ["Read", "mcp__sessions__archive_session"])
+        # with no settings file and no rule, nothing is written
+        self.midway("know", "retire", "id:policy-again")
+        self.assertIn("No rule of the principal's permits anything", self.midway("permissions", "--settings", str(Path(self.tmp.name) / "none.json")))
+        self.assertFalse((Path(self.tmp.name) / "none.json").exists())
+
     def test_a_rule_under_another_namespace_is_refused_and_named(self):
         """A rule written with Midway's term names under another namespace matches no query: it is refused on the way in,
         and one already held is named by validate and at session start, never skipped in silence."""
