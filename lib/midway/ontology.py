@@ -247,9 +247,10 @@ class Ontology:
     def unread(self, triples: list | None = None) -> dict[str, list[str]]:
         """Predicates and kinds that no query of Midway's reads, in the given triples or, with none given, in every graph
         but the schema and the derived one. "lookalike": a term outside every namespace Midway knows whose name is one of
-        Midway's own, such as https://example.org/ontology#statement for mw:statement. Written with the wrong prefix, it
+        Midway's own, such as https://midway.example/ontology#statement for mw:statement. Written with the wrong prefix, it
         matches nothing, so a rule written that way is never loaded, at session start or by any query. "unknown": a term
-        under Midway's namespace that the schema does not define, which Midway's own queries do not read either."""
+        under Midway's namespace that the schema does not define, which Midway's own queries do not read either. Only a
+        namespace that names Midway counts as a lookalike: another vocabulary's terms (schema.org's email, say) are its own."""
         if triples is None:
             rows = self.query("""SELECT ?g ?term (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o }
                 FILTER(?g NOT IN (g:schema, g:inferred)) BIND(IF(?p = rdf:type, ?o, ?p) AS ?term) FILTER(isIRI(?term))
@@ -273,7 +274,8 @@ class Ontology:
                     found["unknown"].append(f"{short(ox.NamedNode(term))}{where} ({facts}): the schema does not define it")
             elif not term.startswith(tuple(NS.values())):
                 name = re.split(r"[#/:]", term.rstrip("/#"))[-1]
-                if name in mine:
+                space = term[: len(term.rstrip("/#")) - len(name)]
+                if name in mine and "midway" in space.lower():  # a vocabulary of its own (schema.org's email) is not one
                     found["lookalike"].append(f"{term}{where} ({facts}): Midway reads mw:{name}, so nothing reads this")
         return found
 

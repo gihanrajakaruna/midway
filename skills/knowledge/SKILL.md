@@ -45,7 +45,7 @@ midway know add --graph lessons fact.ttl
 - Use the schema's classes and properties. A rule (`mw:Rule` or one of its kinds, such as `mw:Lesson`, `mw:Procedure` or `mw:ApprovalPolicy`) needs a `mw:statement`.
 - A rule the principal wants in every session gets `mw:appliesAt "always"`: session start prints it in full. Every other rule is read when work reaches its topic.
 - Provenance on every rule: `mw:evidence` (in words, where and when it was observed or said) or `prov:wasDerivedFrom` (a link to the page or record it came from, never text). `know add` dates a new rule with `dcterms:created`.
-- The shapes check every write and a refusal names the fact that does not fit: fix it and add again. `midway know validate` checks the whole ontology, and names any fact written under another namespace or with a term the schema does not define, since no query reads those: write it again with `mw:` and `id:`, then remove the old one.
+- The shapes check every write and a refusal names the fact that does not fit: fix it and add again. `midway know validate` checks the whole ontology, and names any fact written under another namespace or with a term the schema does not define, since no query reads those: write it again with `mw:` and `id:`, then delete the old one on the setup page's Knowledge step (`midway setup`).
 
 ```turtle
 id:lesson-test-sign-in-expires a mw:Lesson ;

@@ -182,7 +182,7 @@ def know(args):
         unread = o.unread()
         if unread["lookalike"]:
             print("\nWritten under a namespace Midway does not read, so no query or session start sees them; write them again "
-                  "with mw: and id:, then remove these:\n- " + "\n- ".join(unread["lookalike"]))
+                  "with mw: and id:, then delete these on the setup page's Knowledge step (`midway setup`):\n- " + "\n- ".join(unread["lookalike"]))
         if unread["unknown"]:
             print("\nNot defined in Midway's schema, so its own queries do not read them:\n- " + "\n- ".join(unread["unknown"]))
 
