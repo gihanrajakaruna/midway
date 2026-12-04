@@ -146,33 +146,42 @@ KEEP = """When you summarise this conversation, keep what a hand-over would, wor
 - the next step, the time of the next check-in if one is due, and every rule or limit the work runs under;
 - what is verified, what is only claimed, and what is not done.
 Tool output and file contents need not be kept: they can be read again."""
-AFTER_LIMIT = 3500  # characters: well inside what Claude Code keeps of a hook's output
+AFTER_LIMIT = 2000  # characters: session start (which also runs after a compaction) already lists the open threads
+REMINDER = ("If this is the home session and it runs check-ins: make sure the next wake-up of the check-in loop is still set "
+            "(start the loop again if not), and log a `Check-in:` line with its next time, so the watchdog sees home is live.")
 
 
 def compact_hook(when: str) -> None:
-    """The PreCompact hook prints KEEP; the SessionStart hook for a compaction names the open threads. Neither ever fails:
-    a PreCompact hook that exits 2 would block the compaction."""
+    """The PreCompact hook prints KEEP; the SessionStart hook for a compaction prints the sessions this one follows and the
+    check-in reminder. Neither ever fails: a PreCompact hook that exits 2 blocks the compaction (hooks.json adds `|| true`
+    for a launcher that fails before Python runs)."""
     try:
         sys.stdin.read()
-        print(KEEP if when == "before" else after_compact())
-    except Exception:  # noqa: BLE001 - a broken file must never block a compaction or a session
+    except Exception:  # noqa: BLE001
         pass
+    if when == "before":
+        print(KEEP)
+        return
+    try:
+        followed = followed_sessions()
+    except Exception:  # noqa: BLE001 - unreadable threads still leave the reminder
+        followed = "Midway's open threads could not be read: run `midway memory threads`."
+    print(f"This session's context was just compacted. {followed}\n{REMINDER}")
 
 
-def after_compact() -> str:
-    open_ = [t for t in memory.threads() if memory.is_open(t)]
-    if not open_:
-        return "This session's context was just compacted. No thread is open in Midway's memory."
-    lines = ["This session's context was just compacted. Open threads in Midway's memory (`midway memory threads` has their notes):"]
-    for t in open_:
-        line = (f"- {t.get('id', '?')} [{str(t.get('state', 'open'))[:60]}] {str(t.get('title', ''))[:100]}"
-                + (f" (session {t['session']})" if t.get("session") else ""))
-        if sum(len(x) + 1 for x in lines) + len(line) > AFTER_LIMIT - 400:
-            lines.append(f"- and {len(open_) - len(lines) + 1} more")
+def followed_sessions() -> str:
+    """The open threads a session is working on, which a summary may have dropped; session start lists every thread."""
+    items = memory.threads()
+    with_session = [t for t in items if isinstance(t, dict) and memory.is_open(t) and t.get("session")]
+    if not with_session:
+        return "No open thread has a session working on it."
+    lines = ["Sessions working on open threads (`midway memory threads` has their notes):"]
+    for n, t in enumerate(with_session):
+        line = f"- {t.get('id', '?')} {str(t.get('session'))[:60]} [{str(t.get('state', 'open'))[:50]}] {str(t.get('title', ''))[:90]}"
+        if sum(len(x) + 1 for x in lines) + len(line) > AFTER_LIMIT - len(REMINDER) - 100:
+            lines.append(f"- and {len(with_session) - n} more")
             break
         lines.append(line)
-    lines.append("If this is the home session and it runs check-ins: make sure the next wake-up of the check-in loop is still set "
-                 "(start the loop again if not), and log a `Check-in:` line with its next time, so the watchdog sees home is live.")
     return "\n".join(lines)
 
 

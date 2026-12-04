@@ -1,5 +1,5 @@
 {
-  "description": "Midway: every session starts with the orchestrator's guide, the ontology's summary and its open threads; a compaction is told what a hand-over keeps, and is followed by the open threads; a plugin command the principal types opens a thread in its memory; an observability or time-series read wider than the install allows is refused.",
+  "description": "Midway: every session starts with the orchestrator's guide, the ontology's summary and its open threads; a compaction is told what a hand-over keeps, and is followed by the sessions working on open threads; a plugin command the principal types opens a thread in its memory; an observability or time-series read wider than the install allows is refused.",
   "hooks": {
     "SessionStart": [
       {
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/midway\" compact-hook after",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/midway\" compact-hook after || true",
             "timeout": 10
           }
         ]
@@ -50,7 +50,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/midway\" compact-hook before",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/midway\" compact-hook before || true",
             "timeout": 10
           }
         ]
