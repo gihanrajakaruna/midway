@@ -110,6 +110,13 @@ def know(args):
             sys.exit(f"Nothing is proposed for the {args.graph} graph: {proposal} does not exist.")
         text = (proposal.read_text() if args.action == "accept" else getattr(args, "text", None)
                 or (sys.stdin.read() if words in ("", "-") else open(words).read()))
+        import os
+        import pyoxigraph as ox
+        from .ontology import NS, TURTLE_PREFIXES
+        if os.environ.get("MIDWAY_JOB") and "permits" in text and any(
+                t.predicate.value == NS["mw"] + "permits" for t in ox.parse(TURTLE_PREFIXES + text, format=ox.RdfFormat.TURTLE)):
+            sys.exit("Refused: a refresh job reads pages anyone can write, so it never writes what lets sessions act without asking "
+                     "(mw:permits). Only the principal adds that, to their own rules.")
         mine = org.joined() and org.maintainer() and org.business(args.graph)
         if args.replace and (graph(args.graph) in o.shared or mine):  # a refresh of a shared graph: only a maintainer's install does it
             if not text.strip():

@@ -20,12 +20,13 @@ from .home import HOME
 
 SETTINGS = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "settings.json"
 APPLIED = HOME / "permissions.json"  # what --apply added, so an entry no rule permits any more can be named
-# Only the principal's own graph, which no refresh job and no shared repository writes, and only typed rules.
+# Only the principal's own graph, which no shared repository supplies and `know add` keeps refresh jobs from giving
+# permissions in, and only typed rules.
 RULES = """SELECT ?rule ?permits ?statement WHERE { ?i a mw:Installation ; mw:principal ?p . ?rule a mw:Rule .
     GRAPH g:principal { ?rule mw:appliesTo ?p ; mw:permits ?permits ; mw:statement ?statement }
     FILTER NOT EXISTS { ?rule mw:retired true } } ORDER BY ?rule ?permits"""
-ENTRY = re.compile(r"mcp__[A-Za-z0-9_-]+|[A-Z][A-Za-z]*\((?!\*?\)$)[^\x00-\x1f]+\)")  # as in shapes.ttl
-PLAIN = re.compile(r"[^\x00-\x1f\x7f]{1,1000}")
+ENTRY = re.compile(r"mcp__[A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*__[A-Za-z0-9_-]+|[A-Z][A-Za-z]*\((?=[^*]*[A-Za-z0-9]{2})(?!domain:\*)[A-Za-z0-9~.][^*\x00-\x1f]*(?:\*\*|:\*|\*)?\)")  # as in shapes.ttl: one tool of a server, or a command or path with a prefix
+PLAIN = re.compile(r"[^\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]{1,1000}")  # one line, no invisible format characters
 
 
 def wanted() -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
@@ -81,8 +82,12 @@ def main(args):
         sys.exit("Refused: --apply changes what sessions may do, so the principal runs it in a terminal of their own, never a "
                  "session or a script. Give them the command and what it adds, shown above.")
     count = len(add_allow) + len(add_auto)
-    if input(f"Type apply to add these {count} entr{'y' if count == 1 else 'ies'} to {path}: ").strip() != "apply":
-        sys.exit("Nothing written.")
+    try:
+        typed = input(f"Type apply to add these {count} entr{'y' if count == 1 else 'ies'} to {path}: ")
+    except (EOFError, KeyboardInterrupt):
+        typed = ""
+    if typed.strip() != "apply":
+        sys.exit("\nNothing written.")
     path = path.resolve()  # a settings file linked from elsewhere is changed where it lives, and stays a link
     path.parent.mkdir(parents=True, exist_ok=True)
     backup = ""

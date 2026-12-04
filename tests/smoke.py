@@ -88,10 +88,17 @@ class Midway(unittest.TestCase):
     def test_permissions_come_from_the_principals_rules_and_only_the_principal_applies_them(self):
         self.add(INSTALL, graph="install")
         rule = 'mw:statement "x" ; mw:evidence "e" ; mw:appliesTo id:person-sam-taylor'
-        for bad in ('"rm -rf"', '"Bash"', '"Bash(*)"'):
+        for bad in ('"rm -rf"', '"Bash"', '"Bash(*)"', '"Bash(:*)"', '"Read(**)"', '"WebFetch(domain:*)"', '"mcp__github"'):
             self.assertIn("one Claude Code permission rule", self.add(f"id:policy-x a mw:Policy ; {rule} ; mw:permits {bad} .",
                                                                         graph="principal", ok=False))
         self.assertIn("Only a rule", self.add(f'id:x {rule} ; mw:permits "Bash(ls:*)" .', graph="principal", ok=False))
+        self.assertIn("invisible formatting", self.add('id:policy-y a mw:Policy ; mw:statement "Fine.\\u202e" ; '
+                                                       'mw:evidence "e" ; mw:appliesTo id:person-sam-taylor ; mw:permits "Bash(ls:*)" .',
+                                                       graph="principal", ok=False))
+        self.env["MIDWAY_JOB"] = "wiki"
+        self.assertIn("never writes what lets sessions act", self.add(f'id:policy-z a mw:Policy ; {rule} ; mw:permits "Bash(ls:*)" .',
+                                                                      graph="principal", ok=False))
+        del self.env["MIDWAY_JOB"]
         self.add('id:policy-archive a mw:Policy ; mw:statement "Archive finished sessions without asking." ; mw:evidence "Said in a '
                  'session." ; mw:appliesTo id:person-sam-taylor ; mw:permits "mcp__sessions__archive_session" .\n'
                  f'id:policy-old a mw:Policy ; {rule} ; mw:permits "Bash(old:*)" ; mw:retired true .', graph="principal")
@@ -114,6 +121,7 @@ class Midway(unittest.TestCase):
         self.assertIn("terminal of their own", self.typed("permissions", "--settings", str(settings), "--apply", answer="apply"))
         del self.env["CLAUDECODE"]
         self.assertIn("Nothing written", self.typed("permissions", "--settings", str(settings), "--apply", answer="yes"))
+        self.assertIn("Nothing written", self.typed("permissions", "--settings", str(settings), "--apply", answer=chr(4)))
         self.assertEqual(target.read_text(), before)
         self.assertIn("the old file is kept", self.typed("permissions", "--settings", str(settings), "--apply", answer="apply"))
         self.assertTrue(settings.is_symlink(), "a linked settings file is changed where it lives")
