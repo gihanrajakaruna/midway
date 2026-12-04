@@ -53,6 +53,7 @@ claude plugin marketplace update midway && claude plugin update midway@midway --
 
 ## Conventions
 
+- **Midway takes only what every install needs.** A change goes in only when any install would need it, whatever its tools and policies. What exists because of one principal's or organisation's circumstance (a policy, a tool choice, a way of working, a path, a schedule, a model choice) is a fact or rule in that install's ontology, and Midway reads it from there or from settings; a script that serves it stays with that install. A smoke test catches an email address or home folder in any tracked file; the rest is a reviewer's question for every file, default, name, example and message.
 - Commit subjects are a plain sentence describing the behaviour change (no conventional-commit prefixes).
 - British spelling throughout (organisation, licence).
 - Never put organisation-specific names, real secrets or token formats in examples; use generic names such as `DATABASE_PASSWORD`.

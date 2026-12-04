@@ -11,6 +11,7 @@ Thank you for your interest. Issues and pull requests are welcome.
 ## Principles
 
 - **Midway names no organisation and no vendor.** Every person, team, system, tool and rule is a fact in an install's ontology. Where Midway runs a tool itself, the commands come from the ontology (`mw:operation`), not from code.
+- **Midway takes only what every install needs.** Before a change goes in, ask why it exists. If the reason is one principal's or one organisation's own circumstance (a company policy, a tool choice, a way of working, a path, a schedule, a model choice), it is a fact or rule in that install's ontology (the principal's own graph, or the organisation's repository), and any script that serves it stays with that install; Midway reads such facts, never holds them. Code free of personal detail is not enough, and neither is a gap in what Midway supports: it goes in only when any install would need it, whatever its tools and policies.
 - **Personal and business knowledge stay apart.** Nothing about one principal belongs in the shared guide, skills or code.
 - **Every claim needs evidence.** Skills and agents report what was verified and what was not.
 
