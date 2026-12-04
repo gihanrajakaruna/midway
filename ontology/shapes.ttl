@@ -17,12 +17,19 @@ mw:NamedShape a sh:NodeShape ;
 mw:RuleShape a sh:NodeShape ;
     sh:targetClass mw:Rule ;
     sh:property [ sh:path mw:statement ; sh:minCount 1 ; sh:message "A rule says what it is." ] ;
-    sh:property [ sh:path mw:permits ; sh:datatype xsd:string ; sh:pattern "^(mcp__[A-Za-z0-9_-]+|[A-Z][A-Za-z]*(\\(.+\\))?)$" ;
-                  sh:message "mw:permits is one Claude Code permission rule, such as mcp__server__tool or Bash(command:*)." ] ;
     sh:property [ sh:path prov:wasDerivedFrom ; sh:nodeKind sh:IRI ;
                   sh:message "prov:wasDerivedFrom links to a source, such as a page's address; say where something was heard or seen in mw:evidence." ] ;
     sh:or ( [ sh:path mw:evidence ; sh:minCount 1 ] [ sh:path prov:wasDerivedFrom ; sh:minCount 1 ] ) ;
     sh:message "A rule says where it came from: evidence or a source." .
+
+mw:PermitsShape a sh:NodeShape ;
+    sh:targetSubjectsOf mw:permits ;
+    sh:class mw:Rule ;
+    sh:property [ sh:path mw:permits ; sh:datatype xsd:string ; sh:pattern "^(mcp__[A-Za-z0-9_-]+|[A-Z][A-Za-z]*\\((?!\\*?\\)$)[^\\x00-\\x1f]+\\))$" ;
+                  sh:message "mw:permits is one Claude Code permission rule for one tool or command, such as mcp__server__tool or Bash(command:*); never a whole tool such as Bash or Bash(*)." ] ;
+    sh:property [ sh:path mw:statement ; sh:maxLength 1000 ; sh:pattern "^[^\\x00-\\x1f\\x7f]+$" ;
+                  sh:message "A rule that permits something says it in one plain line of at most 1,000 characters, since that line is added to Claude Code's settings." ] ;
+    sh:message "Only a rule (mw:Rule) permits something." .
 
 mw:InstallationShape a sh:NodeShape ;
     sh:targetClass mw:Installation ;
