@@ -2,6 +2,10 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## Unreleased
+
+- A fundamental rule, stated in the contributor notes, CLAUDE.md and the deliver skill's Learn step: Midway takes only what every install needs, whatever its tools and policies. What exists because of one principal's or organisation's circumstance is a fact or rule in that install's ontology, and a script that serves it stays with that install. A smoke test fails on an email address or a home folder in any tracked file and checks that the rule is stated.
+
 ## 0.5.0
 
 From the later stages of a trial run of one change (approval, release, production, monitoring and close-out):

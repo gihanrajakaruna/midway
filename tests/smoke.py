@@ -650,6 +650,20 @@ class Midway(unittest.TestCase):
         self.assertTrue(text.rstrip().splitlines()[-2] == "## Entries" and " · monitor · note · V2 proved" in text.splitlines()[-1])
         self.assertEqual(text.count("## Intent"), 1)
 
+    def test_the_framework_holds_nothing_of_one_install(self):
+        """Midway takes only what every install needs: what is one principal's or organisation's is a fact in that install's
+        ontology. A check cannot judge that, but it can catch what gives one away: a real email address or a home folder."""
+        root = MIDWAY.parents[1]
+        files = subprocess.run(["git", "-C", str(root), "ls-files"], capture_output=True, text=True).stdout.split()
+        email = re.compile(r"(?<![\w.+-])(?!git@)[\w.+-]+@(?!example\.(?:com|org|net)\b|users\.noreply\.github\.com\b|anthropic\.com\b)"
+                           r"[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b")
+        home = re.compile(r"/(?:Users|home)/(?!<|\$|\{|runner\b)[a-z][\w.-]*")
+        found = [f"{name}: {m[0]}" for name in files if (root / name).is_file() and not name.endswith((".png", ".jpg", ".ico"))
+                 for m in [*email.finditer((root / name).read_text(errors="ignore")), *home.finditer((root / name).read_text(errors="ignore"))]]
+        self.assertEqual(found, [], "an address or a home folder of one install")
+        for doc in ("CONTRIBUTING.md", "CLAUDE.md"):
+            self.assertIn("every install", (root / doc).read_text(), f"{doc} states that the framework takes only what is generic")
+
     def test_the_skills_name_only_what_the_record_command_has(self):
         """The deliver skill tells a session what a frame holds and which record commands to run: both must match the command."""
         skills = MIDWAY.parents[1] / "skills"
