@@ -26,8 +26,18 @@ from .home import HOME, ROOT, save_settings, settings
 
 STAMP = HOME / "cache" / "update-check"
 DAY = 24 * 3600
-REFRESH_LIMIT = int(os.environ.get("MIDWAY_REFRESH_LIMIT") or 300)  # seconds a background refresh may take
-UPDATE_LIMIT = int(os.environ.get("MIDWAY_UPDATE_LIMIT") or 110)  # within the two minutes a session's command gets
+
+
+def seconds(name: str, default: int) -> int:
+    """A limit from the environment (tests shorten them), never failing on a bad value."""
+    try:
+        return max(1, int(os.environ.get(name) or default))
+    except ValueError:
+        return default
+
+
+REFRESH_LIMIT = seconds("MIDWAY_REFRESH_LIMIT", 300)  # seconds a background refresh may take
+UPDATE_LIMIT = seconds("MIDWAY_UPDATE_LIMIT", 110)  # within the two minutes a session's command gets
 LARGEST = 512 * 1024  # bytes read from any file in the marketplace's copy
 FILLERS = {0x115F, 0x1160, 0x3164, 0xFFA0}  # letters by category, yet shown as nothing
 OFF = ("DISABLE_UPDATES", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")  # Claude Code's own switches
@@ -53,14 +63,35 @@ def installed() -> list[dict]:
             if key.split("@")[0] == "midway" and "@" in key for e in entries if isinstance(e, dict)]
 
 
-def this_install() -> dict | None:
-    """The record of the copy running now, when Claude Code installed it from a marketplace (the user-scope one, where
-    more than one scope shares the folder); None for a checkout."""
+def came_from() -> str | None:
+    """The marketplace Claude Code installed the copy running now from (any scope); None for a checkout."""
     try:
         here = ROOT.resolve()
-        mine = [e for e in installed() if e.get("installPath") and Path(e["installPath"]).resolve() == here]
-        return min(mine, key=lambda e: e.get("scope") != "user") if mine else None
+        return next((e["marketplace"] for e in installed() if e.get("installPath") and Path(e["installPath"]).resolve() == here), None)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def user_install(marketplace: str) -> dict | None:
+    """Midway's user-scope record from that marketplace, the install the README makes and the only one checked or
+    updated here: a project or local install belongs to its own project's settings."""
+    try:
+        return next((e for e in installed() if e["marketplace"] == marketplace and e.get("scope") == "user"), None)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def newer(a, b) -> bool:
+    return bool(version(a) and version(b) and version(a) > version(b))
+
+
+def this_install() -> dict | None:
+    """The user-scope record of the copy running now; None for a checkout, or a copy only a project or local install names."""
+    market = came_from()
+    mine = user_install(market) if market else None
+    try:
+        return mine if mine and Path(mine["installPath"]).resolve() == ROOT.resolve() else None
+    except (OSError, KeyError, TypeError):
         return None
 
 
@@ -155,13 +186,14 @@ def session_note(fetch: bool = True) -> list[str]:
         if not checking() or os.environ.get("MIDWAY_ROOT") or settings().get("root"):
             return [""]  # a checkout runs outside sessions: `midway update` would not reach this copy, and git updates it
         now = running()
-        mine = this_install()
-        if not mine:
+        market = came_from()
+        if not market:
             return loaded_late(now, None)
-        market = mine["marketplace"]
-        if any(e["marketplace"] == market and version(e.get("version")) and version(now) and version(e["version"]) > version(now)
-               for e in installed()):  # taken already, in another scope's record: only to load
+        mine = user_install(market)
+        if mine and newer(mine.get("version"), now):  # taken already: only to load
             return loaded_late(now, market)
+        if not this_install():
+            return [""]
         if fetch:
             refresh(market)
         found = offered(market)
@@ -196,11 +228,10 @@ def loaded_late(now: str, market: str | None) -> list[str]:
         if cache not in here.parents:  # a checkout or a directory marketplace: never checked
             return [""]
         market = here.relative_to(cache).parts[0]
-    newer = [e for e in installed() if e["marketplace"] == market and version(e.get("version")) and version(now)
-             and version(e["version"]) > version(now)]
-    if not newer:
+    taken = user_install(market)
+    if not taken or not newer(taken.get("version"), now):
         return [""]
-    return [f"\n\n## Update\nMidway {newer[0]['version']} is installed, but this session runs {now}, the version it started "
+    return [f"\n\n## Update\nMidway {taken['version']} is installed, but this session runs {now}, the version it started "
             "with. Tell the principal in a line that it loads when they type `/reload-plugins` or start a new session (home: as "
             "the sessions skill's section on clearing for a new version says).\n"]
 
@@ -208,8 +239,9 @@ def loaded_late(now: str, market: str | None) -> list[str]:
 def main(skip: bool):
     mine = this_install()
     if not mine:
-        sys.exit(f"This Midway ({ROOT}) is not installed from a marketplace, so it is not updated here: update its checkout "
-                 "with git, or install Midway with `claude plugin install midway@<marketplace>`.")
+        sys.exit(f"This Midway ({ROOT}) is not installed from a marketplace for the user, so it is not updated here: update "
+                 "its checkout with git, a project's install in that project, or install Midway with `claude plugin install "
+                 "midway@<marketplace> --scope user`.")
     market, scope, now = mine["marketplace"], mine.get("scope") or "user", running()
     found = offered(market)
     if skip:

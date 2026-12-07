@@ -918,16 +918,22 @@ class Midway(unittest.TestCase):
         (config / "plugins" / "installed_plugins.json").write_text(json.dumps(  # the user-scope record is this install's
             {"version": 2, "plugins": {"other@tools-market": [{"scope": "user", "installPath": "/nowhere"}],
                                        "midway@other-market": [{**record, "installPath": "/elsewhere", "version": "99.0.0"}],
-                                       "midway@tools-market": [{**record, "scope": "project"}, record]}}))
+                                       "midway@tools-market": [{**record, "scope": "project"}, record,  # another project's:
+                                                               {**record, "scope": "project", "installPath": "/a/project/copy",
+                                                                "version": "99.0.0"}]}}))
         fake = Path(self.tmp.name) / "fake-claude"
         fake.write_text(f"""#!/usr/bin/env python3
 import json, os, sys, time
 with open({str(Path(self.tmp.name) / 'claude-ran')!r}, "a") as f:
     f.write(json.dumps(sys.argv[1:]) + "\\n")
 mode = os.environ.get("FAKE_CLAUDE", "")
+def hang():  # as a fetch would: in a process claude started, which a limit must stop too
+    import subprocess
+    child = subprocess.Popen(["sleep", "30"])
+    open({str(Path(self.tmp.name) / 'slow-pid')!r}, "w").write(str(child.pid))
+    child.wait()
 if mode == "slow":
-    open({str(Path(self.tmp.name) / 'slow-pid')!r}, "w").write(str(os.getpid()))
-    time.sleep(30)
+    hang()
 if mode == "fail":
     print("network unreachable", file=sys.stderr)
     sys.exit(1)
@@ -937,6 +943,8 @@ if sys.argv[1:3] == ["plugin", "update"] and mode != "unchanged":
     data["plugins"]["midway@tools-market"][1].update(version={offered!r}, installPath="/new/copy")
     json.dump(data, open(path, "w"))
     print("Plugin updated.")
+    if mode == "slow-install":
+        hang()
 """)
         fake.chmod(0o755)
         self.env.update(CLAUDE_CONFIG_DIR=str(config), MIDWAY_CLAUDE=str(fake))
@@ -1170,6 +1178,9 @@ if sys.argv[1:3] == ["plugin", "update"] and mode != "unchanged":
         self.assertIn("was stopped", out)
         self.assertIn("Midway was not updated", out)
         self.assertTrue(self.stopped_within(5), "claude and what it started are stopped, not left running")
+        (Path(self.tmp.name) / "slow-pid").unlink()
+        self.env["FAKE_CLAUDE"] = "slow-install"  # Claude Code installs it, then is slow to finish
+        self.assertIn(f"Midway {self.newer()} is installed", self.midway("update"), "what was installed, read again after the stop")
 
     def test_update_refuses_a_midway_not_installed_from_a_marketplace(self):
         self.marketplace(self.newer(), installed_at="/some/other/copy")
