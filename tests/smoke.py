@@ -1754,6 +1754,11 @@ if sys.argv[1:3] == ["plugin", "update"] and mode != "unchanged":
 
     def test_a_waiting_update_fits_session_start(self):
         self.add(INSTALL, graph="install")
+        # every routine in place (jobs off, by the principal's answer), so the room measured here is the update note's alone
+        settings = Path(self.env["MIDWAY_HOME"]) / "settings.json"
+        saved = json.loads(settings.read_text()) if settings.exists() else {}
+        settings.write_text(json.dumps({**saved, "jobs": {"run": "off", "chosen": True}}))
+        self.assertNotIn("## Routines", self.midway("context"))
         def rules(n):
             return "".join(f'id:convention-c{i} a mw:Convention ; rdfs:label "C{i}" ; mw:appliesTo id:person-sam-taylor ; '
                            f'mw:appliesAt "always" ; mw:statement "{"Do this carefully. " * 20}" ; mw:evidence "e" .\n' for i in range(n))
@@ -2367,6 +2372,14 @@ print("THIS:", repr(orders.deliver([{self.WORKER!r}], "this")))
         self.assertEqual(run(self.event(agent_id="agent-1")), 0)  # a subagent's call
         self.assertEqual(run(self.event(), MIDWAY_JOB="wiki"), 0)  # a refresh job's session
         self.assertEqual(run(self.event()), 1)
+
+    def test_hooks_json_names_each_event_once(self):
+        """A JSON object keeps only the last of two equal keys, so a second "PostToolUse" would drop the first's hooks unseen."""
+        def once(pairs):
+            keys = [k for k, _ in pairs]
+            self.assertEqual(len(keys), len(set(keys)), f"hooks.json repeats a key: {sorted(k for k in keys if keys.count(k) > 1)}")
+            return dict(pairs)
+        json.loads((MIDWAY.parents[1] / "hooks" / "hooks.json").read_text(), object_pairs_hook=once)
 
     def test_the_order_hook_runs_after_every_tool_and_the_skills_say_how_orders_are_used(self):
         root = MIDWAY.parents[1]
