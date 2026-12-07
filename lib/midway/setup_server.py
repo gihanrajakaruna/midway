@@ -506,7 +506,7 @@ def finish(b):
         ok, report = onto.validate()
     if not ok:
         return {"ok": False, "problems": problems(report), "report": report}
-    save_settings({"jobs": {"run": run}})
+    save_settings({"jobs": {"run": run, "chosen": b.get("run") in ("local", "cloud", "off")}})
     lines = []
     if run == "local":
         lines = jobs.install()

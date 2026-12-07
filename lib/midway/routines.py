@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 from . import jobs
-from .home import settings
+from .home import save_settings, settings
 
 # Every routine Midway itself puts in the app's schedule starts its title with this, and its description with INSTALLED,
 # so the principal can tell them from their own tasks; a routine the principal or the organisation declares never has it.
@@ -235,25 +235,45 @@ def problems(o=None) -> list[dict]:
     return [r for r in every(o) if r["state"] in PROBLEMS]
 
 
+def jobs_unchosen() -> bool:
+    """Whether the refresh jobs are off only because setup left them so, never because the principal said: an install set
+    up before Midway asked is offered them once, and `midway routines install --jobs <where>` records the answer."""
+    j = settings()["jobs"]
+    return j.get("run", "local") == "off" and not j.get("chosen")
+
+
 def session_note(o) -> str:
-    """What session start says: nothing when every routine is there, else each missing or stale one and what to do."""
+    """What session start says: nothing when every routine is there; otherwise what is missing or stale, and that the
+    orchestrator offers to set all of it up at once and does it on one yes, so the principal never has to ask for it."""
     try:
         wrong = problems(o)
+        ask = jobs_unchosen()
     except Exception as e:  # noqa: BLE001 - never fail a session for it, never stay quiet either
         return f"\n\n## Routines\nMidway could not check this install's scheduled routines ({str(e)[:150]}): run `midway routines`.\n"
-    if not wrong:
+    if not wrong and not ask:
         return ""
+    desk = [r for r in wrong if r["kind"] == "desktop"]
     named = ", ".join(f"{r['id']} ({r['state']})" for r in wrong[:15]) + (
         f" and {len(wrong) - 15} more, which `midway routines` lists" if len(wrong) > 15 else "")
-    desk = [r for r in wrong if r["kind"] == "desktop"]
-    jobs_ = [r for r in wrong if r["kind"] == "job"]
-    out = f"\n\n## Routines\n{len(wrong)} scheduled routine{'s' if len(wrong) != 1 else ''} this install depends on: {named}."
-    if jobs_:
-        out += " `midway routines install` schedules the refresh jobs on this machine."
-    if desk:
-        out += (" Desktop tasks are made only by the home session, with the scheduled-task tools: create or update each there "
-                "now with the id, title, description, schedule and exact prompt `midway routines show <id>` prints (sessions skill, Routines).")
-    return out + " Until then this install does not wake or refresh by itself.\n"
+    out = "\n\n## Routines\n"
+    if wrong:
+        out += f"{len(wrong)} scheduled routine{'s' if len(wrong) != 1 else ''} this install depends on: {named}. "
+    out += ("Until they are in place this install does not wake or refresh by itself. Do not wait to be asked: in your first "
+            "reply, tell the principal in a line or two what you will set up and ask once (where their rules already let you "
+            "set up routines, do it and report instead); on a yes, set up all of it (sessions skill, Routines).")
+    if any(r["kind"] == "job" for r in wrong):
+        out += " Refresh jobs: `midway routines install`."
+    if ask:
+        out += (" The refresh jobs are off because setup left them so, not because the principal chose: ask in the same "
+                "question; yes is `midway routines install --jobs local`, no is `--jobs off`, and either is not asked again.")
+    if desk and os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "claude-desktop":
+        out += (" Desktop tasks: only the orchestrator's home session makes them, from `midway routines show <id>`; with no home "
+                "session yet, offer in the same question to make this one home. The app asks its own approval for each task it "
+                "changes: say so when you ask.")
+    elif desk:
+        out += (" Desktop tasks: this is not a Claude desktop app session, so say that the orchestrator's home session in the "
+                "app sets them up when it next starts.")
+    return out + " A briefed session leaves all of this to home and does its brief.\n"
 
 
 def table(found: list[dict]):
@@ -279,6 +299,10 @@ def show(found: list[dict], task_id: str):
 
 
 def main(args):
+    if getattr(args, "jobs", None):
+        if args.routines != "install":
+            raise SystemExit("--jobs goes with install: `midway routines install --jobs local|cloud|off`.")
+        save_settings({"jobs": {"run": args.jobs, "chosen": True}})
     if args.routines == "install":
         print("\n".join(jobs.install()))
     try:

@@ -50,7 +50,9 @@ Start a Claude Code session once: it writes Midway's launcher to `~/.midway/bin/
 midway setup
 ```
 
-Setup schedules the refresh jobs it was asked to run. The routines that outlive every session, such as the check-in watchdog that wakes your orchestrator when its check-ins stop, are desktop app scheduled tasks, which only a session in the Claude desktop app can make: open the app, make a session your orchestrator's home (pinned, titled with its name), and it creates them there. Until each is in place, every session start names what is missing; `midway routines` lists them all.
+Setup schedules the refresh jobs it was asked to run. The routines that outlive every session, such as the check-in watchdog that wakes your orchestrator when its check-ins stop, are desktop app scheduled tasks, which only a session in the Claude desktop app can make: open the app, make a session your orchestrator's home (pinned, titled with its name), and it creates them there. Until each is in place, your orchestrator offers at the start of a session to set them up, and does it on your yes; `midway routines` lists them all.
+
+To update Midway, run `claude plugin update midway@midway` (or turn on auto-update for the midway marketplace under `/plugin`, Marketplaces), then start a new session: if the new version brings a routine or changes one, your orchestrator offers to set it up in the same way.
 
 Setup opens a local page (127.0.0.1 only) that asks who you are and what to call your orchestrator, then holds one conversation that asks only what Midway does not know yet: your company, people, products, code, how work is tracked, deployed, released and changed, where shared secrets live, who uses your products, and how you like to work. You can read, correct and delete every entry on its Knowledge step.
 

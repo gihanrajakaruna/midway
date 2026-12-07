@@ -1064,6 +1064,32 @@ class Midway(unittest.TestCase):
         self.assertNotIn("## Routines", quiet)
         self.assertEqual(self.midway("routines", "--check").count("present"), 7)
 
+    def test_an_updated_install_is_offered_its_routines_once_without_asking(self):
+        """An install set up before Midway named its routines, with the refresh jobs off only because setup left them so:
+        the first session after the update offers all of it at once, and an answer about the jobs is not asked again."""
+        tasks = self.scheduler()
+        self.add(INSTALL, graph="install")
+        settings = Path(self.env["MIDWAY_HOME"]) / "settings.json"
+        settings.write_text(json.dumps({"jobs": {"run": "off"}, "setup": {"completed": "2026-11-01"}}))
+        out = self.midway("context")
+        for said in ("Do not wait to be asked", "ask once", "alex-checkin-watchdog (missing)", "off because setup left them so",
+                     "--jobs local", "not a Claude desktop app session"):
+            self.assertIn(said, out)
+        self.assertNotIn("job-code", out, "jobs off are offered, not reported missing")
+        self.env["CLAUDE_CODE_ENTRYPOINT"] = "claude-desktop"
+        desk = self.midway("context")
+        self.assertIn("make this one home", desk)
+        self.assertIn("asks its own approval", desk)
+        self.assertIn("--jobs goes with install", self.midway("routines", "--jobs", "local", ok=False))
+        self.midway("routines", "install", "--jobs", "off")  # the principal said no
+        self.assertEqual(json.loads(settings.read_text())["jobs"], {"run": "off", "chosen": True})
+        self.assertNotIn("setup left them so", self.midway("context"), "asked once, never again")
+        self.midway("routines", "install", "--jobs", "local")  # or yes, later
+        self.assertEqual({self.states()[f"job-{j}"] for j in self.JOBS}, {"present"})
+        self.task(tasks, "alex-checkin-watchdog", self.midway("watchdog", "task"))
+        self.task(tasks, "alex-restart", self.midway("restart", "task", "--home", "local_0123-abcd"))
+        self.assertNotIn("## Routines", self.midway("context"), "nothing to offer once all is in place")
+
     def test_setup_names_the_routines_left_for_home(self):
         self.scheduler()
         self.add(INSTALL, graph="install")
@@ -1079,6 +1105,8 @@ class Midway(unittest.TestCase):
         self.assertTrue(finished["desktop"])
         saved = json.loads((Path(self.env["MIDWAY_HOME"]) / "settings.json").read_text())["setup"]
         self.assertEqual(saved["routines"], finished["routines"])
+        self.assertTrue(json.loads((Path(self.env["MIDWAY_HOME"]) / "settings.json").read_text())["jobs"]["chosen"],
+                        "the setup page's answer is the principal's choice, never offered again")
         self.assertIn("wiki: off on this install", " ".join(finished["jobs"]))
         self.assertEqual({self.states()[f"job-{j}"] for j in self.JOBS if j != "wiki"}, {"present"}, "setup scheduled the rest")
 

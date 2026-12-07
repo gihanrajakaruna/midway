@@ -548,6 +548,8 @@ def main():
                          "jobs, the routines the command line can make")
     rt.add_argument("id", nargs="?")
     rt.add_argument("--check", action="store_true", help="fail when any routine is missing or stale")
+    rt.add_argument("--jobs", choices=["local", "cloud", "off"],
+                    help="with install: where the refresh jobs run, as the principal chose (recorded, so it is not asked again)")
     rt.set_defaults(fn=lambda a: __import__("midway.routines", fromlist=["main"]).main(a))
 
     r = sub.add_parser("journeys", help="run journeys as each persona")
