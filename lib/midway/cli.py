@@ -223,7 +223,8 @@ def context(_):
 def session_start_room():
     """Say how full session start is, and warn when "always" rules no longer fit in full."""
     from .ontology import Ontology
-    text, named_only = session_context(Ontology())
+    from . import updates  # as session start would print it now, without starting a refresh
+    text, named_only = session_context(Ontology(), update=updates.session_note(fetch=False))
     print(f"Session start is {len(text):,} of {CONTEXT_LIMIT:,} characters.")
     if named_only:
         print(f"Warning: it is full, so {len(named_only)} \"always\" rule(s) are named there, not printed: {'; '.join(named_only)}. "
@@ -320,8 +321,11 @@ def session_context(o, synced: str = "", update: list[str] | None = None) -> tup
     def text() -> str:
         return guide.rstrip("\n") + "\n" + how() + lost + "".join(parts[k][pick[k]] for k in ("update", "shared", "threads", "queries", "holds"))
 
-    for k in ("holds", "queries", "update", "threads", "shared"):
-        while len(text()) > CONTEXT_LIMIT and pick[k] < len(parts[k]) - 1:
+    # a waiting update shortens early, and gives way to the principal's "always" rules last
+    parts["update"] = [*parts["update"], ""] if parts["update"][-1] else parts["update"]
+    for k, last in (("holds", None), ("queries", None), ("update", len(parts["update"]) - 2), ("threads", None), ("shared", None),
+                    ("update", None)):
+        while len(text()) > CONTEXT_LIMIT and pick[k] < (len(parts[k]) - 1 if last is None else last):
             pick[k] += 1
     while len(text()) > CONTEXT_LIMIT and full:
         longest = max(full, key=lambda r: len(r["statement"]))
