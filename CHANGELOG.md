@@ -2,6 +2,10 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## Unreleased
+
+- A retired binding is never used: `midway mcp-run`, `midway connect` and the programs `discover` looks for leave out a binding marked `mw:retired`, or one only retired tools reach. Before, correcting a local connector by adding a new binding and retiring the old one ran it with both bindings' environment merged.
+
 ## 0.6.0
 
 - Neither home nor a working session clears its context for size (check-ins no longer tell a session at 60 per cent to write a hand-over and clear itself): Claude Code compacts it when it fills, at the size the principal sets. A PreCompact hook (`midway compact-hook before`) tells the summary to keep what a hand-over would (the principal's unfinished orders and approvals in their exact words, every head, gate and check in play, the sessions waiting and the next step), and a SessionStart hook for a compaction (`midway compact-hook after`) names the sessions working on open threads and reminds home to keep its check-in loop. Home clears only to load a new version of the plugin or of Midway, which a compaction does not load.

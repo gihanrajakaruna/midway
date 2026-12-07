@@ -886,6 +886,37 @@ class Midway(unittest.TestCase):
             self.assertIn("could not be read", out)
             self.assertIn(reminder, out, "the reminder never depends on the threads")
 
+    def test_a_retired_binding_is_never_used(self):
+        """Correcting a connector by adding a new binding and retiring the old one leaves only the new one in use."""
+        dump = 'sh -c "env | grep CONNECTOR_"'
+        self.add(f"""
+            id:tool-db a mw:Tool ; rdfs:label "Database" ; mw:provides mw:Observability ; mw:reachedBy id:binding-db-new , id:binding-db-old .
+            id:binding-db-new a mw:Binding ; rdfs:label "DB new" ; mw:mode "mcp" ; mw:mcpServer "db" ; mw:command '{dump}' ;
+                mw:env "CONNECTOR_HOST=live.example" .
+            id:binding-db-old a mw:Binding ; rdfs:label "DB old" ; mw:mode "mcp" ; mw:mcpServer "db" ; mw:command '{dump}' ;
+                mw:env "CONNECTOR_HOST=retired.example" , "CONNECTOR_OLD_ONLY=1" ; mw:retired true .
+            id:tool-gone a mw:Tool ; rdfs:label "Gone" ; mw:provides mw:Tracker ; mw:retired true ; mw:reachedBy id:binding-gone .
+            id:binding-gone a mw:Binding ; rdfs:label "Gone CLI" ; mw:mode "cli" ; mw:command "gonetool" .
+            id:binding-old-cli a mw:Binding ; rdfs:label "Old CLI" ; mw:mode "cli" ; mw:command "oldtool" ; mw:retired true .
+            id:binding-old-mcp a mw:Binding ; rdfs:label "Old MCP" ; mw:mode "mcp" ; mw:mcpServer "oldserver" ;
+                mw:baseUrl "https://old.example.com/mcp" ; mw:retired true .
+        """, graph="tools")
+        ran = self.midway("mcp-run", "db")
+        self.assertIn("CONNECTOR_HOST=live.example", ran)
+        self.assertNotIn("retired.example", ran)
+        self.assertNotIn("CONNECTOR_OLD_ONLY", ran)
+        code = ("from midway import tools, ontology; o = ontology.Ontology(); "
+                "print(sorted(r['server'] for r in o.select(tools.CONNECTORS))); "
+                "print(sorted(r['command'] for r in o.select(tools.PROGRAMS)))")
+        done = subprocess.run(["uv", "run", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
+                               "python", "-c", code], capture_output=True, text=True, timeout=300,
+                              env={**self.env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib")})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        servers, programs = done.stdout.strip().splitlines()[-2:]
+        self.assertEqual(servers, "['db']", "connect adds no retired connector")
+        self.assertNotIn("oldtool", programs, "discover looks for no retired program")
+        self.assertNotIn("gonetool", programs, "nor one only a retired tool reaches")
+
     def test_the_framework_holds_nothing_of_one_install(self):
         """Midway takes only what every install needs: what is one principal's or organisation's is a fact in that install's
         ontology. A check cannot judge that, but it can catch what gives one away: a real email address or a home folder."""
