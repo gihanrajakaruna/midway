@@ -1170,7 +1170,7 @@ class Midway(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         finished = json.loads(done.stdout.strip().splitlines()[-1])
         self.assertEqual(finished["routines"], [], "an error is never counted as a routine")
-        self.assertIn("timed out", finished["routinesUnchecked"])
+        self.assertIn("scheduler did not answer", finished["routinesUnchecked"])
         del self.env["FAKE_SCHEDULER_HANGS"]
         done = subprocess.run(["uv", "run", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
                                "python", "-c", code], capture_output=True, text=True, timeout=300,
