@@ -73,7 +73,8 @@ def key(create: bool = False) -> bytes | None:
         value = keyring.get_password(KEY_SERVICE, KEY_NAME)
         if not value and create:
             import fcntl
-            FOLDER.mkdir(parents=True, exist_ok=True, mode=0o700)
+            HOME.mkdir(parents=True, exist_ok=True)
+            _make(FOLDER)
             with open(FOLDER / ".key-lock", "a") as lock:  # two first sends at once make one key, not two
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 value = keyring.get_password(KEY_SERVICE, KEY_NAME)
@@ -134,8 +135,21 @@ def me() -> str:
     return TERMINAL
 
 
+def _make(folder) -> None:
+    """Make a folder under the orders folder, and each one above it up to it, readable by this user only, whatever the
+    umask: a folder others could write is one Midway will not use (see _owned)."""
+    chain = [folder, *folder.parents]
+    for f in reversed(chain[:chain.index(FOLDER) + 1]):
+        try:
+            f.mkdir(mode=0o700)
+        except FileExistsError:
+            continue
+        os.chmod(f, 0o700)
+
+
 def _write(path, data: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    HOME.mkdir(parents=True, exist_ok=True)
+    _make(path.parent)
     tmp = path.with_name(f".{path.name}.{tokens.token_hex(4)}")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -198,15 +212,17 @@ def _written(path) -> tuple:
         return 0, path.name
 
 
-def _refuse(path) -> None:
-    """Move a file out of the inbox, unread, or leave it where it is. Never raises, and never deletes."""
+def _refuse(path) -> bool:
+    """Move a file out of the inbox, unread, or leave it where it is; whether it moved. Never raises, and never deletes."""
     name = hashlib.sha256(path.name.encode("utf-8", "replace")).hexdigest()[:16]
     try:
-        REFUSED.mkdir(parents=True, exist_ok=True, mode=0o700)
+        _make(REFUSED)
         if _owned(REFUSED):
             os.replace(path, REFUSED / f"{now():%Y%m%d-%H%M%S}-{tokens.token_hex(3)}-{name}.json")
+            return True
     except OSError:
         pass
+    return False
 
 
 def label(order: dict) -> str:
@@ -246,7 +262,7 @@ def _state(order: dict, state: str, by: str, secret: bytes | None = None) -> dic
 def deliver(ids: list[str], reader: str) -> list[str]:
     """The orders waiting for this session, claimed (one hook wins when calls race), marked read and labelled.
     A file that is not a sealed order for this session is set aside unshown, and never stops the rest."""
-    said, size, refused = [], 0, 0
+    said, size, refused, stuck = [], 0, 0, 0
     if not (_owned(FOLDER) and _owned(INBOX) and any(_owned(INBOX / who) for who in ids)):
         return said  # nothing waits, or a folder is a link or open to others: touch nothing
     try:
@@ -278,13 +294,16 @@ def deliver(ids: list[str], reader: str) -> list[str]:
                     continue  # claimed by a hook running beside this one, just now
                 order = None  # read before and put back: a replay
             if not order:
-                refused += 1
-                _refuse(path)
+                if _refuse(path):
+                    refused += 1
+                else:
+                    stuck += 1
+                    looked -= 1  # a file left in place never holds back the orders behind it
                 continue
             if said and size + len(text) > MOST:
                 break
             try:
-                READ.mkdir(parents=True, exist_ok=True, mode=0o700)
+                _make(READ)
                 if not _owned(READ):
                     continue
                 os.rename(path, READ / path.name)  # the claim: a racing hook finds it gone
@@ -299,6 +318,10 @@ def deliver(ids: list[str], reader: str) -> list[str]:
     if refused:
         said.append(f"Midway set aside {refused} file{'s' if refused != 1 else ''} in this session's order inbox that "
                     f"{'were' if refused != 1 else 'was'} not a sealed order for it. Nothing in them was shown.")
+    if stuck:
+        said.append(f"Midway could not set aside {stuck} file{'s' if stuck != 1 else ''} in this session's order inbox that "
+                    f"{'are' if stuck != 1 else 'is'} not a sealed order for it (orders/refused is not Midway's own folder, or "
+                    "the inbox cannot be written). Nothing in them was shown.")
     return said
 
 
@@ -312,7 +335,7 @@ def hook(stdin: str) -> None:
             return
         session = str(event.get("session_id") or "")
         ids = [i for i in dict.fromkeys([os.environ.get("CLAUDE_CODE_HOST_SESSION_ID", ""), session]) if SESSION.fullmatch(i)]
-        said = deliver(ids, session or ids[0]) if ids else []
+        said = deliver(ids, session if SESSION.fullmatch(session) else ids[0]) if ids else []
         if said:  # deliver catches every failure per file, so an order it claimed is always here
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "\n\n".join(said)}},
                              ensure_ascii=False))
@@ -325,9 +348,13 @@ def withdraw(order_id: str, by: str) -> str:
     if not ORDER_ID.fullmatch(order_id):
         raise SystemExit(f"{order_id!r} is not an order id (o-YYYYMMDD-HHMMSS-xxxxxxxx).")
     for path in INBOX.glob(f"*/{order_id}.json"):
-        order = _open(path, None)
+        try:
+            secret = key()
+        except Exception:  # noqa: BLE001 - a locked keychain
+            raise SystemExit("The order key cannot be read, so no order can be withdrawn now. Unlock the keychain and try again.")
+        order = _open(path, None, secret) if secret else None
         if order:
-            READ.mkdir(parents=True, exist_ok=True, mode=0o700)
+            _make(READ)
             try:
                 os.rename(path, READ / path.name)
             except FileNotFoundError:
@@ -350,7 +377,7 @@ def tidy() -> None:
         try:
             order = _open(path, None, secret)
             if order and datetime.fromisoformat(order["sent"]) < cutoff:
-                READ.mkdir(parents=True, exist_ok=True, mode=0o700)
+                _make(READ)
                 os.rename(path, READ / path.name)
                 _write(READ / path.name, _state(order, "expired", "midway", secret))
         except Exception:  # noqa: BLE001 - tidying is best effort
@@ -389,7 +416,7 @@ def rows(items: list[dict]) -> list[dict]:
         when = f" {datetime.fromisoformat(o['at']):%Y-%m-%d %H:%M}" if o.get("at") else ""  # "by" is who read or withdrew it, as sealed
         text = " ".join(o["text"].split())
         out.append({"id": o["id"], "to": o["to"], "from": o["from"], "sent": f"{datetime.fromisoformat(o['sent']):%Y-%m-%d %H:%M}",
-                    "state": o["state"] + when, "by": (o.get("by") or "") if o.get("at") else "",
+                    "state": o["state"] + when, "by": o["by"] if o.get("at") and (SESSION.fullmatch(str(o.get("by"))) or o.get("by") in (TERMINAL, "midway")) else "",
                     "text": text[:56] + ("…" if len(text) > 56 else "")})
     return out
 
@@ -398,14 +425,15 @@ def main(args) -> None:
     import sys
     if args.order == "send":
         tidy()
-        print(send(args.to, args.text if args.text not in (None, "-") else sys.stdin.read()))
-    elif args.order == "withdraw":
+        text = args.text if args.text not in (None, "-") else sys.stdin.read()
         try:
-            print(withdraw(args.id, me()))
-        except SystemExit:
-            raise
-        except Exception:  # noqa: BLE001 - a locked keychain
-            raise SystemExit("The order key cannot be read, so no order can be withdrawn now. Unlock the keychain and try again.")
+            key(create=True)
+        except Exception:  # noqa: BLE001 - a locked keychain, or none on this machine
+            raise SystemExit("The order key cannot be read, so no order was sent: send the app's message alone, and unlock "
+                             "the keychain for the next one.")
+        print(send(args.to, text))
+    elif args.order == "withdraw":
+        print(withdraw(args.id, me()))
     elif args.order == "hook":
         hook(sys.stdin.read())
     elif args.order == "list":
