@@ -36,7 +36,10 @@ class Midway(unittest.TestCase):
         home = Path(self.tmp.name) / "home"
         self.env = {**os.environ, "MIDWAY_HOME": str(home), "MIDWAY_ORG": str(home / "org"),
                     "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",
-                    "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com"}
+                    "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com",
+                    # never this machine's Claude Code: session start reads which marketplace Midway came from there
+                    "CLAUDE_CONFIG_DIR": str(Path(self.tmp.name) / "claude-config"),
+                    "MIDWAY_CLAUDE": str(Path(self.tmp.name) / "no-claude-here")}
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -885,6 +888,194 @@ class Midway(unittest.TestCase):
             out = self.midway("compact-hook", "after", stdin="{}")  # a broken file never fails the session
             self.assertIn("could not be read", out)
             self.assertIn(reminder, out, "the reminder never depends on the threads")
+
+    # ----- a newer Midway waiting in the marketplace it came from -----
+
+    def marketplace(self, offered: str, changelog: str | None = None, source="./", installed_at=None, version=None,
+                    refresh=False) -> Path:
+        """A Claude Code config folder where this checkout is Midway installed from the marketplace `tools-market`, whose
+        copy offers `offered`, and a stand-in claude that notes each command and, for `plugin update`, installs it. Unless
+        `refresh`, today's refresh is already done, so no background command outlives the test."""
+        root = MIDWAY.parents[1]
+        config = Path(self.tmp.name) / "claude-config"
+        clone = config / "plugins" / "marketplaces" / "tools-market"
+        (clone / ".claude-plugin").mkdir(parents=True, exist_ok=True)
+        (clone / ".claude-plugin" / "marketplace.json").write_text(json.dumps(
+            {"name": "tools-market", "plugins": [{"name": "other", "source": "./other"}, {"name": "midway", "source": source}]}))
+        (clone / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": "midway", "version": offered}))
+        (clone / "CHANGELOG.md").write_text(changelog if changelog is not None else
+                                            f"# Changelog\n\n## {offered}\n\n- Sessions say what they did. More words follow.\n- Other.\n")
+        (clone / "bin").mkdir(exist_ok=True)  # a copy's own code: the check must never run it
+        ran = Path(self.tmp.name) / "marketplace-code-ran"
+        (clone / "bin" / "midway").write_text(f"#!/bin/sh\ntouch '{ran}'\n")
+        (clone / "bin" / "midway").chmod(0o755)
+        (config / "plugins" / "known_marketplaces.json").write_text(json.dumps(
+            {"tools-market": {"source": {"source": "github", "repo": "example/tools"}, "installLocation": str(clone)}}))
+        record = {"scope": "user", "installPath": str(installed_at or root), "version": version or self.running(),
+                  "lastUpdated": "2026-01-01T00:00:00.000Z"}
+        (config / "plugins" / "installed_plugins.json").write_text(json.dumps(
+            {"version": 2, "plugins": {"other@tools-market": [{"scope": "user", "installPath": "/nowhere"}],
+                                       "midway@tools-market": [record]}}))
+        fake = Path(self.tmp.name) / "fake-claude"
+        fake.write_text(f"""#!/usr/bin/env python3
+import json, os, sys, time
+with open({str(Path(self.tmp.name) / 'claude-ran')!r}, "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\\n")
+mode = os.environ.get("FAKE_CLAUDE", "")
+if mode == "slow":
+    time.sleep(30)
+if mode == "fail":
+    print("network unreachable", file=sys.stderr)
+    sys.exit(1)
+if sys.argv[1:3] == ["plugin", "update"]:
+    path = {str(config / 'plugins' / 'installed_plugins.json')!r}
+    data = json.load(open(path))
+    data["plugins"]["midway@tools-market"][0].update(version={offered!r}, installPath="/new/copy")
+    json.dump(data, open(path, "w"))
+    print("Plugin updated.")
+""")
+        fake.chmod(0o755)
+        self.env.update(CLAUDE_CONFIG_DIR=str(config), MIDWAY_CLAUDE=str(fake))
+        stamp = Path(self.env["MIDWAY_HOME"]) / "cache" / "update-check"
+        if refresh:
+            stamp.unlink(missing_ok=True)
+        else:
+            stamp.parent.mkdir(parents=True, exist_ok=True)
+            stamp.touch()
+        for name in ("DISABLE_UPDATES", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"):
+            self.env.pop(name, None)
+        return clone
+
+    def running(self) -> str:
+        return json.loads((MIDWAY.parents[1] / ".claude-plugin" / "plugin.json").read_text())["version"]
+
+    def newer(self, minor: int = 1) -> str:
+        major, middle, _ = (int(n) for n in self.running().split(".")[:3])
+        return f"{major}.{middle + minor}.0"
+
+    def claude_ran(self, count: int = 0) -> list[list[str]]:
+        """The commands the stand-in claude was given; waits up to ten seconds for `count` of them, which run in the background."""
+        log = Path(self.tmp.name) / "claude-ran"
+
+        def ran():
+            return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        end = time.time() + 10
+        while len(ran()) < count and time.time() < end:
+            time.sleep(0.1)
+        return ran()
+
+    def test_a_newer_midway_in_its_own_marketplace_is_offered_at_session_start(self):
+        self.add(INSTALL, graph="install")
+        self.marketplace(self.newer())
+        out = self.midway("context")
+        self.assertIn("## Update", out)
+        self.assertIn(f"Midway {self.newer()} is waiting in the tools-market marketplace", out)
+        self.assertIn(f"this session runs {self.running()}", out)
+        self.assertIn("Sessions say what they did.", out, "what it brings, in a line")
+        self.assertNotIn("More words follow", out, "one line, not the whole entry")
+        self.assertIn("midway update", out)
+        self.assertIn("Do not wait to be asked", out)
+        self.assertLessEqual(len(out), 9500 + 1)
+
+    def test_no_update_is_offered_when_none_is_newer_or_the_marketplace_cannot_be_read(self):
+        self.add(INSTALL, graph="install")
+        for case in ("same", "older", "elsewhere", "remote source", "no clone", "broken json", "not a version"):
+            with self.subTest(case):
+                offered = {"same": self.running(), "older": "0.0.1", "not a version": "next"}.get(case, self.newer())
+                clone = self.marketplace(offered, source={"source": "github", "repo": "x/y"} if case == "remote source" else "./",
+                                         installed_at="/some/other/copy" if case == "elsewhere" else None)
+                if case == "no clone":
+                    for f in (clone / ".claude-plugin").iterdir():
+                        f.unlink()
+                if case == "broken json":
+                    (clone / ".claude-plugin" / "plugin.json").write_text("{not json")
+                out = self.midway("context")
+                self.assertIn("You are Alex", out)
+                self.assertNotIn("## Update", out)
+
+    def test_an_installed_version_this_session_has_not_loaded_is_named(self):
+        self.add(INSTALL, graph="install")
+        self.marketplace(self.newer(), installed_at="/new/copy", version=self.newer())
+        out = self.midway("context")
+        self.assertIn(f"Midway {self.newer()} is installed, but this session runs {self.running()}", out)
+        self.assertIn("/reload-plugins", out)
+        self.assertNotIn("midway update`", out, "nothing to take: only to load")
+
+    def test_the_marketplace_is_refreshed_at_most_once_a_day_in_the_background_and_never_holds_up_a_session(self):
+        self.add(INSTALL, graph="install")
+        self.marketplace(self.running(), refresh=True)
+        self.env["FAKE_CLAUDE"] = "slow"  # a refresh that hangs on the network
+        started = time.time()
+        self.midway("context")
+        self.assertLess(time.time() - started, 25, "session start waited for the refresh")
+        self.assertEqual(self.claude_ran(1), [["plugin", "marketplace", "update", "tools-market"]],
+                         "only Claude Code's own refresh of the marketplace this install came from, nothing else")
+        stamp = Path(self.env["MIDWAY_HOME"]) / "cache" / "update-check"
+        earlier = time.time() - 3600  # an hour ago: still today's refresh
+        os.utime(stamp, (earlier, earlier))
+        self.env["FAKE_CLAUDE"] = "fail"
+        self.midway("context")
+        self.assertEqual(stamp.stat().st_mtime, earlier, "a second session start the same day starts no refresh")
+        old = time.time() - 2 * 86400
+        os.utime(stamp, (old, old))
+        self.assertIn("You are Alex", self.midway("context"), "a failing refresh never fails session start")
+        self.assertEqual(len(self.claude_ran(2)), 2, "a day later it refreshes again")
+        self.env["MIDWAY_CLAUDE"] = str(Path(self.tmp.name) / "no-claude-here")
+        os.utime(stamp, (old, old))
+        self.assertIn("You are Alex", self.midway("context"), "no claude command never fails session start")
+
+    def test_no_refresh_where_claude_codes_updates_are_turned_off_or_midway_is_told_not_to_check(self):
+        self.add(INSTALL, graph="install")
+        self.marketplace(self.newer(), refresh=True)
+        for name in ("DISABLE_UPDATES", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"):
+            with self.subTest(name):
+                self.env[name] = "1"
+                self.midway("context")
+                del self.env[name]
+        stamp = Path(self.env["MIDWAY_HOME"]) / "cache" / "update-check"
+        self.assertFalse(stamp.exists(), "no refresh started where the user turned Claude Code's off")
+        (Path(self.env["MIDWAY_HOME"]) / "settings.json").write_text(json.dumps({"updates": {"check": False}}))
+        out = self.midway("context")
+        self.assertFalse(stamp.exists(), "no refresh started where Midway is told not to check")
+        self.assertNotIn("## Update", out)
+        self.assertEqual(self.claude_ran(), [])
+
+    def test_update_takes_midway_only_from_its_own_marketplace_and_runs_nothing_from_it(self):
+        self.add(INSTALL, graph="install")
+        self.marketplace(self.newer())
+        out = self.midway("update")
+        self.assertEqual(self.claude_ran(), [["plugin", "update", "midway@tools-market", "--scope", "user"]],
+                         "the install's own marketplace and scope, and never -y: a command the marketplace declares is the user's to accept")
+        self.assertIn(f"Midway {self.newer()} is installed", out)
+        self.assertIn("/reload-plugins", out)
+        self.assertFalse((Path(self.tmp.name) / "marketplace-code-ran").exists(), "nothing from the marketplace's copy ran")
+
+    def test_update_says_so_when_it_did_not_take_and_where_there_is_nothing_newer(self):
+        self.add(INSTALL, graph="install")
+        self.marketplace(self.newer())
+        self.env["FAKE_CLAUDE"] = "fail"
+        out = self.midway("update", ok=False)
+        self.assertIn("network unreachable", out)
+        self.assertIn("claude plugin update midway@tools-market", out, "what to run themselves")
+        self.marketplace(self.running())
+        self.env.pop("FAKE_CLAUDE")
+        (Path(self.tmp.name) / "claude-ran").unlink()  # the failed update's
+        self.assertIn(f"Midway {self.running()} is the newest", self.midway("update"))
+        self.assertEqual(self.claude_ran(), [], "nothing newer: nothing run")
+
+    def test_update_refuses_a_midway_not_installed_from_a_marketplace(self):
+        self.marketplace(self.newer(), installed_at="/some/other/copy")
+        out = self.midway("update", ok=False)
+        self.assertIn("not installed from a marketplace", out)
+        self.assertEqual(self.claude_ran(), [])
+
+    def test_a_declined_version_is_not_offered_again_but_a_newer_one_is(self):
+        self.add(INSTALL, graph="install")
+        self.marketplace(self.newer())
+        self.assertIn("Not offering", self.midway("update", "--skip"))
+        self.assertNotIn("## Update", self.midway("context"))
+        self.marketplace(self.newer(2))
+        self.assertIn(f"Midway {self.newer(2)} is waiting", self.midway("context"))
 
     def test_the_framework_holds_nothing_of_one_install(self):
         """Midway takes only what every install needs: what is one principal's or organisation's is a fact in that install's

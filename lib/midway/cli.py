@@ -216,7 +216,8 @@ def context(_):
         windowguard.note(o)
     except Exception:
         pass
-    print(session_context(o, synced)[0])
+    from . import updates  # a newer Midway waiting in its marketplace; never fails or slows the session
+    print(session_context(o, synced, updates.session_note())[0])
 
 
 def session_start_room():
@@ -229,7 +230,7 @@ def session_start_room():
               "Shorten one, or set it to the stage it matters at (mw:appliesAt) instead of always.")
 
 
-def session_context(o, synced: str = "") -> tuple[str, list[str]]:
+def session_context(o, synced: str = "", update: str = "") -> tuple[str, list[str]]:
     """The orchestrator's session-start text, and the labels of any "always" rules it names without printing, to fit."""
     from . import org
     who = o.run("principal")
@@ -317,7 +318,7 @@ def session_context(o, synced: str = "") -> tuple[str, list[str]]:
     pick = {k: 0 for k in parts}
 
     def text() -> str:
-        return guide.rstrip("\n") + "\n" + how() + lost + "".join(parts[k][pick[k]] for k in ("shared", "threads", "queries", "holds"))
+        return guide.rstrip("\n") + "\n" + how() + lost + update + "".join(parts[k][pick[k]] for k in ("shared", "threads", "queries", "holds"))
 
     for k in ("holds", "queries", "threads", "shared"):
         while len(text()) > CONTEXT_LIMIT and pick[k] < len(parts[k]) - 1:
@@ -540,6 +541,11 @@ def main():
     w.add_argument("--persona")
     w.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="a setting passed to the suite, such as MIDWAY_WALK_APPS=crm")
     w.set_defaults(fn=lambda a: __import__("midway.journeys", fromlist=["walk"]).walk(a.environment, a.persona, dict(s.split("=", 1) for s in a.set)))
+
+    up = sub.add_parser("update", help="take the newer Midway the marketplace it was installed from offers, through "
+                        "`claude plugin update`; it loads on /reload-plugins or in a new session")
+    up.add_argument("--skip", action="store_true", help="do not offer the version waiting now again")
+    up.set_defaults(fn=lambda a: __import__("midway.updates", fromlist=["main"]).main(a.skip))
 
     ln = sub.add_parser("launcher", help="the stable `midway` connectors, jobs and your shell run; where it is and what it runs")
     ln.add_argument("--pin", metavar="CHECKOUT", help="run this Midway checkout instead of the installed plugin (for developing Midway)")
