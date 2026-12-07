@@ -1194,6 +1194,46 @@ class Midway(unittest.TestCase):
             self.assertIn("could not be read", out)
             self.assertIn(reminder, out, "the reminder never depends on the threads")
 
+    def test_a_retired_binding_is_never_used(self):
+        """Correcting a connector by adding a new binding and retiring the old one leaves only the new one in use."""
+        dump = 'sh -c "env | grep CONNECTOR_"'
+        self.add(f"""
+            id:tool-db a mw:Tool ; rdfs:label "Database" ; mw:provides mw:Observability ; mw:reachedBy id:binding-db-new , id:binding-db-old .
+            id:binding-db-new a mw:Binding ; rdfs:label "DB new" ; mw:mode "mcp" ; mw:mcpServer "db" ; mw:command '{dump}' ;
+                mw:env "CONNECTOR_HOST=live.example" .
+            id:binding-db-old a mw:Binding ; rdfs:label "DB old" ; mw:mode "mcp" ; mw:mcpServer "db" ; mw:command '{dump}' ;
+                mw:env "CONNECTOR_HOST=retired.example" , "CONNECTOR_OLD_ONLY=1" ; mw:retired true .
+            id:tool-gone a mw:Tool ; rdfs:label "Gone" ; mw:provides mw:Tracker ; mw:retired true ; mw:reachedBy id:binding-gone .
+            id:binding-gone a mw:Binding ; rdfs:label "Gone CLI" ; mw:mode "cli" ; mw:command "gonetool" .
+            id:binding-old-cli a mw:Binding ; rdfs:label "Old CLI" ; mw:mode "cli" ; mw:command "oldtool" ; mw:retired true .
+            id:binding-old-mcp a mw:Binding ; rdfs:label "Old MCP" ; mw:mode "mcp" ; mw:mcpServer "oldserver" ;
+                mw:baseUrl "https://old.example.com/mcp" ; mw:retired true .
+            id:binding-solo a mw:Binding ; rdfs:label "Solo" ; mw:mode "mcp" ; mw:mcpServer "solo" ; mw:command 'sh -c "echo solo"' .
+            id:binding-review-old a mw:Binding ; rdfs:label "Review old" ; mw:mode "api" ; mw:account "review-bot" ;
+                mw:tokenName "OLD_REVIEW_TOKEN" ; mw:retired true .
+            id:binding-review-new a mw:Binding ; rdfs:label "Review new" ; mw:mode "api" ; mw:account "review-bot" ;
+                mw:tokenName "NEW_REVIEW_TOKEN" .
+        """, graph="tools")
+        self.assertIn("solo", self.midway("mcp-run", "solo"), "a binding no tool reaches runs as before")
+        ran = self.midway("mcp-run", "db")
+        self.assertIn("CONNECTOR_HOST=live.example", ran)
+        self.assertNotIn("retired.example", ran)
+        self.assertNotIn("CONNECTOR_OLD_ONLY", ran)
+        code = ("from midway import tools, ontology; o = ontology.Ontology(); "
+                "print(sorted(r['server'] for r in o.select(tools.CONNECTORS))); "
+                "print(sorted(r['command'] for r in o.select(tools.PROGRAMS))); "
+                "from midway import merges; print(merges.token_for('review-bot'))")
+        done = subprocess.run(["uv", "run", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
+                               "python", "-c", code], capture_output=True, text=True, timeout=300,
+                              env={**self.env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib"),
+                                   "OLD_REVIEW_TOKEN": "old-value", "NEW_REVIEW_TOKEN": "new-value"})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        servers, programs, token = done.stdout.strip().splitlines()[-3:]
+        self.assertEqual(servers, "['db', 'solo']", "connect adds no retired connector")
+        self.assertEqual(token, "new-value", "a review account signs in with its live binding's token")
+        self.assertNotIn("oldtool", programs, "discover looks for no retired program")
+        self.assertNotIn("gonetool", programs, "nor one only a retired tool reaches")
+
     def test_the_framework_holds_nothing_of_one_install(self):
         """Midway takes only what every install needs: what is one principal's or organisation's is a fact in that install's
         ontology. A check cannot judge that, but it can catch what gives one away: a real email address or a home folder."""
@@ -1222,6 +1262,33 @@ class Midway(unittest.TestCase):
         takes = self.midway("record", "add", "-h")
         for mark in set(re.findall(r"--mark (\w+)", deliver)):
             self.assertIn(mark, takes)
+
+    def test_the_skills_carry_what_installs_kept_as_rules_of_their_own(self):
+        """Behaviour every install needs is said in the skills, so no install holds it as a rule of its own: what a refusal
+        means, a question that stands on its own, the checks before a production deploy and before an approval."""
+        root = MIDWAY.parents[1]
+        deliver = (root / "skills" / "deliver" / "SKILL.md").read_text()
+        for words in ("A call denied with no reason given is most often a permission setting",
+                      "is never written down as a standing rule",
+                      "Each question stands on its own",
+                      "Before asking for a sign-in, open the page",
+                      "a ticket's status follows the work",
+                      "becomes a ticket (Report) and a line to the principal",
+                      "the go-ahead has ended",
+                      "after every push, the first and each later one, in the same turn",
+                      "their silence is never green",
+                      "look for an incident that is open",
+                      "read what production runs now",
+                      "It lists only what waits on someone else or on a time not yet come"):
+            self.assertIn(words, deliver)
+        self.assertLess(deliver.index("look for an incident that is open"), deliver.index("## 6. Monitor"), "the incident check comes before the deploy")
+        review = (root / "skills" / "review" / "SKILL.md").read_text()
+        self.assertIn("Immediately before approving, read the change's open threads", review)
+        self.assertIn("is not a result", (root / "agents" / "pipeline-watcher.md").read_text())
+        self.assertIn("Never list processes with their full command lines or environment", (root / "skills" / "journeys" / "SKILL.md").read_text())
+        for text in (deliver, review):  # generic: a skill names no organisation, tool vendor or person
+            for name in ("GitLab", "Jira", "New Relic", "Bugbot", "LaunchDarkly"):
+                self.assertNotIn(name, text.replace("(GitLab or GitHub, whichever the ontology names for the code host", ""))
 
     def test_the_sessions_skill_says_what_a_relayed_approval_and_a_stall_are(self):
         """Home reads back an approval it passed on, tells a stalled session from a quiet one, and unarchives one it still needs."""
