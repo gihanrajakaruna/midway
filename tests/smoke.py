@@ -622,6 +622,199 @@ class Midway(unittest.TestCase):
     def test_a_broken_event_lets_the_call_through(self):
         self.assertEqual(self.midway("window-guard", stdin="not json").strip(), "")
 
+    # ----- the home guard: home answers the principal and sends work to its own sessions -----
+
+    def home_guard(self, tool: str = "Bash", session: str = "home-1", prompt: str = "prompt-1", event: str = "PreToolUse",
+                   **more) -> dict:
+        """What the home guard's hook answers for one event: its hookSpecificOutput, or {} when it says nothing."""
+        tool_input = more.pop("tool_input", {})
+        out = self.midway("home-guard", stdin=json.dumps({"hook_event_name": event, "session_id": session, "prompt_id": prompt,
+                                                          "tool_name": tool, "tool_input": tool_input, "cwd": "/srv/app", **more}))
+        return json.loads(out)["hookSpecificOutput"] if out.strip() else {}
+
+    def shell(self, command: str, **more) -> str:
+        return self.home_guard("Bash", tool_input={"command": command}, **more).get("additionalContext", "")
+
+    def make_home(self, calls: int = 2, session: str = "home-1"):
+        """Home marks itself with a command of its own, which the hook sees with the session's id."""
+        home = Path(self.env["MIDWAY_HOME"])
+        home.mkdir(parents=True, exist_ok=True)
+        (home / "settings.json").write_text(json.dumps({"home_guard": {"calls": calls}}))
+        self.assertEqual(self.shell("midway home mark", session=session), "")
+
+    def test_only_the_session_that_marked_itself_home_is_guarded(self):
+        for _ in range(4):  # no session is home yet: nothing is counted anywhere
+            self.assertEqual(self.shell("git -C /srv/app status"), "")
+        self.assertIn("No session is marked", self.midway("home", "status"))
+        self.assertIn("did not see", self.midway("home", "mark", ok=False))  # typed where no hook runs: it says so
+        self.make_home()
+        self.assertIn("home-1", self.midway("home", "mark"))
+        for _ in range(4):  # a working session and a subagent of home's are left alone
+            self.assertEqual(self.shell("git -C /srv/app status", session="work-1"), "")
+            self.assertEqual(self.shell("git -C /srv/app status", agent_id="agent-1", agent_type="midway:explorer"), "")
+        self.assertEqual(self.home_guard("Edit", session="work-1", tool_input={"file_path": "/srv/app/main.py"}), {})
+        self.shell("/opt/midway/bin/midway restart running", session="home-2")  # after a clear home is a new session: its first
+        self.assertIn("home-2", self.midway("home", "status"))                  # command marks it again
+        self.shell('midway memory log "Check-in: all quiet next 14:30"', session="home-3")  # and so does a check-in
+        self.assertIn("home-3", self.midway("home", "status"))
+        for other in ('grep -rn "midway home mark" skills', "echo midway restart running", 'midway memory log "Watchdog woke the home session"',
+                      "git commit -m 'midway home mark is new'", "midway home status"):
+            self.shell(other, session="work-2")  # naming a command is not running it, and other log lines are not check-ins
+        self.assertIn("home-3", self.midway("home", "status"))
+        self.midway("home", "unmark")
+        self.assertIn("No session is marked", self.midway("home", "status"))
+
+    def test_work_in_home_is_flagged_past_its_allowance_and_never_refused(self):
+        self.make_home(calls=2)
+        self.assertEqual(self.shell("git -C /srv/app log --oneline -5"), "")
+        self.assertEqual(self.home_guard("Read", tool_input={"file_path": "/srv/app/main.py"}), {})  # two look-ups pass
+        said = self.home_guard("Grep", tool_input={"pattern": "timeout", "path": "/srv/app"})
+        self.assertNotIn("permissionDecision", said, "the guard only ever tells home; it refuses nothing")
+        self.assertEqual(said["hookEventName"], "PreToolUse")
+        for words in ("home session", "3 calls", "read 2", "shell 1", "answer them now", "start a session", "do this one here"):
+            self.assertIn(words, said["additionalContext"])
+        self.assertEqual(self.shell("python3 build.py"), "")  # it does not repeat at every call
+        self.assertEqual(self.shell("python3 build.py"), "")
+        self.assertIn("6 calls", self.shell("python3 build.py"))  # but it comes back while the work goes on
+        self.assertIn("this turn: 6", self.midway("home", "status"))
+        self.assertEqual(self.shell("git status", prompt="prompt-2"), "")  # the next prompt is a new turn, counted afresh
+        log = "\n".join(self.midway("memory", "recent").splitlines())
+        self.assertIn("Home guard: home made 6 calls of work in one turn (read 2, shell 4)", log)  # and the last one is logged
+        self.midway("prompt-hook", stdin=json.dumps({"session_id": "home-1", "prompt": "And another thing"}))
+        self.assertIn("this turn: 0", self.midway("home", "status"))  # a prompt starts a turn too
+
+    def test_an_edit_outside_homes_own_folders_is_flagged_at_once(self):
+        self.make_home(calls=5)
+        home = Path(self.env["MIDWAY_HOME"])
+        for own in (home / "restart" / "handover.md", Path(tempfile.gettempdir()) / "draft.html"):  # its hand-over, a draft
+            self.assertEqual(self.home_guard("Write", tool_input={"file_path": str(own)}), {})
+        self.assertEqual(self.home_guard("Read", tool_input={"file_path": str(home / "records" / "fix-export.md")}), {})
+        self.assertEqual(self.home_guard("Write", scratchpad_dir="/var/scratch/s1", tool_input={"file_path": "/var/scratch/s1/a.md"}), {})
+        said = self.home_guard("Edit", tool_input={"file_path": "/srv/app/main.py"}).get("additionalContext", "")
+        self.assertIn("edit 1", said)
+        self.assertIn("1 call ", said)
+        self.assertEqual(self.home_guard("Edit", tool_input={"file_path": "/srv/app/main.py"}), {})  # said once, then by count
+
+    def test_homes_own_tools_are_never_counted(self):
+        self.add("""
+            id:tool-tracker a mw:Tool ; rdfs:label "Tracker" ; mw:provides mw:Tracker ; mw:reachedBy id:binding-tracker-mcp .
+            id:binding-tracker-mcp a mw:Binding ; rdfs:label "Tracker MCP" ; mw:mode "mcp" ; mw:mcpServer "tracker" .
+        """, graph="tools")
+        self.midway("context")  # session start notes the connectors of the organisation's systems
+        self.make_home(calls=1)
+        own = ['midway know run rules-for text=model | head -5', '/opt/midway/bin/midway memory log "Check-in: fine; next 14:30 | none"',
+               "midway record show fix-export --marks && midway memory threads", 'MIDWAY_HOME=/x midway record add fix-export monitor - <<\'EOF\'\nIt\'s done; ran git push | tee\nEOF',
+               "midway change close CHG-1 --as Completed", "date +%H:%M", "sleep 30"]
+        for _ in range(2):
+            for command in own:
+                self.assertEqual(self.shell(command), "", command)
+            for tool in ("mcp__app_sessions__start_session", "mcp__app_sessions__list_sessions", "mcp__app_sessions__archive_session",
+                         "mcp__scheduler__update_scheduled_task", "mcp__app_turn__anything", "Skill", "ToolSearch", "SendMessage"):
+                self.assertEqual(self.home_guard(tool), {}, tool)
+        self.assertIn("this turn: 0", self.midway("home", "status"))
+        self.assertEqual(self.home_guard("mcp__tracker__get_issue"), {})  # one look-up in a system the ontology names
+        self.assertIn("system 2", self.home_guard("mcp__plugin_suite_tracker__add_comment").get("additionalContext", ""))
+        for work in ("midway deploy group/app 42 --change CHG-1", "midway know run tools && git -C /srv/app push", "cat /srv/app/main.py"):
+            self.midway("prompt-hook", stdin=json.dumps({"session_id": "home-1", "prompt": "next"}))
+            self.assertEqual(self.shell(work), "")
+            self.assertIn("this turn: 1", self.midway("home", "status"), work)
+        self.midway("prompt-hook", stdin=json.dumps({"session_id": "home-1", "prompt": "next"}))
+        self.assertEqual(self.home_guard("Agent", tool_input={"subagent_type": "midway:production-monitor"}), {})  # the monitor
+        self.assertIn("agent 2", self.home_guard("Agent", tool_input={"subagent_type": "general-purpose"})["additionalContext"])
+
+    def test_every_prompt_in_home_carries_the_reminder_to_answer_first(self):
+        prompt = lambda session, text="Where is the export fix up to?": self.midway(  # noqa: E731
+            "prompt-hook", stdin=json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": session, "prompt": text, "cwd": "/srv/app"}))
+        self.assertEqual(prompt("home-1").strip(), "")  # no home yet
+        self.make_home()
+        said = json.loads(prompt("home-1"))["hookSpecificOutput"]
+        self.assertEqual(said["hookEventName"], "UserPromptSubmit")
+        for words in ("before any tool call", "what you already hold", "its own session", "do none of it here", "sessions skill"):
+            self.assertIn(words, said["additionalContext"])
+        self.assertLess(len(said["additionalContext"]), 900, "it rides on every prompt, so it stays short")
+        self.assertEqual(prompt("work-1").strip(), "")
+        self.midway("memory", "open", "--title", "Fix the export", "--session", "local_0123-abcd")
+        self.midway("memory", "close", "t-001")
+        self.assertIn("1 finished session is still listed", json.loads(prompt("home-1"))["hookSpecificOutput"]["additionalContext"])
+        prompt("work-1", "/tracker:run TICKET-1")  # a plugin command the principal types still opens its thread
+        self.assertIn("/tracker:run TICKET-1", self.midway("memory", "threads"))
+        self.assertEqual(self.midway("prompt-hook", stdin="not json").strip(), "")
+
+    def test_finished_sessions_are_counted_until_they_are_archived(self):
+        archive = lambda session, answer: self.home_guard(  # noqa: E731
+            "mcp__app_sessions__archive_session", event="PostToolUse", tool_input={"session_id": session}, tool_response=answer)
+        self.midway("memory", "open", "--title", "Fix the export", "--session", "local_0123-abcd")
+        self.midway("memory", "open", "--title", "Raise a ticket", "--session", "local_4567-efab")
+        self.midway("memory", "open", "--title", "A question answered at home")
+        self.midway("memory", "open", "--title", "A command the principal typed", "--session", "cli:9f")
+        self.assertEqual(self.midway("memory", "log", "Check-in: two working next 14:30").count("\n"), 1)  # nothing to say yet
+        closed = self.midway("memory", "close", "t-001", "--note", "merged and released")
+        self.assertIn("archive local_0123-abcd in this turn", closed)
+        self.assertNotIn("archive", self.midway("memory", "close", "t-003"))
+        self.assertNotIn("archive", self.midway("memory", "close", "t-004"))  # the principal's own conversation stays
+        archive("local_4567-efab", "Archived.")  # archived when it reported done, while its thread stays open for monitoring
+        self.assertNotIn("archive", self.midway("memory", "close", "t-002"))
+        said = self.midway("memory", "log", "Check-in: one finished next 15:00")
+        self.assertIn("Finished and still listed (1): local_0123-abcd (t-001 Fix the export)", said)
+        archive("local_0123-abcd", [{"type": "text", "text": "Session is still working and was not archived."}])
+        self.assertIn("local_0123-abcd", self.midway("home", "status"))  # a call that archived nothing settles nothing
+        self.assertEqual(self.home_guard("mcp__app_sessions__archive_session", tool_input={"session_id": "local_0123-abcd"}), {})
+        self.assertIn("local_0123-abcd", self.midway("home", "status"))  # nor does a call that has not run yet
+        archive("local_0123-abcd", {"content": [{"type": "text", "text": "Archived 1 session."}]})
+        self.assertNotIn("still listed", self.midway("memory", "log", "Check-in: all archived next 15:30"))
+        self.midway("memory", "open", "--title", "Review the change", "--session", "local_89ab-cdef")
+        self.midway("memory", "close", "t-005")
+        self.assertIn("local_89ab-cdef", self.midway("home", "status"))
+        self.midway("home", "archived", "local_89ab-cdef")  # one the principal archived themselves is settled by hand
+        self.assertNotIn("local_89ab-cdef", self.midway("home", "status"))
+
+    def test_a_check_in_says_what_home_did_itself_since_the_last_one(self):
+        self.make_home(calls=1)
+        self.midway("memory", "log", "Check-in: started next 14:00")
+        for _ in range(3):
+            self.shell("git -C /srv/app pull")
+        self.shell("git status", prompt="prompt-2")  # the turn that did the work has ended
+        said = self.midway("memory", "log", "Check-in: looked next 14:30")
+        self.assertIn("Since the last check-in home did work itself in 1 turn", said)
+        self.assertIn("3 calls of work", said)
+        self.assertNotIn("did work itself", self.midway("memory", "log", "Check-in: quiet next 15:00"))  # said once
+        self.assertNotIn("did work itself", self.midway("memory", "log", "A note that is no check-in"))
+
+    def test_a_broken_event_never_stops_home(self):
+        self.make_home(calls=1)
+        for broken in ("not json", "[]", "{}", json.dumps({"hook_event_name": "PreToolUse", "session_id": "home-1", "tool_name": "Bash"}),
+                       json.dumps({"hook_event_name": "PreToolUse", "session_id": "home-1", "tool_name": "Bash",
+                                   "tool_input": {"command": "echo 'unbalanced"}})):
+            self.midway("home-guard", stdin=broken)
+        (Path(self.env["MIDWAY_HOME"]) / "cache" / "home-turn.json").write_text("{broken")
+        self.midway("home-guard", stdin=json.dumps({"hook_event_name": "PreToolUse", "session_id": "home-1", "tool_name": "Bash",
+                                                    "tool_input": {"command": "git status"}}))
+        (Path(self.env["MIDWAY_HOME"]) / "settings.json").write_text(json.dumps({"home_guard": {"off": True}}))
+        for _ in range(3):
+            self.assertEqual(self.shell("git -C /srv/app pull"), "")  # an install can turn the guard off
+
+    def test_the_guide_and_the_skill_say_what_home_does_and_the_hooks_are_wired(self):
+        root = MIDWAY.parents[1]
+        guide, skill = (root / "context" / "guide.md").read_text(), (root / "skills" / "sessions" / "SKILL.md").read_text()
+        home = skill.split("## Home (desktop app)")[1].split("\n## ")[0]
+        for words in ("before any tool call", "as many"):  # the guide is short: the skill carries the rest
+            self.assertIn(words, guide)
+        for words in ("before any tool call", "mid-turn", "quick things", "do it here", "in parallel", "`midway home mark`",
+                      "strongest model", "highest effort", "never refuses"):
+            self.assertIn(words, home, f"the sessions skill's Home section says: {words}")
+        self.assertIn("Finished and still listed", skill.split("## Checking in")[1].split("\n## ")[0])
+        used = {word for text in (p.read_text() for p in (root / "skills").glob("*/*.md")) for word in re.findall(r"midway home (\w+)", text)}
+        takes = self.midway("home", "-h")
+        self.assertTrue(used and all(word in takes for word in used), used)
+        hooks = json.loads((root / "hooks" / "hooks.json").read_text())["hooks"]
+        before = [h for entry in hooks["PreToolUse"] if not entry.get("matcher") for h in entry["hooks"]]
+        self.assertTrue(any(h["command"].endswith("home-guard") for h in before), "the home guard sees every tool call")
+        after = [entry["matcher"] for entry in hooks["PostToolUse"] if any(h["command"].endswith("home-guard") for h in entry["hooks"])]
+        self.assertEqual(len(after), 1)
+        self.assertTrue(re.search(after[0], "mcp__app_sessions__archive_session") and not re.fullmatch(r"[\w ,|-]*", after[0]),
+                        "a matcher of plain letters is an exact tool name, which no connector's tool has")
+        self.assertFalse(re.search(after[0], "mcp__app_sessions__unarchive_session"))
+
     # ----- the plugin's own folder holds nothing of an install's -----
 
     def test_the_diagram_is_written_to_the_midway_home_only(self):

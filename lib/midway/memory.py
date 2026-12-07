@@ -71,6 +71,8 @@ def update(thread_id: str, **fields: str | None) -> dict:
         if thread["id"] == thread_id:
             changes = {k: v for k, v in fields.items() if v}
             thread.update(changes, updated=now().isoformat(timespec="minutes"))
+            if changes.get("state") == CLOSED and str(thread.get("session", "")).startswith("local_") and thread.get("archive") != "done":
+                thread["archive"] = "due"  # its session is finished and still listed, until the app archives it
             _save(items)
             if changes.get("state") == CLOSED:
                 log(f"Closed: {changes.get('note') or thread['title']}", thread_id)
@@ -78,6 +80,23 @@ def update(thread_id: str, **fields: str | None) -> dict:
                 log("Updated: " + "; ".join(f"{k} {v}" for k, v in changes.items()), thread_id)
             return thread
     raise SystemExit(f"No thread {thread_id}.")
+
+
+def due() -> list[dict]:
+    """Closed threads whose session is finished and, as far as Midway has seen, still listed in the app."""
+    return [t for t in threads() if t.get("archive") == "due" and t.get("session")]
+
+
+def settle(sessions: set[str]) -> list[str]:
+    """These sessions are archived: their threads, open or closed, no longer wait on it. Gives the sessions found."""
+    items = threads()
+    found = [t for t in items if t.get("session") in sessions and t.get("archive") != "done"]
+    for thread in found:
+        thread["archive"] = "done"
+    if found:
+        _save(items)
+        log("Archived: " + ", ".join(f"{t['session']} ({t['id']})" for t in found))
+    return [t["session"] for t in found]
 
 
 def recent(hours: float = 24) -> list[str]:
