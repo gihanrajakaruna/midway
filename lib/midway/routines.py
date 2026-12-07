@@ -236,8 +236,9 @@ def problems(o=None) -> list[dict]:
 
 
 def jobs_unchosen() -> bool:
-    """Whether the refresh jobs are off only because setup left them so, never because the principal said: an install set
-    up before Midway asked is offered them once, and `midway routines install --jobs <where>` records the answer."""
+    """Whether the refresh jobs are off with no recorded answer to where they run: an install set up before Midway recorded
+    the answer (which may have been the principal's "Not yet") is asked once, and `midway routines install --jobs <where>`
+    records it."""
     j = settings()["jobs"]
     return j.get("run", "local") == "off" and not j.get("chosen")
 
@@ -257,23 +258,26 @@ def session_note(o) -> str:
         f" and {len(wrong) - 15} more, which `midway routines` lists" if len(wrong) > 15 else "")
     out = "\n\n## Routines\n"
     if wrong:
-        out += f"{len(wrong)} scheduled routine{'s' if len(wrong) != 1 else ''} this install depends on: {named}. "
-    out += ("Until they are in place this install does not wake or refresh by itself. Do not wait to be asked: in your first "
-            "reply, tell the principal in a line or two what you will set up and ask once (where their rules already let you "
-            "set up routines, do it and report instead); on a yes, set up all of it (sessions skill, Routines).")
+        out += (f"{len(wrong)} scheduled routine{'s' if len(wrong) != 1 else ''} this install depends on: {named}. Until they "
+                "are in place this install does not wake or refresh by itself. ")
+    out += ("Do not wait to be asked: in your first reply (after `midway restart running`, when a restart message brought "
+            "you back), tell the principal in a line or two what you will set up and ask once (where their rules already let "
+            "you set up routines, do it and report instead); on a yes, set up all of it (sessions skill, Routines).")
     if any(r["kind"] == "job" for r in wrong):
         out += " Refresh jobs: `midway routines install`."
     if ask:
-        out += (" The refresh jobs are off because setup left them so, not because the principal chose: ask in the same "
-                "question; yes is `midway routines install --jobs local`, no is `--jobs off`, and either is not asked again.")
+        out += (" The refresh jobs are off, and this install has no recorded answer to where they run: ask in the same "
+                "question, even where rules let you set up routines, and never turn them on without the principal's yes; yes "
+                "is `midway routines install --jobs local`, no is `--jobs off`, and either is not asked again.")
     if desk and os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "claude-desktop":
-        out += (" Desktop tasks: only the orchestrator's home session makes them, from `midway routines show <id>`; with no home "
-                "session yet, offer in the same question to make this one home. The app asks its own approval for each task it "
-                "changes: say so when you ask.")
+        out += (" Desktop tasks: only the orchestrator's home session makes them, from `midway routines show <id>`. In any other "
+                "desktop session, send home one message naming them, so home offers them now rather than at its next start, "
+                "and tell the principal in a line; with no home session yet, offer in the same question to make this one "
+                "home. The app asks its own approval for each task it changes: say so when you ask.")
     elif desk:
         out += (" Desktop tasks: this is not a Claude desktop app session, so say that the orchestrator's home session in the "
                 "app sets them up when it next starts.")
-    return out + " A briefed session leaves all of this to home and does its brief.\n"
+    return out + " A briefed session adds one line about this to its report and does its brief.\n"
 
 
 def table(found: list[dict]):
