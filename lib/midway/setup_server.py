@@ -497,8 +497,9 @@ def tts(b) -> bytes:
 
 
 def finish(b):
-    """The end of setup: check every fact, put the refresh jobs where they were asked to run, and record that it is done."""
-    from . import jobs
+    """The end of setup: check every fact, put the refresh jobs where they were asked to run, name the routines only the
+    desktop app's home session can make, and record that it is done."""
+    from . import jobs, routines
     run = b.get("run") if b.get("run") in ("local", "cloud", "off") else "off"
     with lock:
         ok, report = onto.validate()
@@ -510,8 +511,11 @@ def finish(b):
         lines = jobs.install()
     else:
         jobs.uninstall()
-    save_settings({"setup": {"completed": org.now(), "jobs": lines}})
-    return {"ok": True, "jobs": lines}
+    with lock:
+        desk = [r["id"] for r in routines.problems(onto) if r["kind"] == "desktop"]
+    done = {"completed": org.now(), "jobs": lines, "routines": desk, "desktop": routines.desktop()}
+    save_settings({"setup": done})
+    return {"ok": True, **done}
 
 
 def close(_):

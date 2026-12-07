@@ -54,6 +54,12 @@ def unattended_git() -> dict[str, str]:
             "GIT_CONFIG_VALUE_1": f"!{cli} auth git-credential"}
 
 
+def turned_off() -> set[str]:
+    """The jobs this install runs some other way or not at all: settings.json `"jobs": {"off": ["wiki"]}`."""
+    off = settings()["jobs"].get("off")
+    return {str(name) for name in off} if isinstance(off, list) else set()
+
+
 def shared(job: str) -> bool:
     """A job whose graph is the organisation's shared knowledge runs once, centrally, not on every install."""
     from . import org
@@ -105,7 +111,9 @@ def install() -> list[str]:
     logs, done = HOME / "jobs", []
     logs.mkdir(parents=True, exist_ok=True)
     for name, j in JOBS.items():
-        if shared(name):
+        if name in turned_off():
+            done.append(f"{name}: off on this install (settings.json jobs.off), so not scheduled")
+        elif shared(name):
             done.append(f"{name}: refreshed by the maintainer's install, as shared knowledge")
         elif not schedule:
             done.append(f"{name}: not scheduled, as Midway schedules jobs on macOS and Linux only. Run `midway jobs run {name}` yourself.")

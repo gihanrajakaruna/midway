@@ -36,7 +36,10 @@ class Midway(unittest.TestCase):
         home = Path(self.tmp.name) / "home"
         self.env = {**os.environ, "MIDWAY_HOME": str(home), "MIDWAY_ORG": str(home / "org"),
                     "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",
-                    "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com"}
+                    "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com",
+                    # no desktop app and no scheduled tasks, unless a test makes them: never this machine's own
+                    "CLAUDE_CONFIG_DIR": str(Path(self.tmp.name) / "claude")}
+        self.env.pop("CLAUDE_CODE_ENTRYPOINT", None)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -885,6 +888,151 @@ class Midway(unittest.TestCase):
             out = self.midway("compact-hook", "after", stdin="{}")  # a broken file never fails the session
             self.assertIn("could not be read", out)
             self.assertIn(reminder, out, "the reminder never depends on the threads")
+
+    # ----- routines: what an install keeps on a schedule -----
+
+    def scheduler(self, desktop: bool = True) -> Path:
+        """This machine's schedulers stood in for: a home folder of the test's own, launchctl and systemctl that note what
+        they load, and the desktop app's scheduled-task folder. uv keeps its own folders, so nothing is fetched again."""
+        home, bin_ = Path(self.tmp.name) / "user", Path(self.tmp.name) / "fakebin"
+        home.mkdir()
+        bin_.mkdir()
+        for tool in ("cache", "python"):
+            found = subprocess.run(["uv", tool, "dir"], capture_output=True, text=True).stdout.strip()
+            if found:
+                self.env["UV_CACHE_DIR" if tool == "cache" else "UV_PYTHON_INSTALL_DIR"] = found
+        (bin_ / "launchctl").write_text(
+            '#!/bin/sh\nstate="$MIDWAY_HOME/loaded"\ntouch "$state"\ncase "$1" in\n'
+            '  list) echo "PID Status Label"; sed "s/^/- 0 /" "$state";;\n'
+            '  bootstrap) basename "$3" .plist >> "$state";;\n'
+            '  bootout) grep -vx "${2##*/}" "$state" > "$state.new"; mv "$state.new" "$state"; exit 3;;\nesac\n')
+        (bin_ / "systemctl").write_text(
+            '#!/bin/sh\nstate="$MIDWAY_HOME/loaded"\ntouch "$state"\nshift\ncase "$1" in\n'
+            '  enable) echo "$3" >> "$state";;\n'
+            '  disable) grep -vx "$3" "$state" > "$state.new"; mv "$state.new" "$state";;\n'
+            '  is-enabled) shift; for u in "$@"; do grep -qx "$u" "$state" && echo enabled || echo disabled; done;;\nesac\n')
+        for tool in ("launchctl", "systemctl"):
+            (bin_ / tool).chmod(0o755)
+        self.env.update(HOME=str(home), PATH=f"{bin_}:{self.env['PATH']}")
+        tasks = Path(self.env["CLAUDE_CONFIG_DIR"]) / "scheduled-tasks"
+        if desktop:
+            tasks.mkdir(parents=True)
+        return tasks
+
+    def task(self, tasks: Path, task_id: str, prompt: str):
+        """A desktop scheduled task as the app keeps it: SKILL.md, its front matter, then the prompt."""
+        (tasks / task_id).mkdir(parents=True, exist_ok=True)
+        (tasks / task_id / "SKILL.md").write_text(f"---\nname: {task_id}\ndescription: d\n---\n\n{prompt}\n")
+
+    def states(self) -> dict[str, str]:
+        return {r["id"]: r["state"] for r in self.rows("routines")}
+
+    JOBS = ("wiki", "application", "code", "people", "journeys")
+
+    def test_a_new_install_lists_every_routine_it_needs_and_says_each_is_missing(self):
+        self.scheduler()
+        self.add(INSTALL, graph="install")
+        self.assertEqual(self.states(), {"alex-checkin-watchdog": "missing", "alex-restart": "missing",
+                                         **{f"job-{j}": "missing" for j in self.JOBS}})
+        self.assertIn("missing", self.midway("routines", "--check", ok=False))
+        shown = self.midway("routines", "show", "alex-checkin-watchdog")
+        self.assertIn("Alex check-in watchdog", shown)
+        self.assertIn(self.midway("watchdog", "task").strip(), shown, "the exact prompt to create it with")
+        self.assertIn("restart task --home", self.midway("routines", "show", "alex-restart"),
+                      "with no task yet, the restart prompt needs home's id")
+
+    def test_without_the_desktop_app_only_the_jobs_are_expected(self):
+        self.scheduler(desktop=False)
+        self.add(INSTALL, graph="install")
+        states = self.states()
+        self.assertEqual(states["alex-checkin-watchdog"], "no desktop app")
+        self.assertEqual(states["job-code"], "missing")
+        self.assertNotIn("alex-checkin-watchdog", self.midway("context"))
+        self.env["CLAUDE_CODE_ENTRYPOINT"] = "claude-desktop"  # a desktop session, before any task is made
+        self.assertEqual(self.states()["alex-checkin-watchdog"], "missing")
+
+    def test_a_task_whose_prompt_is_not_the_current_one_is_stale(self):
+        tasks = self.scheduler()
+        self.add(INSTALL, graph="install")
+        self.task(tasks, "alex-checkin-watchdog", self.midway("watchdog", "task"))
+        self.task(tasks, "alex-restart", self.midway("restart", "task", "--home", "local_0123-abcd"))
+        states = self.states()
+        self.assertEqual([states["alex-checkin-watchdog"], states["alex-restart"]], ["present", "present"])
+        self.assertIn("SendMessage to local_0123-abcd", self.midway("routines", "show", "alex-restart"),
+                      "the restart prompt is filled with the home its task already names")
+        self.task(tasks, "alex-checkin-watchdog", "Run an older check and message home.")
+        self.task(tasks, "alex-restart", self.midway("restart", "task", "--home", "local_0123-abcd").replace("five", "three"))
+        states = self.states()
+        self.assertEqual([states["alex-checkin-watchdog"], states["alex-restart"]], ["stale", "stale"])
+
+    def test_routines_install_schedules_the_jobs_and_leaves_one_turned_off(self):
+        self.scheduler()
+        self.add(INSTALL, graph="install")
+        settings = Path(self.env["MIDWAY_HOME"]) / "settings.json"
+        settings.write_text(json.dumps({"jobs": {"run": "local", "off": ["wiki"]}}))
+        out = self.midway("routines", "install")
+        self.assertIn("alex-checkin-watchdog", out, "what only the desktop app can make is named, not skipped in silence")
+        states = self.states()
+        self.assertEqual(states["job-wiki"], "off")
+        self.assertEqual({states[f"job-{j}"] for j in self.JOBS if j != "wiki"}, {"present"})
+        loaded = (Path(self.env["MIDWAY_HOME"]) / "loaded").read_text().split()
+        self.assertNotIn("dev.midway.wiki", loaded)
+        self.assertNotIn("midway-wiki.timer", loaded)
+        settings.write_text(json.dumps({"jobs": {"run": "off"}}))
+        self.assertEqual({self.states()[f"job-{j}"] for j in self.JOBS}, {"off"})
+
+    def test_session_start_names_what_is_missing_and_is_quiet_when_all_is_there(self):
+        tasks = self.scheduler()
+        self.add(INSTALL, graph="install")
+        rules = "".join(f'id:convention-c{i} a mw:Convention ; rdfs:label "C{i}" ; mw:appliesTo id:person-sam-taylor ; '
+                        f'mw:appliesAt "always" ; mw:statement "{"Do this carefully. " * 20}" ; mw:evidence "e" .\n' for i in range(12))
+        self.add(rules, graph="principal")
+        out = self.midway("context")
+        self.assertLessEqual(len(out), 9500 + 1)
+        for named in ("## Routines", "alex-checkin-watchdog", "alex-restart", "job-code", "midway routines"):
+            self.assertIn(named, out)
+        self.midway("routines", "install")
+        self.task(tasks, "alex-checkin-watchdog", self.midway("watchdog", "task"))
+        self.task(tasks, "alex-restart", self.midway("restart", "task", "--home", "local_0123-abcd"))
+        quiet = self.midway("context")
+        self.assertNotIn("## Routines", quiet)
+        self.assertEqual(self.midway("routines", "--check").count("present"), 7)
+
+    def test_setup_names_the_routines_left_for_home(self):
+        self.scheduler()
+        self.add(INSTALL, graph="install")
+        code = ("from midway import setup_server as s, ontology; s.onto = ontology.Ontology(); "
+                "import json; print(json.dumps(s.finish({'run': 'off'})))")
+        done = subprocess.run(["uv", "run", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
+                               "python", "-c", code], capture_output=True, text=True, timeout=300,
+                              env={**self.env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib")})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        finished = json.loads(done.stdout.strip().splitlines()[-1])
+        self.assertEqual(finished["routines"], ["alex-checkin-watchdog", "alex-restart"])
+        self.assertTrue(finished["desktop"])
+        saved = json.loads((Path(self.env["MIDWAY_HOME"]) / "settings.json").read_text())["setup"]
+        self.assertEqual(saved["routines"], finished["routines"])
+
+    def test_an_installs_own_routines_come_from_its_ontology(self):
+        tasks = self.scheduler()
+        self.add(INSTALL, graph="install")
+        routine = ('id:routine-{n} a mw:Routine ; rdfs:label "Morning check {n}" ; mw:taskId "morning-check-{n}" ; '
+                   'mw:schedule "0 8 * * 1-5" ; mw:prompt "Read yesterday\'s errors and report them." .')
+        self.add(routine.format(n="mine"), graph="principal")
+        self.add(routine.format(n="team"), graph="routines")
+        states = self.states()
+        self.assertEqual(states["morning-check-mine"], "missing")
+        self.assertEqual(states["morning-check-team"], "maintainer's install", "a business routine runs once, centrally")
+        self.assertIn("0 8 * * 1-5", self.midway("routines", "show", "morning-check-mine"))
+        self.task(tasks, "morning-check-mine", "Read yesterday's errors and report them.")
+        self.assertEqual(self.states()["morning-check-mine"], "present")
+        settings = Path(self.env["MIDWAY_HOME"]) / "settings.json"
+        settings.write_text(json.dumps({"org": {"maintainer": True}}))
+        self.assertEqual(self.states()["morning-check-team"], "missing")
+        self.assertIn("morning-check-team", self.midway("context"))
+        self.add('id:routine-x a mw:Routine ; rdfs:label "X" ; mw:taskId "x" .', graph="principal", ok=False)
+        self.add('id:routine-y a mw:Routine ; rdfs:label "Y" ; mw:taskId "y" ; mw:prompt "p" ; mw:schedule "daily" .',
+                 graph="principal", ok=False)
 
     def test_the_framework_holds_nothing_of_one_install(self):
         """Midway takes only what every install needs: what is one principal's or organisation's is a fact in that install's

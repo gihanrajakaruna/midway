@@ -313,11 +313,13 @@ def session_context(o, synced: str = "") -> tuple[str, list[str]]:
 
     # The whole must fit CONTEXT_LIMIT, so the least needed parts shorten or drop first. If it still does not fit, the
     # longest "always" rules are named instead of printed, never cut off, and `midway know add` warns when that starts.
+    from . import routines  # a routine that is missing is named in full: the parts below shorten first
+    missing = routines.session_note(o)
     parts = {"shared": shared, "threads": threads, "queries": queries, "holds": holds}
     pick = {k: 0 for k in parts}
 
     def text() -> str:
-        return guide.rstrip("\n") + "\n" + how() + lost + "".join(parts[k][pick[k]] for k in ("shared", "threads", "queries", "holds"))
+        return guide.rstrip("\n") + "\n" + how() + lost + missing + "".join(parts[k][pick[k]] for k in ("shared", "threads", "queries", "holds"))
 
     for k in ("holds", "queries", "threads", "shared"):
         while len(text()) > CONTEXT_LIMIT and pick[k] < len(parts[k]) - 1:
@@ -527,6 +529,15 @@ def main():
     j.add_argument("action", choices=["list", "install", "run"])
     j.add_argument("job", nargs="?")
     j.set_defaults(fn=lambda a: __import__("midway.jobs", fromlist=["main"]).main(a.action, a.job))
+
+    rt = sub.add_parser("routines", help="the scheduled routines this install depends on (the check-in watchdog, the restart "
+                        "task, the refresh jobs, and its own from the ontology): which exist, and which are missing or stale")
+    rt.add_argument("routines", nargs="?", choices=["list", "show", "install"], default="list",
+                    help="list (the default); show <id>: its title, schedule and exact prompt; install: schedule the refresh "
+                         "jobs, the routines the command line can make")
+    rt.add_argument("id", nargs="?")
+    rt.add_argument("--check", action="store_true", help="fail when any routine is missing or stale")
+    rt.set_defaults(fn=lambda a: __import__("midway.routines", fromlist=["main"]).main(a))
 
     r = sub.add_parser("journeys", help="run journeys as each persona")
     r.add_argument("--environment", default="test")

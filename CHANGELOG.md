@@ -2,6 +2,13 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## Unreleased
+
+- A new install sets up its own routines instead of leaving them to memory. `midway routines` is the one list of the scheduled routines an install depends on: the check-in watchdog and the restart task (desktop app scheduled tasks named after the orchestrator), each refresh job, and the install's own routines, declared in the ontology as `mw:Routine` facts with `mw:taskId`, `mw:schedule` (cron) and `mw:prompt` (a personal one is this install's own; one in a business graph is kept by the maintainer's install). Each is present, missing, stale (its saved prompt is not the one Midway prints now) or off. `midway routines show <id>` prints one's title, schedule and exact prompt, `midway routines install` schedules the refresh jobs, and `--check` fails while any is missing or stale.
+- Session start names every routine that is missing or stale, in full, before anything else that may shorten; with all in place it adds nothing. The sessions skill has home create or update the desktop tasks at once with the scheduled-task tools and read them back, instead of setting the watchdog up "once, when home is first made"; the restart task is made beforehand, so a clear only arms it.
+- Setup's last step names the routines left for the home session to make.
+- settings.json `"jobs": {"off": ["<job>"]}` keeps a job off this machine's schedule, for one the install runs some other way.
+
 ## 0.6.0
 
 - Neither home nor a working session clears its context for size (check-ins no longer tell a session at 60 per cent to write a hand-over and clear itself): Claude Code compacts it when it fills, at the size the principal sets. A PreCompact hook (`midway compact-hook before`) tells the summary to keep what a hand-over would (the principal's unfinished orders and approvals in their exact words, every head, gate and check in play, the sessions waiting and the next step), and a SessionStart hook for a compaction (`midway compact-hook after`) names the sessions working on open threads and reminds home to keep its check-in loop. Home clears only to load a new version of the plugin or of Midway, which a compaction does not load.

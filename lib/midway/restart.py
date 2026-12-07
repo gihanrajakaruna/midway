@@ -185,11 +185,11 @@ def followed_sessions() -> str:
     return "\n".join(lines)
 
 
-def task(kind: str, home: str = "") -> str:
+def task(kind: str, home: str = "", o=None) -> str:
     """The prompt of the restart or watchdog task, filled in for this install."""
     from .launcher import command
     from .ontology import Ontology
-    who = (Ontology().run("principal") or [{}])[0]
+    who = ((o or Ontology()).run("principal") or [{}])[0]
     text = (ROOT / "templates" / f"{kind}-task.md").read_text()
     return text.format(orchestrator=who.get("orchestratorName") or "the orchestrator",
                        principal=who.get("callName") or who.get("principalName") or "the principal",
