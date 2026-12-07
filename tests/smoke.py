@@ -900,20 +900,29 @@ class Midway(unittest.TestCase):
             id:binding-old-cli a mw:Binding ; rdfs:label "Old CLI" ; mw:mode "cli" ; mw:command "oldtool" ; mw:retired true .
             id:binding-old-mcp a mw:Binding ; rdfs:label "Old MCP" ; mw:mode "mcp" ; mw:mcpServer "oldserver" ;
                 mw:baseUrl "https://old.example.com/mcp" ; mw:retired true .
+            id:binding-solo a mw:Binding ; rdfs:label "Solo" ; mw:mode "mcp" ; mw:mcpServer "solo" ; mw:command 'sh -c "echo solo"' .
+            id:binding-review-old a mw:Binding ; rdfs:label "Review old" ; mw:mode "api" ; mw:account "review-bot" ;
+                mw:tokenName "OLD_REVIEW_TOKEN" ; mw:retired true .
+            id:binding-review-new a mw:Binding ; rdfs:label "Review new" ; mw:mode "api" ; mw:account "review-bot" ;
+                mw:tokenName "NEW_REVIEW_TOKEN" .
         """, graph="tools")
+        self.assertIn("solo", self.midway("mcp-run", "solo"), "a binding no tool reaches runs as before")
         ran = self.midway("mcp-run", "db")
         self.assertIn("CONNECTOR_HOST=live.example", ran)
         self.assertNotIn("retired.example", ran)
         self.assertNotIn("CONNECTOR_OLD_ONLY", ran)
         code = ("from midway import tools, ontology; o = ontology.Ontology(); "
                 "print(sorted(r['server'] for r in o.select(tools.CONNECTORS))); "
-                "print(sorted(r['command'] for r in o.select(tools.PROGRAMS)))")
+                "print(sorted(r['command'] for r in o.select(tools.PROGRAMS))); "
+                "from midway import merges; print(merges.token_for('review-bot'))")
         done = subprocess.run(["uv", "run", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
                                "python", "-c", code], capture_output=True, text=True, timeout=300,
-                              env={**self.env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib")})
+                              env={**self.env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib"),
+                                   "OLD_REVIEW_TOKEN": "old-value", "NEW_REVIEW_TOKEN": "new-value"})
         self.assertEqual(done.returncode, 0, done.stderr)
-        servers, programs = done.stdout.strip().splitlines()[-2:]
-        self.assertEqual(servers, "['db']", "connect adds no retired connector")
+        servers, programs, token = done.stdout.strip().splitlines()[-3:]
+        self.assertEqual(servers, "['db', 'solo']", "connect adds no retired connector")
+        self.assertEqual(token, "new-value", "a review account signs in with its live binding's token")
         self.assertNotIn("oldtool", programs, "discover looks for no retired program")
         self.assertNotIn("gonetool", programs, "nor one only a retired tool reaches")
 
