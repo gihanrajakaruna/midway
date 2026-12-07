@@ -217,7 +217,7 @@ class Ontology:
             ox.serialize(quads, output=str(DATA), format=ox.RdfFormat.TRIG, prefixes={k: v for k, v in NS.items() if k != "g"})
             if not (HOME / ".git").exists():
                 subprocess.run(["git", "init", "-q"], cwd=HOME)
-                (HOME / ".gitignore").write_text(".lock\ncache/\nwork/\norg/\nbin/\n")
+                (HOME / ".gitignore").write_text(".lock\ncache/\nwork/\norg/\nbin/\norders/\n")
             subprocess.run(["git", "add", "-A"], cwd=HOME)
             subprocess.run(["git", "commit", "-qm", message], cwd=HOME, capture_output=True)
         self.changed = set()

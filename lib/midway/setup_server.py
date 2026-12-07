@@ -6,6 +6,7 @@ goes where it belongs: what is personal to the install's own store, what is the 
 import errno
 import json
 import re
+import subprocess
 import threading
 import urllib.error
 import urllib.request
@@ -497,21 +498,30 @@ def tts(b) -> bytes:
 
 
 def finish(b):
-    """The end of setup: check every fact, put the refresh jobs where they were asked to run, and record that it is done."""
-    from . import jobs
+    """The end of setup: check every fact, put the refresh jobs where they were asked to run, name the routines only the
+    desktop app's home session can make, and record that it is done."""
+    from . import jobs, routines
     run = b.get("run") if b.get("run") in ("local", "cloud", "off") else "off"
     with lock:
         ok, report = onto.validate()
     if not ok:
         return {"ok": False, "problems": problems(report), "report": report}
-    save_settings({"jobs": {"run": run}})
+    save_settings({"jobs": {"run": run, "chosen": b.get("run") in ("local", "cloud", "off")}})
     lines = []
     if run == "local":
         lines = jobs.install()
     else:
         jobs.uninstall()
-    save_settings({"setup": {"completed": org.now(), "jobs": lines}})
-    return {"ok": True, "jobs": lines}
+    unchecked = ""
+    try:
+        with lock:
+            desk = [r["id"] for r in routines.problems(onto) if r["kind"] == "desktop"]
+    except Exception as e:  # noqa: BLE001 - setup is recorded whatever the scheduler says; session start checks again
+        desk, unchecked = [], (f"the scheduler did not answer in {e.timeout:g} seconds ({e.cmd[0]})"
+                               if isinstance(e, subprocess.TimeoutExpired) else str(e)[:120])
+    done = {"completed": org.now(), "jobs": lines, "routines": desk, "desktop": routines.desktop(), "routinesUnchecked": unchecked}
+    save_settings({"setup": done})
+    return {"ok": True, **done}
 
 
 def close(_):

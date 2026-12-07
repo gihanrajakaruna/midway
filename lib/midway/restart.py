@@ -185,15 +185,16 @@ def followed_sessions() -> str:
     return "\n".join(lines)
 
 
-def task(kind: str, home: str = "") -> str:
+def task(kind: str, home: str = "", o=None, task_id: str = "") -> str:
     """The prompt of the restart or watchdog task, filled in for this install."""
+    from . import routines
     from .launcher import command
     from .ontology import Ontology
-    who = (Ontology().run("principal") or [{}])[0]
+    who = ((o or Ontology()).run("principal") or [{}])[0]
     text = (ROOT / "templates" / f"{kind}-task.md").read_text()
     return text.format(orchestrator=who.get("orchestratorName") or "the orchestrator",
                        principal=who.get("callName") or who.get("principalName") or "the principal",
-                       midway=command(), home=home).strip()
+                       midway=command(), home=home, task_id=task_id or routines.watchdog_id(o or Ontology())).strip()
 
 
 def main(args):
@@ -201,6 +202,11 @@ def main(args):
         print(arm(args.ahead))
     elif args.restart == "running":
         print(running())
+        try:  # home's first step after a clear, when it is a new session: the home guard watches that one now
+            from . import homeguard
+            homeguard.confirm()
+        except Exception:  # noqa: BLE001 - the restart is picked up whatever the guard can write
+            pass
     elif args.restart == "check":
         print(check(args.wait))
     elif args.restart == "task":

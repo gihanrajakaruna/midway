@@ -16,7 +16,6 @@ install has it after its next sync, and the held copy goes.
 """
 import getpass
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -24,9 +23,8 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .home import HOME, save_settings, settings
+from .home import HOME, ORG, save_settings, settings
 
-ORG = Path(os.environ.get("MIDWAY_ORG", HOME / "org"))
 HELD, RAISED = "held-", "raised-"  # held: not yet shared; raised: in an open merge request
 PERSONAL_GRAPHS = {"principal", "install", "meta"}
 PERSONAL_CLASSES = ("Installation", "Orchestrator")
