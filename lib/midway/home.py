@@ -5,6 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]  # the plugin checkout
 HOME = Path(os.environ.get("MIDWAY_HOME", Path.home() / ".midway"))
+ORG = Path(os.environ.get("MIDWAY_ORG", HOME / "org"))  # the install's checkout of the organisation's repository (org.py)
 
 DEFAULTS = {
     "voice": {"provider": "elevenlabs", "voice_id": "21m00Tcm4TlvDq8ikWAM",

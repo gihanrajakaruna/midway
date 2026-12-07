@@ -29,7 +29,8 @@ def provider() -> str:
 
 
 def token_for(account: str) -> str:
-    rows = Ontology().select(f"SELECT ?token WHERE {{ ?b a mw:Binding ; mw:account {literal(account)} ; mw:tokenName ?token }}")
+    from .tools import LIVE  # a retired binding's token is never used, so a corrected account signs in as itself
+    rows = Ontology().select(f"SELECT ?token WHERE {{ ?b a mw:Binding ; mw:account {literal(account)} ; mw:tokenName ?token . {LIVE} }}")
     if not rows:
         sys.exit(f"The ontology names no binding for the account {account}.")
     from .secrets import get

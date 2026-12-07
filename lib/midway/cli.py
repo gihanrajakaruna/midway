@@ -227,6 +227,11 @@ def context(_):
         windowguard.note(o)
     except Exception:
         pass
+    try:  # the home guard reads which connectors are the organisation's systems the same way
+        from . import homeguard
+        homeguard.note(o)
+    except Exception:
+        pass
     print(session_context(o, synced)[0])
 
 
@@ -349,10 +354,21 @@ def remember(args):
     elif args.memory == "update":
         print(memory.one_line(memory.update(args.id, state=args.state, session=args.session, note=args.note)))
     elif args.memory == "close":
-        memory.update(args.id, state=memory.CLOSED, note=args.note)
-        print(f"{args.id} closed.")
+        closed = memory.update(args.id, state=memory.CLOSED, note=args.note)
+        print(f"{args.id} closed." + (f" Its session is finished: archive {closed['session']} in this turn, alone in its response, and "
+                                      "its reviewer sessions with it (sessions skill)." if closed.get("archive") == "due" else ""))
     elif args.memory == "log":
         print(memory.log(args.text, args.thread))
+        try:  # a check-in marks its session as home, and is told which turns the home guard spoke in since the last one
+            from . import homeguard  # and which finished sessions are still listed
+            said = ""
+            if not args.thread and homeguard.is_check_in(args.text):
+                homeguard.confirm()
+                said = homeguard.check_in()
+        except Exception:  # noqa: BLE001 - the line is logged whatever the guard can read
+            said = ""
+        if said:
+            print(said)
     elif args.memory == "threads":
         listed = [t for t in memory.threads() if args.all or memory.is_open(t)]
         print("\n".join(memory.one_line(t) for t in listed) or "No open threads.")
@@ -427,11 +443,23 @@ def main():
         fn=lambda a: sys.exit(__import__("midway.org", fromlist=["check"]).check()))
 
     sub.add_parser("context", help="the orchestrator's session-start context").set_defaults(fn=context)
-    sub.add_parser("prompt-hook", help="note a plugin command the principal typed (the hook; reads the event on stdin)").set_defaults(
-        fn=lambda a: __import__("midway.memory", fromlist=["prompt_hook"]).prompt_hook(sys.stdin.read()))
+    sub.add_parser("prompt-hook", help="note a plugin command the principal typed, and in the home session remind it to answer "
+                                       "first (the hook; reads the event on stdin)").set_defaults(
+        fn=lambda a: __import__("midway.homeguard", fromlist=["prompt_hook"]).prompt_hook(sys.stdin.read()))
     sub.add_parser("window-guard", help="refuse an observability or time-series read wider than the install allows (the hook; "
                                     "reads the event on stdin)").set_defaults(
         fn=lambda a: __import__("midway.windowguard", fromlist=["hook"]).hook(sys.stdin.read()))
+
+    sub.add_parser("home-guard", help="in the home session, notice work that belongs in a session of its own, and settle a "
+                                      "session the app archived (the hook; reads the event on stdin)").set_defaults(
+        fn=lambda a: __import__("midway.homeguard", fromlist=["hook"]).hook(sys.stdin.read()))
+    hm = sub.add_parser("home", help="the home session and its guard: mark this session as home, what the guard has seen, "
+                                     "and the finished sessions still listed")
+    hm.add_argument("action", choices=["mark", "unmark", "status", "archived"],
+                    help="mark: this session is home (run it as a shell call of the home session); unmark; status; "
+                         "archived <local_ id>...: settle a finished session that the app no longer lists")
+    hm.add_argument("sessions", nargs="*")
+    hm.set_defaults(fn=lambda a: __import__("midway.homeguard", fromlist=["main"]).main(a))
 
     mem = sub.add_parser("memory", help="the orchestrator's log and open threads").add_subparsers(dest="memory", required=True)
     o = mem.add_parser("open", help="open a thread of work")
