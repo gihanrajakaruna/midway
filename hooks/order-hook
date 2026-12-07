@@ -3,11 +3,15 @@
 # Midway only when an order waits in this session's inbox, and never for a subagent's call or in a Midway job, which
 # take no orders. Otherwise it exits at once and adds nothing. See lib/midway/orders.py.
 export LC_ALL=C  # byte matching: fast on a large event, whatever the locale
-event=$(cat)
-[ -z "${MIDWAY_JOB:-}" ] || exit 0
 inbox="${MIDWAY_HOME:-$HOME/.midway}/orders/inbox"
-# Claude Code writes the event's own session_id before the tool's input and result, so the first one is the session's.
-id=$(printf '%s' "$event" | grep -o '"session_id" *: *"[A-Za-z0-9_-]*"' | head -n 1 | sed 's/.*"\([A-Za-z0-9_-]*\)"$/\1/')
+if [ -n "${MIDWAY_JOB:-}" ] || [ ! -d "$inbox" ]; then
+  cat >/dev/null  # read the event all the same, so Claude Code never writes to a closed pipe
+  exit 0
+fi
+event=$(cat)
+# Claude Code writes the event's own session_id before the tool's input and result, so the first one is the session's;
+# only the event's start is read, so a large tool result costs nothing here.
+id=$(printf '%s' "$event" | head -c 4096 | grep -o '"session_id" *: *"[A-Za-z0-9_-]*"' | head -n 1 | sed 's/.*"\([A-Za-z0-9_-]*\)"$/\1/')
 work=
 for who in "${CLAUDE_CODE_HOST_SESSION_ID:-}" "$id"; do
   [ -n "$who" ] || continue
