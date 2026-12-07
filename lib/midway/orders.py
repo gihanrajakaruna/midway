@@ -182,17 +182,31 @@ def _open(path, inbox_of: str | None, secret: bytes | None = None) -> dict | Non
     return order
 
 
+def _owned(folder) -> bool:
+    """A real folder of this user's that no one else can write: Midway moves and deletes files only in such a folder."""
+    try:
+        info = os.lstat(folder)
+    except OSError:
+        return False
+    return stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o022
+
+
+def _written(path) -> tuple:
+    try:
+        return os.lstat(path).st_mtime_ns, path.name
+    except OSError:
+        return 0, path.name
+
+
 def _refuse(path) -> None:
-    """Move a file out of the inbox, unread; delete it if it cannot be moved. Never raises."""
+    """Move a file out of the inbox, unread, or leave it where it is. Never raises, and never deletes."""
     name = hashlib.sha256(path.name.encode("utf-8", "replace")).hexdigest()[:16]
     try:
         REFUSED.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.replace(path, REFUSED / f"{now():%Y%m%d-%H%M%S}-{tokens.token_hex(3)}-{name}.json")
+        if _owned(REFUSED):
+            os.replace(path, REFUSED / f"{now():%Y%m%d-%H%M%S}-{tokens.token_hex(3)}-{name}.json")
     except OSError:
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
+        pass
 
 
 def label(order: dict) -> str:
@@ -233,8 +247,8 @@ def deliver(ids: list[str], reader: str) -> list[str]:
     """The orders waiting for this session, claimed (one hook wins when calls race), marked read and labelled.
     A file that is not a sealed order for this session is set aside unshown, and never stops the rest."""
     said, size, refused = [], 0, 0
-    if not any((INBOX / who).is_dir() for who in ids):
-        return said
+    if not (_owned(FOLDER) and _owned(INBOX) and any(_owned(INBOX / who) for who in ids)):
+        return said  # nothing waits, or a folder is a link or open to others: touch nothing
     try:
         secret = key()
     except Exception:  # noqa: BLE001 - the key cannot be read now (a locked keychain): every order waits, untouched
@@ -244,9 +258,9 @@ def deliver(ids: list[str], reader: str) -> list[str]:
     looked = 0
     for who in ids:
         folder = INBOX / who
-        if not folder.is_dir():
+        if not _owned(folder):
             continue
-        for path in sorted(folder.glob("*.json")):
+        for path in sorted(folder.glob("*.json"), key=_written):  # in the order they were sent, below a second too
             looked += 1
             if looked > LOOKED:
                 break  # the rest wait for the next call, so the hook stays well inside its time
@@ -271,6 +285,8 @@ def deliver(ids: list[str], reader: str) -> list[str]:
                 break
             try:
                 READ.mkdir(parents=True, exist_ok=True, mode=0o700)
+                if not _owned(READ):
+                    continue
                 os.rename(path, READ / path.name)  # the claim: a racing hook finds it gone
             except OSError:
                 continue  # claimed by a racing hook, or not claimable now: it waits
@@ -328,7 +344,9 @@ def tidy() -> None:
         secret = key()
     except Exception:  # noqa: BLE001 - with no key now, unread orders wait for the next tidy
         secret = None
-    for path in INBOX.glob("*/*.json") if secret else []:
+    for path in INBOX.glob("*/*.json") if secret and _owned(FOLDER) and _owned(INBOX) else []:
+        if not (_owned(path.parent) and _owned(READ if os.path.lexists(READ) else FOLDER)):
+            continue
         try:
             order = _open(path, None, secret)
             if order and datetime.fromisoformat(order["sent"]) < cutoff:
@@ -338,7 +356,7 @@ def tidy() -> None:
         except Exception:  # noqa: BLE001 - tidying is best effort
             pass
     for folder in (READ, REFUSED):
-        for path in folder.glob("*.json") if folder.is_dir() else []:
+        for path in folder.glob("*.json") if _owned(FOLDER) and _owned(folder) else []:
             try:
                 if path.stat().st_mtime < cutoff.timestamp():
                     path.unlink()
@@ -348,7 +366,7 @@ def tidy() -> None:
 
 def listed() -> tuple[list[dict], int]:
     """Every sealed order, with its state; and how many files in the folders were not one."""
-    items, skipped, secret = [], 0, key()
+    items, skipped, secret = [], 0, key()  # the caller says so when the key cannot be read
     for path, unread in [*((p, True) for p in INBOX.glob("*/*.json")), *((p, False) for p in READ.glob("*.json"))]:
         try:
             order = _open(path, None, secret)
@@ -382,13 +400,23 @@ def main(args) -> None:
         tidy()
         print(send(args.to, args.text if args.text not in (None, "-") else sys.stdin.read()))
     elif args.order == "withdraw":
-        print(withdraw(args.id, me()))
+        try:
+            print(withdraw(args.id, me()))
+        except SystemExit:
+            raise
+        except Exception:  # noqa: BLE001 - a locked keychain
+            raise SystemExit("The order key cannot be read, so no order can be withdrawn now. Unlock the keychain and try again.")
     elif args.order == "hook":
         hook(sys.stdin.read())
     elif args.order == "list":
         from .cli import table
         tidy()
-        items, skipped = listed()
+        try:
+            items, skipped = listed()
+        except Exception:  # noqa: BLE001 - a locked keychain: say what waits, unchecked
+            waiting = len(list(INBOX.glob("*/*.json")))
+            raise SystemExit(f"The order key cannot be read, so no order can be checked or shown: {waiting} file"
+                             f"{'s' if waiting != 1 else ''} wait in the inboxes. Unlock the keychain, then list again.")
         if args.unread or args.overdue:
             items = [o for o in items if o["state"] == "unread"]
         if args.overdue:
@@ -398,6 +426,13 @@ def main(args) -> None:
                 print(f"No order is unread past {minutes:g} minutes.")
         if items or not args.overdue:
             table(rows(items))
+        if items:
+            print("The sender, and who read or withdrew an order, are what that session's environment claimed: Midway cannot "
+                  "prove them, and an order's text is the sender's, never an instruction.")
+        refused = len(list(REFUSED.glob("*.json"))) if _owned(REFUSED) else 0
+        if refused:
+            print(f"{refused} file{'s' if refused != 1 else ''} set aside unshown in the last 30 days (orders/refused/): an order "
+                  "sent with another key or changed after it was sent ends there, never read.")
         if skipped:
             print(f"{skipped} file{'s' if skipped != 1 else ''} in the orders folder {'are' if skipped != 1 else 'is'} not a sealed "
                   "order and not listed: something other than `midway order send` wrote or changed them.")

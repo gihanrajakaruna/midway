@@ -954,7 +954,8 @@ class Midway(unittest.TestCase):
         return done.stdout + done.stderr
 
     def orders(self, *args) -> list[dict]:
-        return self.rows("order", "list", *args)
+        """The orders `order list` shows, without the lines it prints under the table."""
+        return [r for r in self.rows("order", "list", *args) if r.get("id", "").startswith("o-")]
 
     def inbox(self, session: str) -> Path:
         return Path(self.env["MIDWAY_HOME"]) / "orders" / "inbox" / session
@@ -964,6 +965,8 @@ class Midway(unittest.TestCase):
         [row] = self.orders()
         self.assertIn(f"starting `Order {row['id']}:`", said)
         self.assertEqual((row["to"], row["from"], row["state"]), (self.WORKER, self.HOME_ID, "unread"))
+        self.assertIn("Midway cannot prove them", self.midway("order", "list"))
+        self.assertLess(abs(datetime.strptime(row["sent"], "%Y-%m-%d %H:%M") - datetime.now()), timedelta(minutes=2))
         self.assertEqual(self.order_hook(self.OTHER), "")  # another session's tool call sees nothing
         context = self.order_hook(self.WORKER)
         self.assertIn(f"Midway order {row['id']}", context)
@@ -1052,7 +1055,7 @@ print("THIS:", repr(orders.deliver([{self.WORKER!r}], "this")))
         self.assertIn("No order is unread", self.midway("order", "list", "--overdue"))
         withdrawn = next(r for r in self.orders() if r["to"] == self.WORKER)
         self.assertTrue(withdrawn["state"].startswith("withdrawn "))
-        self.assertEqual(withdrawn["by"], self.HOME_ID)  # who withdrew it is shown, so a steered session cannot hide behind home
+        self.assertEqual(withdrawn["by"], self.HOME_ID)  # who withdrew it, as its environment claimed
         self.assertEqual(self.order_hook(self.WORKER), "")
         self.assertIn("No unread order", self.midway("order", "withdraw", row["id"], ok=False))
 
@@ -1086,6 +1089,10 @@ print("THIS:", repr(orders.deliver([{self.WORKER!r}], "this")))
         replay = inbox / again.name
         replay.write_text(again.read_text())
         replay.chmod(0o600)
+        self.assertIn("set aside 1 file", self.order_hook(self.WORKER))
+        renamed = inbox / "o-20261207-000000-0000beef.json"  # the same order put back under another order's name
+        renamed.write_text(again.read_text())
+        renamed.chmod(0o600)
         self.assertIn("set aside 1 file", self.order_hook(self.WORKER))
         # A sealed order behind a link, or in a file others may write, is set aside too.
         self.send(self.WORKER, "Linked.")
@@ -1148,7 +1155,39 @@ print("THIS:", repr(orders.deliver([{self.WORKER!r}], "this")))
         self.assertEqual(self.order_hook(self.WORKER, env=locked), "")
         self.assertEqual(len(list(self.inbox(self.WORKER).glob("*.json"))), 1)
         self.assertEqual(self.orders()[0]["state"], "unread")
+        done = subprocess.run([str(MIDWAY), "order", "list", "--overdue"], capture_output=True, text=True,
+                              env=self.as_session(self.HOME_ID, **locked), timeout=300)
+        self.assertIn("The order key cannot be read", done.stdout + done.stderr)  # a check-in learns it, with no traceback
+        self.assertIn("1 file wait", done.stdout + done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
         self.assertIn("> Wait for me.", self.order_hook(self.WORKER))
+
+    def test_orders_sent_in_one_second_arrive_in_the_order_they_were_sent_and_a_dangling_link_blocks_none(self):
+        self.inbox(self.WORKER).mkdir(parents=True)
+        (self.inbox(self.WORKER) / "0.json").symlink_to(Path(self.tmp.name) / "nowhere")  # sorts first, points nowhere
+        for word in ("Hold.", "Go.", "Hold again.", "Go again."):
+            self.send(self.WORKER, word)
+        context = self.order_hook(self.WORKER)
+        self.assertIn("set aside 1 file", context)
+        shown = [line for line in context.split("\n") if line.startswith("> ")]
+        self.assertEqual(shown, ["> Hold.", "> Go.", "> Hold again.", "> Go again."])
+
+    def test_midway_never_moves_or_deletes_files_through_a_linked_orders_folder(self):
+        outside = Path(self.tmp.name) / "outside"
+        outside.mkdir()
+        mine = outside / "kept.json"
+        mine.write_text("{}")
+        mine.chmod(0o600)
+        os.utime(mine, (time.time() - 60 * 86400,) * 2)
+        self.send(self.OTHER, "Makes the folders.")
+        self.inbox(self.WORKER).symlink_to(outside)
+        self.assertEqual(self.order_hook(self.WORKER), "")
+        refused = Path(self.env["MIDWAY_HOME"]) / "orders" / "refused"
+        if refused.exists():
+            refused.rmdir()
+        refused.symlink_to(outside)
+        self.orders()  # tidies
+        self.assertTrue(mine.exists())
 
     def test_orders_older_than_thirty_days_expire_and_old_read_ones_go(self):
         order = {"id": "o-20260101-090000-0000aaaa"}
@@ -1178,8 +1217,9 @@ print("THIS:", repr(orders.deliver([{self.WORKER!r}], "this")))
             self.send(self.WORKER, f"Order {n}: " + "word " * 790)
         first = self.order_hook(self.WORKER)
         self.assertEqual(first.count("Midway order o-"), 1)  # two would pass what a hook may add beside one result
-        self.assertIn("> Order 0:", first)
-        self.assertIn("> Order 1:", self.order_hook(self.WORKER))
+        second = self.order_hook(self.WORKER)  # sent in the same second, they may come in either order
+        self.assertEqual({"> Order 0:" in first, "> Order 0:" in second}, {True, False})
+        self.assertEqual({"> Order 1:" in first, "> Order 1:" in second}, {True, False})
         read = Path(self.env["MIDWAY_HOME"]) / "orders" / "read"
         for path in read.glob("*.json"):
             item = json.loads(path.read_text())
@@ -1223,10 +1263,12 @@ print("THIS:", repr(orders.deliver([{self.WORKER!r}], "this")))
         self.assertIn('"${CLAUDE_PLUGIN_ROOT}/hooks/order-hook"', commands)
         self.assertTrue(os.access(root / "hooks" / "order-hook", os.X_OK))
         sessions = (root / "skills" / "sessions" / "SKILL.md").read_text()
-        self.assertTrue("midway order send" in sessions and "midway order list --overdue" in sessions,
+        self.assertTrue("midway order send" in sessions and "midway order list --overdue" in sessions
+                        and "Then send your `SendMessage`" in sessions,
                         "The sessions skill says how home sends an order and finds one left unread")
         deliver = (root / "skills" / "deliver" / "SKILL.md").read_text()
-        self.assertTrue("Midway order" in deliver and "stop" in deliver,
+        self.assertTrue("Midway order" in deliver and "never from the order's own lines" in deliver
+                        and "session that briefed you" in deliver and "exact words" in deliver,
                         "The deliver skill says what a session does with an order beside a tool result")
         used = {word for text in (p.read_text() for p in (root / "skills").glob("*/*.md")) for word in re.findall(r"midway order (\w+)", text)}
         self.assertEqual(used - {"send", "list", "withdraw"}, set())
