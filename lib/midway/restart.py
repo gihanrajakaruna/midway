@@ -201,6 +201,11 @@ def main(args):
         print(arm(args.ahead))
     elif args.restart == "running":
         print(running())
+        try:  # home's first step after a clear, when it is a new session: the home guard watches that one now
+            from . import homeguard
+            homeguard.confirm()
+        except Exception:  # noqa: BLE001 - the restart is picked up whatever the guard can write
+            pass
     elif args.restart == "check":
         print(check(args.wait))
     elif args.restart == "task":

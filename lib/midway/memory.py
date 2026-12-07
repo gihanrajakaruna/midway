@@ -72,9 +72,11 @@ def update(thread_id: str, **fields: str | None) -> dict:
     for thread in items:
         if thread["id"] == thread_id:
             changes = {k: v for k, v in fields.items() if v}
+            if started_by_principal(thread):
+                thread["principal"] = True  # kept when a new note replaces the one the prompt hook wrote
             thread.update(changes, updated=now().isoformat(timespec="minutes"))
             if changes.get("state") == CLOSED:
-                if str(thread.get("session", "")).startswith("local_") and thread.get("archive") != "done" and not principals(thread):
+                if str(thread.get("session", "")).startswith("local_") and thread.get("archive") != "done" and not started_by_principal(thread):
                     thread["archive"] = "due"  # its session is finished and still listed, until the app archives it
             elif thread.get("state") != CLOSED and thread.get("archive") == "due":
                 del thread["archive"]  # opened again: its session has work to do
@@ -87,14 +89,14 @@ def update(thread_id: str, **fields: str | None) -> dict:
     raise SystemExit(f"No thread {thread_id}.")
 
 
-def principals(thread: dict) -> bool:
+def started_by_principal(thread: dict) -> bool:
     """A thread that follows a conversation the principal started themselves (the prompt hook opened it)."""
     return bool(thread.get("principal")) or str(thread.get("note") or "").startswith(TYPED)
 
 
 def due() -> list[dict]:
     """Closed threads whose session is finished and, as far as Midway has seen, still listed in the app."""
-    return [t for t in threads() if t.get("archive") == "due" and t.get("state") == CLOSED and t.get("session") and not principals(t)]
+    return [t for t in threads() if t.get("archive") == "due" and t.get("state") == CLOSED and t.get("session") and not started_by_principal(t)]
 
 
 def settle(sessions: set[str]) -> list[str]:

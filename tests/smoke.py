@@ -677,9 +677,14 @@ class Midway(unittest.TestCase):
         self.assertIn("home-4", self.midway("home", "mark"))
         for other in ('grep -rn "midway home mark" skills', "echo midway restart running", 'midway memory log "Watchdog woke the home session"',
                       "git commit -m 'midway home mark is new'", "midway home status", 'midway memory log "check-in later"',
-                      'midway memory log "Passed on the approval" --thread t-001'):
+                      'midway memory log "Passed on the approval" --thread t-001', 'midway memory log "Check-in: its own" --thread t-001'):
             self.shell(other, session="work-2")  # naming a command is not running it, and other log lines are not check-ins
             self.assertIn("did not see", self.midway("home", "mark", ok=False), other)
+        self.assertIn("Home is session home-4", self.midway("home", "status"))
+        self.shell("midway home mark", session="work-3")  # a call seen long ago, and never run, marks nothing now
+        seen = Path(self.env["MIDWAY_HOME"]) / "cache" / "home-candidate.json"
+        seen.write_text(json.dumps({**json.loads(seen.read_text()), "seen": "2001-01-01T09:00:00"}))
+        self.assertIn("did not see", self.midway("home", "mark", ok=False))
         self.assertIn("Home is session home-4", self.midway("home", "status"))
         self.midway("home", "unmark")
         self.assertIn("No session is marked", self.midway("home", "status"))
@@ -693,7 +698,8 @@ class Midway(unittest.TestCase):
         self.assertNotIn("permissionDecision", said, "the guard only ever tells home; it refuses nothing")
         self.assertEqual(said["hookEventName"], "PreToolUse")
         for words in ("home session", "3 calls outside home's own tools", "read 2", "shell 1", "answer them now", "carry on",
-                      "start a session", "do this one here", "nothing was refused"):
+                      "name that session in your reply",
+                      "start a session", "do this one here", "work from a brief", "nothing was refused"):
             self.assertIn(words, said["additionalContext"])
         self.assertEqual(self.shell("python3 build.py"), "")  # it does not repeat at every call
         self.assertEqual(self.shell("python3 build.py"), "")
@@ -746,7 +752,9 @@ class Midway(unittest.TestCase):
         tmp = self.env["TMPDIR"]
         skill = (MIDWAY.parents[1] / "skills" / "sessions" / "SKILL.md").read_text()
         named = re.findall(r"`midway (\w+)`", next(line for line in skill.splitlines() if line.startswith("4. **Your own tools**")))
-        self.assertGreater(len(named), 8, "the skill names Midway's own commands for home")
+        source = (MIDWAY.parents[1] / "lib" / "midway" / "homeguard.py").read_text()
+        self.assertEqual(set(named), set(re.findall(r'"(\w+)"', re.search(r"^OWN_COMMANDS = \{(.*)\}", source, re.M)[1])),
+                         "the skill and the guard name the same commands as home's own")
         own = ['midway know run rules-for text=model | head -5', '/opt/midway/bin/midway memory log "Check-in: fine; next 14:30 | none"',
                "midway record show fix-export --marks && midway memory threads",
                'MIDWAY_HOME=/x midway record add fix-export monitor - <<\'EOF\'\nIt\'s done; the session ran `git push` | tee\nEOF',
@@ -764,16 +772,20 @@ class Midway(unittest.TestCase):
         self.assertEqual(self.home_guard("mcp__tracker__get_issue"), {})  # one look-up in a system the ontology names
         self.assertIn("system 2", self.home_guard("mcp__plugin_suite_tracker__add_comment").get("additionalContext", ""))
         for at, work in enumerate((
-                "midway deploy group/app 42 --change CHG-1", "midway merge group/app 7 --sha abc", "midway jobs run wiki",
+                "midway deploy group/app 42 --change CHG-1", "midway merge group/app 7 --sha abc", "midway jobs run wiki", "midway root",
                 "midway know run tools && git -C /srv/app push", "midway know run tools\ngit -C /srv/app push",  # every line is read
                 "cat /srv/app/main.py", "grep -rn timeout /srv/app | head -5", "head -5 /srv/app/main.py",  # a filter with no pipe
                 "echo $(git -C /srv/app log -1)", 'midway memory log "head is `git -C /srv/app rev-parse HEAD`"',  # before it reads files
                 'midway memory log "head is $(git -C /srv/app rev-parse HEAD)"',
                 "echo done > /srv/app/flag", "midway memory recent >> /srv/app/log.txt",  # written outside its own folders
+                "midway record add fix-export monitor - <<'EOF' && git -C /srv/app push\nall quiet\nEOF",  # on a here-document's
+                "midway record add fix-export monitor - <<EOF > /srv/app/out.txt\nall quiet\nEOF",         # first line
                 "midway memory threads # " + "x" * 20000)):  # too long to read
             self.assertEqual(self.shell(work, prompt=f"work-{at}"), "")
             self.assertIn("this turn: 1 call outside its own tools (shell 1)", self.midway("home", "status"), work[:80])
-        self.assertEqual(self.home_guard("Agent", prompt="agents", tool_input={"subagent_type": "midway:production-monitor"}), {})
+        for _ in range(3):  # the monitor is home's to dispatch (deliver skill); any other agent it starts is counted
+            self.assertEqual(self.home_guard("Agent", prompt="agents", tool_input={"subagent_type": "midway:production-monitor"}), {})
+        self.assertEqual(self.home_guard("Agent", prompt="agents", tool_input={"subagent_type": "midway:explorer"}), {})
         self.assertIn("agent 2", self.home_guard("Agent", prompt="agents", tool_input={"subagent_type": "general-purpose"})["additionalContext"])
         self.prompt(prompt="mail")
         self.assertEqual(self.home_guard("mcp__mailer__send_message", prompt="mail"), {})  # a connector the ontology does not name
@@ -800,6 +812,11 @@ class Midway(unittest.TestCase):
         self.assertEqual(self.prompt("home-1", "/tracker:run TICKET-2", prompt="prompt-6").strip(), "")  # typed in home, it runs in
         self.assertIn("/tracker:run TICKET-2", self.midway("memory", "threads"))                         # home: no reminder
         self.assertIn("this turn: 0 calls", self.midway("home", "status"))  # and it starts a turn as any prompt does
+        self.assertEqual(self.home_guard("Edit", prompt="prompt-6", tool_input={"file_path": "/srv/app/main.py"}), {})
+        self.assertIn("this turn: 0 calls", self.midway("home", "status"))  # whose calls are the principal's to have made in home
+        self.assertIn("edit 1", self.home_guard("Edit", prompt="prompt-7", tool_input={"file_path": "/srv/app/main.py"})["additionalContext"])
+        self.assertEqual(self.prompt("home-1", "/loop").strip(), "")
+        self.assertIn("before any tool call", self.prompt("home-1", "/srv/app keeps timing out, why?"))  # a path is no command
         self.assertEqual(self.midway("prompt-hook", stdin="not json").strip(), "")
 
     def test_finished_sessions_are_counted_until_they_are_archived(self):
@@ -841,6 +858,10 @@ class Midway(unittest.TestCase):
         self.prompt("work-9", "/tracker:run TICKET-9")  # a conversation the principal started is theirs: its thread is followed,
         self.midway("memory", "update", "t-006", "--session", "local_feed-0001", "--note", "found in the app")  # never archived
         self.assertNotIn("archive", self.midway("memory", "close", "t-006"))
+        self.midway("memory", "open", "--title", "/tracker:run TICKET-8", "--session", "cli:8a",  # one opened before threads said so
+                    "--note", "Typed by the principal in /srv/app; that session runs it.")
+        self.midway("memory", "update", "t-007", "--session", "local_feed-0002", "--note", "found in the app")
+        self.assertNotIn("archive", self.midway("memory", "close", "t-007"))
         self.assertIn("No finished session is still listed", self.midway("home", "status"))
 
     def test_a_check_in_says_which_turns_the_guard_spoke_in_since_the_last_one(self):
@@ -854,7 +875,7 @@ class Midway(unittest.TestCase):
         said = self.midway("memory", "log", "Check-in: looked next 14:30")
         self.assertIn("Since the last check-in home made calls outside its own tools in 1 turn", said)
         self.assertIn("3 calls outside its own tools in one turn (shell 3)", said)
-        self.assertIn("checking a session's report or a close-out", said)
+        self.assertIn("something the principal told you to do in home", said)
         self.assertNotIn("outside its own tools", self.midway("memory", "log", "Check-in: quiet next 15:00"))  # said once
         self.assertIn("Nothing is waiting to be reported", self.midway("home", "status"))
 
@@ -868,12 +889,15 @@ class Midway(unittest.TestCase):
         for name in ("home-turn.json", "home-candidate.json", "home-told.json", "home-guard.json"):
             (Path(self.env["MIDWAY_HOME"]) / "cache" / name).write_text("{broken")
         self.assertEqual(self.shell("git status"), "")
+        self.assertIn("this turn: 1 call outside its own tools (shell 1)", self.midway("home", "status"))  # and it counts on
         self.assertIn("did not see", self.midway("home", "mark", ok=False))
-        self.midway("memory", "log", "Check-in: still logged next 14:00")
+        self.assertIn("Check-in: still logged", self.midway("memory", "log", "Check-in: still logged next 14:00"))
         (Path(self.env["MIDWAY_HOME"]) / "settings.json").write_text(json.dumps({"home_guard": {"off": True}}))
         for _ in range(3):
             self.assertEqual(self.shell("git -C /srv/app pull"), "")  # an install can turn the guard off
         self.assertIn("it is off in settings", self.midway("home", "status"))
+        self.shell("midway home mark", session="home-9")  # and marking home then says so, not that no hook saw the call
+        self.assertIn("home-9), and the home guard is off", self.midway("home", "mark"))
 
     def test_the_guide_and_the_skill_say_what_home_does_and_the_hooks_are_wired(self):
         root = MIDWAY.parents[1]
@@ -893,8 +917,10 @@ class Midway(unittest.TestCase):
         hooks = json.loads((root / "hooks" / "hooks.json").read_text())["hooks"]
         before = [entry["matcher"] for entry in hooks["PreToolUse"] if any(h["command"].endswith("home-guard") for h in entry["hooks"])]
         self.assertEqual(len(before), 1)
-        for tool in ("Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "Agent",
-                     "Task", "mcp__tracker__get_issue"):
+        source = (root / "lib" / "midway" / "homeguard.py").read_text()
+        reads = {tool for name in ("EDITS", "READS", "AGENTS") for tool in re.findall(r'"(\w+)"', re.search(rf"^{name} = \{{(.*)\}}", source, re.M)[1])}
+        self.assertGreater(len(reads), 10)
+        for tool in (*sorted(reads), "Bash", "mcp__tracker__get_issue"):  # every tool the guard reads starts it
             self.assertTrue(re.search(before[0], tool), f"the home guard sees a call of {tool}")
         for tool in ("Skill", "ToolSearch", "SendMessage", "BashOutput", "TaskList"):  # no process starts for a tool it does not read
             self.assertFalse(re.search(before[0], tool), tool)

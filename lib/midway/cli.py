@@ -611,8 +611,3 @@ def main():
 
     args = p.parse_args()
     args.fn(args)
-    if args.command == "restart" and args.restart == "running":
-        try:  # home's first step after a clear, when it is a new session: the home guard watches that one now
-            __import__("midway.homeguard", fromlist=["confirm"]).confirm()
-        except Exception:  # noqa: BLE001 - the restart is picked up whatever the guard can write
-            pass
