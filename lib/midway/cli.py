@@ -346,14 +346,16 @@ def remember(args):
                                       "its reviewer sessions with it (sessions skill)." if closed.get("archive") == "due" else ""))
     elif args.memory == "log":
         print(memory.log(args.text, args.thread))
-        if not args.thread and args.text.lstrip().lower().startswith("check-in"):
-            try:  # a check-in is told what home did itself since the last one, and which finished sessions are still listed
-                from . import homeguard
+        try:  # a check-in marks its session as home, and is told which turns the home guard spoke in since the last one
+            from . import homeguard  # and which finished sessions are still listed
+            said = ""
+            if not args.thread and homeguard.is_check_in(args.text):
+                homeguard.confirm()
                 said = homeguard.check_in()
-            except Exception:  # noqa: BLE001 - the line is logged whatever the guard can read
-                said = ""
-            if said:
-                print(said)
+        except Exception:  # noqa: BLE001 - the line is logged whatever the guard can read
+            said = ""
+        if said:
+            print(said)
     elif args.memory == "threads":
         listed = [t for t in memory.threads() if args.all or memory.is_open(t)]
         print("\n".join(memory.one_line(t) for t in listed) or "No open threads.")
@@ -609,3 +611,8 @@ def main():
 
     args = p.parse_args()
     args.fn(args)
+    if args.command == "restart" and args.restart == "running":
+        try:  # home's first step after a clear, when it is a new session: the home guard watches that one now
+            __import__("midway.homeguard", fromlist=["confirm"]).confirm()
+        except Exception:  # noqa: BLE001 - the restart is picked up whatever the guard can write
+            pass

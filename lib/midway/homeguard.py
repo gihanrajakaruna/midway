@@ -6,25 +6,26 @@ archives them when they finish (sessions skill, Home). Words alone did not hold 
 the principal's next message waits behind it, and finished sessions stay listed. So three hooks watch, and none of them
 ever refuses a call:
 
-- Before every tool call (PreToolUse): in the session marked as home, a call that is work is counted for the turn. Work
-  is an edit outside home's own folders (the Midway home, the plugin, the scratchpad and temporary folders), a shell
-  command other than Midway's own, a read of a file or the web, a tool of a connector the ontology names for one of
-  the organisation's systems, and a subagent it starts (one call: the monitor a check-in dispatches fits the
-  allowance). Home's own tools are never counted: the app's session and scheduling tools, `midway know`, `memory`,
-  `record`, `restart`, `watchdog`, `change` and the like, and skills. Past the allowance (settings
-  `home_guard.calls`, five a turn by default), and at the first edit, the hook adds a notice to the model's context
-  beside the tool's result: answer the principal, hand the rest to a session. It comes back as the work goes on, at
-  twice the count each time, and a turn that was told is written to the orchestrator's log when it ends.
+- Before a tool call (PreToolUse): in the session marked as home, a call outside home's own tools is counted for the
+  turn: an edit outside home's own folders (the Midway home but not the checkouts kept in it, the scratchpad and
+  temporary folders), a shell command other than Midway's own for home, a read of a file or the web, a tool of a
+  connector the ontology names for one of the organisation's systems, and a subagent it starts. Home's own tools are
+  never counted: the app's session and scheduling tools, the commands in OWN_COMMANDS, and skills. Past the allowance
+  (settings `home_guard.calls`, five a turn by default), and at the first edit, the hook adds a notice to the model's
+  context beside the tool's result: answer the principal, and hand over what is work. The guard cannot tell work from
+  the checking and close-out the sessions skill leaves to home, so the notice names both and home judges. It comes back
+  as the calls go on, at twice the count each time, and a turn that was told is written to the orchestrator's log when
+  it ends and reported once, at the next check-in.
 - On every prompt (UserPromptSubmit): in home, a short reminder rides with the prompt: the reply comes before any tool
-  call, and work goes to its own sessions.
+  call, and work goes to its own sessions. A command the principal types (`/...`) carries none: it runs where typed.
 - After a session is archived (PostToolUse on the app's `archive_session`): the thread of that session is settled. A
-  thread closed while its session is still listed is due, and each check-in's log line prints what is due and what home
-  did itself since the last one.
+  thread closed while its session is still listed is due, and each check-in's log line prints what is due.
 
 Which session is home: the one whose shell call runs `midway home mark`, `midway restart running` (home's first step
-after a clear, when it is a new session) or `midway memory log "Check-in: ..."` (only home checks in). The hook sees
-that command with the session's id, which no command can read for itself. The calls a subagent makes are never
-counted, in home or anywhere.
+after a clear, when it is a new session) or `midway memory log "Check-in: ..."` (only home checks in). No command can
+read its own session id, so the hook notes the session whose call is about to run one of them (a candidate), and the
+command, when it does run, confirms it. A call that is refused therefore marks nothing. The calls a subagent makes are
+never counted, in home or anywhere.
 
 Two hooks can run at once for calls made together, so a count can come out one short; the guard informs, it does not
 meter. It fails open: an event it cannot read, or a file it cannot write, changes nothing for the session.
@@ -41,20 +42,27 @@ from . import memory
 from .home import HOME, ROOT
 
 CACHE = HOME / "cache"
-MARK = CACHE / "home-session.json"  # which session is home: {"session", "at", "seen", "effort"}
-TURN = CACHE / "home-turn.json"  # this turn's count of work in home
+MARK = CACHE / "home-session.json"  # which session is home: {"session", "at", "effort"}
+CANDIDATE = CACHE / "home-candidate.json"  # the session about to run a command only home runs, until the command confirms it
+TURN = CACHE / "home-turn.json"  # this turn's count of calls outside home's own tools
+TOLD = CACHE / "home-told.json"  # the turns that were told, until a check-in reports them
 NOTED = CACHE / "home-guard.json"  # the connectors of the organisation's systems, noted at session start
 DEFAULTS = {"calls": 5, "servers": [], "off": False}
+CONFIRM_WITHIN = timedelta(minutes=2)  # how long after the hook saw the call its command may confirm it
+LONGEST = 20000  # characters of a shell command the guard will read; a longer one is counted unread
 
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?^\s*\2\s*$", re.S | re.M)
 EDITS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 READS = {"Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch"}
 AGENTS = {"Agent", "Task"}
-# Midway's own commands that are home's to run: knowledge, memory, records, its restart and routines, the close-out.
-OWN_COMMANDS = {"know", "memory", "record", "restart", "watchdog", "routines", "jobs", "tool", "repo", "change", "home",
-                "context", "root", "permissions", "launcher"}
-NEUTRAL = {"head", "tail", "cut", "wc", "grep", "sort", "uniq", "tr", "date", "echo", "printf", "true", "sleep", "cd", "$"}
-NOT_ARCHIVED = re.compile(r"not\s+(?:been\s+)?archived|n[o']t\s+archive|cannot|can't|unable|refus|denied|declin|error|fail", re.I)
+# Midway's own commands that are home's to run: knowledge, memory, records, what a session's brief needs (tool, repo),
+# the close-out (change), its restart and watchdog, and this guard. The sessions skill's Home section names the same.
+OWN_COMMANDS = {"know", "memory", "record", "tool", "repo", "change", "restart", "watchdog", "home", "root"}
+NEUTRAL = {"date", "echo", "printf", "true", "sleep", "cd"}  # commands that read and change nothing
+FILTERS = {"head", "tail", "cut", "wc", "grep", "sort", "uniq", "tr"}  # own only after a pipe, on another command's output
+WRITES = {">", ">>", "&>", "&>>", ">|"}
+NOT_ARCHIVED = re.compile(r"\bnot\s+(?:been\s+)?archived\b|\b(?:can(?:no|')t|could\s+not|unable\s+to|did\s+not|refused\s+to)\s+archive"
+                          r"|\bchanged\s+(?:its|the|your)\s+input\b", re.I)  # the last: the app asks for the call again
 LOGGED = "Home guard: home made"
 REMINDER = ("Midway, home session. If this message is the principal's, your reply to it comes before any tool call: the "
             "answer from what you already hold (your memory, session reports, the ontology, your log), with what you do "
@@ -100,49 +108,79 @@ def _now() -> str:
 
 # ----- which session is home -----
 
-def mark(session: str, effort: str = "") -> None:
-    was = _read(MARK)
-    if was.get("session") != session:
+def is_check_in(text) -> bool:
+    """A log line that is a check-in, as the watchdog reads it (restart.CHECK_IN): it starts with "Check-in"."""
+    return str(text).lstrip().startswith("Check-in")
+
+
+def confirm() -> str:
+    """A command only home runs has run: the session whose call the hook saw just before it is home. Gives that session,
+    or "" when no hook saw the call (a terminal, or a session whose hooks are not loaded)."""
+    seen = _read(CANDIDATE)
+    try:
+        fresh = datetime.now() - datetime.fromisoformat(str(seen.get("seen") or "")) < CONFIRM_WITHIN
+    except ValueError:
+        fresh = False
+    if not (seen.get("session") and fresh):
+        return ""
+    CANDIDATE.unlink(missing_ok=True)
+    marked = _read(MARK)
+    if marked.get("session") != seen["session"]:  # home moved (a clear, or another session made home): its last turn ends
         end_turn(_read(TURN))
         _write(TURN, {})
-        was = {"session": session, "at": _now()}
-    _write(MARK, {**was, "seen": _now(), **({"effort": effort} if effort else {})})
+        marked = {"session": seen["session"], "at": _now()}
+    _write(MARK, {**marked, **({"effort": seen["effort"]} if seen.get("effort") else {})})
+    return str(seen["session"])
 
 
 def home_session() -> str:
     return str(_read(MARK).get("session") or "")
 
 
-# ----- what counts as work -----
+# ----- what counts -----
 
-def own_path(path, event: dict) -> bool:
-    """A file in one of home's own folders: the Midway home, the plugin, Claude Code's own folder, a scratchpad or a
-    temporary folder. Its hand-over, its records and a draft for the principal are home's to read and write."""
+def own_path(path, event: dict, write: bool = False) -> bool:
+    """A file in one of home's own folders: the Midway home (its hand-over, its records, its memory), a scratchpad or a
+    temporary folder (a draft for the principal), and Claude Code's own notes for the project. To read, the plugin
+    (its skills) and Claude Code's folder as well. Never the checkouts the Midway home keeps: `work` and `org`."""
     if not path:
         return False
-    full = os.path.realpath(os.path.join(str(event.get("cwd") or "/"), os.path.expanduser(str(path))))
-    roots = [HOME, ROOT, Path.home() / ".claude", tempfile.gettempdir(), "/tmp", event.get("scratchpad_dir")]
-    return any(full == root or full.startswith(root + os.sep) for root in (os.path.realpath(str(r)) for r in roots if r))
+
+    def real(p) -> str:
+        return os.path.realpath(os.path.expanduser(str(p)))
+
+    full = real(os.path.join(str(event.get("cwd") or "/"), os.path.expanduser(str(path))))
+
+    def under(root) -> bool:
+        return full == real(root) or full.startswith(real(root) + os.sep)
+
+    if under(HOME / "work") or under(HOME / "org"):
+        return False
+    roots = [HOME, tempfile.gettempdir(), event.get("scratchpad_dir"), Path.home() / ".claude" / "projects"]
+    if not write:
+        roots += [ROOT, Path.home() / ".claude"]
+    return any(under(root) for root in roots if root)
 
 
 def commands(command: str) -> list[list[str]]:
-    """The commands a shell call runs, each as its words: split at ; && || | and brackets, quotes kept whole, a
-    here-document's lines and leading NAME=value settings left out, and each command named without its folder."""
-    text = HEREDOC.sub(" ", command)
+    """The commands a shell call runs, each as its words: split at new lines, ; && || | and brackets, quotes kept whole,
+    a here-document's lines and leading NAME=value settings left out, and each command named without its folder. One
+    that reads the command before it through a pipe is named with a leading "|"."""
+    text = HEREDOC.sub(" ", command).replace("\\\n", " ").replace("\n", " ; ")
     try:
         lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
         tokens = list(lexer)
     except ValueError:  # a quote left open: read it word by word
         tokens = text.split()
-    found, words = [], []
+    found, words, piped = [], [], ""
     for token in [*tokens, ";"]:
         if token and set(token) <= set(";&|()"):
             while words and re.fullmatch(r"\w+=.*", words[0]):
                 words = words[1:]
             if words:
-                found.append([words[0].rsplit("/", 1)[-1], *words[1:]])
-            words = []
+                found.append([piped + words[0].rsplit("/", 1)[-1], *words[1:]])
+            words, piped = [], ("|" if token in ("|", "|&") else "")
         else:
             words.append(token)
     return found
@@ -150,21 +188,34 @@ def commands(command: str) -> list[list[str]]:
 
 def marks_home(command: str) -> bool:
     """A command only the home session runs: `midway home mark`, `midway restart running`, or a check-in's log line."""
+    if "midway" not in command or len(command) > LONGEST:
+        return False
     for words in commands(command):
-        if words[0] == "midway" and (words[1:3] in (["home", "mark"], ["restart", "running"]) or (
-                words[1:3] == ["memory", "log"] and len(words) > 3 and words[3].lstrip().lower().startswith("check-in"))):
+        if words[0].lstrip("|") == "midway" and (words[1:3] in (["home", "mark"], ["restart", "running"]) or (
+                words[1:3] == ["memory", "log"] and len(words) > 3 and is_check_in(words[3]))):
             return True
     return False
 
 
-def own_command(command: str) -> bool:
-    """A shell command made only of Midway's own commands for home, with filters on their output."""
+def own_command(command: str, event: dict) -> bool:
+    """A shell command made only of Midway's own commands for home, with filters on their output, that writes no file
+    outside home's own folders and runs no command inside another's words (`...` or $(...), outside single quotes
+    and here-documents: read roughly, since the guard informs and does not meter)."""
+    if len(command) > LONGEST:
+        return False
+    unquoted = re.sub(r"'[^']*'", " ", HEREDOC.sub(" ", command))  # what the shell would still read for a command to run
+    if "`" in unquoted or "$(" in unquoted:
+        return False
     for words in commands(command):
-        if words[0] == "midway":
+        name = words[0].lstrip("|")
+        if name == "midway":
             if next((w for w in words[1:] if not w.startswith("-")), "") not in OWN_COMMANDS:
                 return False
-        elif words[0] not in NEUTRAL:
+        elif name not in NEUTRAL and not (name in FILTERS and words[0].startswith("|")):
             return False
+        for at, word in enumerate(words[:-1]):
+            if word in WRITES and words[at + 1] != "/dev/null" and not own_path(words[at + 1], event, write=True):
+                return False
     return True
 
 
@@ -174,15 +225,15 @@ def system_server(server: str) -> bool:
 
 
 def classify(event: dict) -> str | None:
-    """edit, shell, read, system or agent for a call that is work; None for one of home's own."""
+    """edit, shell, read, system or agent for a call outside home's own tools; None for one of home's own."""
     tool = str(event.get("tool_name") or "")
     args = event.get("tool_input") if isinstance(event.get("tool_input"), dict) else {}
     if tool in EDITS:
-        return None if own_path(args.get("file_path") or args.get("notebook_path"), event) else "edit"
+        return None if own_path(args.get("file_path") or args.get("notebook_path"), event, write=True) else "edit"
     if tool in READS:
         return None if own_path(args.get("file_path") or args.get("path"), event) else "read"
     if tool == "Bash":
-        return None if own_command(str(args.get("command") or "")) else "shell"
+        return None if own_command(str(args.get("command") or ""), event) else "shell"
     if tool in AGENTS:  # a subagent is not a session: the principal cannot open it, and home waits on it
         return "agent"
     if tool.startswith("mcp__") and tool.count("__") >= 2:
@@ -205,10 +256,12 @@ def calls(n: int) -> str:
 
 
 def end_turn(turn: dict) -> None:
-    """A turn that was told it was doing work is written to the log, so the next check-in and the principal see it."""
-    if turn.get("flagged") and total(turn):
-        memory.log(f"{LOGGED} {calls(total(turn))} of work in one turn ({breakdown(turn)}); it was told {turn['flagged']} "
-                   f"time{'' if turn['flagged'] == 1 else 's'} to hand it to a session.")
+    """A turn that was told is written to the log, where the principal can read it, and kept for the next check-in."""
+    if not (turn.get("flagged") and total(turn)):
+        return
+    what = f"{calls(total(turn))} outside its own tools in one turn ({breakdown(turn)})"
+    memory.log(f"{LOGGED} {what}; it was told {turn['flagged']} time{'' if turn['flagged'] == 1 else 's'}.")
+    _write(TOLD, {"turns": [*(_read(TOLD).get("turns") or []), what][-20:]})
 
 
 def turn_for(session: str, prompt: str) -> dict:
@@ -225,24 +278,23 @@ def turn_for(session: str, prompt: str) -> dict:
 
 
 def notice(turn: dict) -> str:
-    n = total(turn)
-    return (f"Midway's home guard: this is the home session, and this turn has made {calls(n)} that "
-            f"{'is' if n == 1 else 'are'} work, not following sessions ({breakdown(turn)}). In home you answer the "
-            "principal and send work to its own session. If the principal has written during this turn, answer them now. "
-            "Then start a session for the rest, with what you have found in its brief, and stop doing it here (sessions "
-            "skill, Home). Carry on only where the principal told you to do this one here. This is a notice: nothing was "
-            "refused.")
+    return (f"Midway's home guard: this is the home session, and this turn has made {calls(total(turn))} outside home's "
+            f"own tools ({breakdown(turn)}). If the principal has written during this turn, answer them now. If this is "
+            "checking a session's report, or the close-out a finished session left you, carry on. Anything else is work: "
+            "start a session for it now, with what you have found in its brief, and stop doing it here (sessions skill, "
+            "Home), unless the principal told you to do this one here. This is a notice: nothing was refused.")
 
 
 def before_tool(event: dict) -> str | None:
-    """Count a call that is work in home, and give the notice when the turn passes its allowance."""
+    """Note a call that is about to run a command only home runs; in home, count a call outside its own tools and give
+    the notice when the turn passes its allowance."""
     session = str(event.get("session_id") or "")
     if not session or event.get("agent_id") or settings()["off"]:
         return None
     args = event.get("tool_input") if isinstance(event.get("tool_input"), dict) else {}
     if event.get("tool_name") == "Bash" and marks_home(str(args.get("command") or "")):
         effort = event.get("effort") if isinstance(event.get("effort"), dict) else {}
-        mark(session, str(effort.get("level") or ""))
+        _write(CANDIDATE, {"session": session, "seen": _now(), "effort": str(effort.get("level") or "")})
     if home_session() != session:
         return None
     kind = classify(event)
@@ -262,11 +314,22 @@ def before_tool(event: dict) -> str | None:
     return notice(turn) if tell else None
 
 
+def _texts(value) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [t for v in value.values() for t in _texts(v)]
+    if isinstance(value, list):
+        return [t for v in value for t in _texts(v)]
+    return []
+
+
 def after_tool(event: dict) -> None:
-    """A session the app archived is settled on its thread. A call that says it archived nothing settles nothing."""
-    if not str(event.get("tool_name") or "").endswith("archive_session") or "unarchive" in str(event.get("tool_name")):
+    """A session the app archived is settled on its thread. An answer that says it archived nothing settles nothing."""
+    tool = str(event.get("tool_name") or "")
+    if not tool.endswith("archive_session") or tool.endswith("unarchive_session"):
         return
-    if NOT_ARCHIVED.search(json.dumps(event.get("tool_response") or "")):
+    if any(NOT_ARCHIVED.search(text) for text in _texts(event.get("tool_response"))):
         return
     args = event.get("tool_input") if isinstance(event.get("tool_input"), dict) else {}
     sessions = {v for v in args.values() if isinstance(v, str) and v.startswith("local_")}
@@ -299,6 +362,8 @@ def prompt_hook(stdin: str) -> None:
             return
         end_turn(_read(TURN))
         _write(TURN, {"session": session, **({"prompt": str(event["prompt_id"])} if event.get("prompt_id") else {})})
+        if str(event.get("prompt") or "").lstrip().startswith("/"):  # a command the principal typed runs where they typed it
+            return
         due = memory.due()
         still = (f" {len(due)} finished session{' is' if len(due) == 1 else 's are'} still listed: archive "
                  f"{'it' if len(due) == 1 else 'them'} (`midway home status` names {'it' if len(due) == 1 else 'them'}).") if due else ""
@@ -319,18 +384,20 @@ def listed() -> str:
               "`list_sessions` no longer shows is settled with `midway home archived <its local_ id>`.")
 
 
+def told(turns: list[str]) -> str:
+    return (f"home made calls outside its own tools in {len(turns)} turn{'' if len(turns) == 1 else 's'}: " + "; ".join(turns)
+            + ". Where that was not checking a session's report or a close-out, it was work that belongs in its own "
+              "session: tell the principal, and hand over at once next time (sessions skill, Home).")
+
+
 def check_in() -> str:
-    """What the check-in's log line prints after itself: the work home did itself since the last check-in, and the
-    finished sessions still listed. Nothing when there is neither."""
-    lines = memory.recent(48)
-    at = [i for i, line in enumerate(lines) if re.match(r"\d{4}-\d\d-\d\d \d\d:\d\d (?:\[[^\]]*\] )?Check-in", line)]
-    since = lines[(at[-2] + 1 if len(at) > 1 else 0):(at[-1] if at else len(lines))]
-    did = [line.split(LOGGED, 1)[1].strip() for line in since if LOGGED in line]
+    """What the check-in's log line prints after itself: the turns home was told about since the last check-in, said
+    once, and the finished sessions still listed. Nothing when there is neither."""
+    turns = _read(TOLD).get("turns") or []
     out = []
-    if did:
-        out.append(f"Since the last check-in home did work itself in {len(did)} turn{'' if len(did) == 1 else 's'}: "
-                   + "; ".join(did) + " That work belongs in its own session: say so to the principal, and hand over at once "
-                   "next time (sessions skill, Home).")
+    if turns:
+        out.append("Since the last check-in " + told(turns))
+        _write(TOLD, {})
     if listed():
         out.append(listed())
     return "\n".join(out)
@@ -344,12 +411,12 @@ def status() -> str:
     else:
         out = [f"Home is session {marked['session']}, marked {marked.get('at', '?')}"
                + (f", at {marked['effort']} effort when it last marked itself" if marked.get("effort") else "") + ".",
-               f"The guard speaks after {calls(settings()['calls'])} of work in a turn{' (it is off in settings)' if settings()['off'] else ''}; "
-               f"this turn: {calls(total(turn))} of work" + (f" ({breakdown(turn)})" if total(turn) else "") + "."]
+               f"The guard speaks after {calls(settings()['calls'])} outside home's own tools in a turn{' (it is off in settings)' if settings()['off'] else ''}; "
+               f"this turn: {calls(total(turn))} outside its own tools" + (f" ({breakdown(turn)})" if total(turn) else "") + "."]
     out.append(listed() or "No finished session is still listed.")
-    did = [line for line in memory.recent(24) if LOGGED in line]
-    out.append("In the last 24 hours:\n" + "\n".join(f"- {line}" for line in did) if did
-               else "Home did no work itself in the last 24 hours that the guard told it about.")
+    turns = _read(TOLD).get("turns") or []
+    out.append("Not yet reported at a check-in: " + told(turns) if turns
+               else "Nothing is waiting to be reported at a check-in; `midway memory recent` has the turns the guard logged.")
     return "\n".join(out)
 
 
@@ -364,26 +431,22 @@ def note(o) -> None:
 
 def main(args) -> None:
     if args.action == "mark":
-        marked = _read(MARK)
-        try:
-            fresh = datetime.now() - datetime.fromisoformat(marked.get("seen", "")) < timedelta(minutes=1)
-        except ValueError:
-            fresh = False
-        if not fresh:
+        session = confirm()
+        if not session:
             raise SystemExit("Not marked: Midway's hooks did not see this call, so the home guard is not watching this "
                              "session. Run it as a shell call of the home session itself; a plugin's hooks load when a "
                              "session starts.")
-        print(f"This session is home ({marked['session']}): the home guard watches it. Work past "
-              f"{calls(settings()['calls'])} a turn, and any edit outside your own folders, is noticed, never refused.")
+        print(f"This session is home ({session}): the home guard watches it. More than {calls(settings()['calls'])} outside "
+              "your own tools in a turn, and any edit outside your own folders, is noticed, never refused.")
     elif args.action == "unmark":
         end_turn(_read(TURN))
-        for path in (MARK, TURN):
+        for path in (MARK, CANDIDATE, TURN):
             path.unlink(missing_ok=True)
         print("No session is marked as home now.")
     elif args.action == "archived":
         if not args.sessions:
             raise SystemExit("Give the session's id: midway home archived local_<id>.")
         settled = memory.settle(set(args.sessions))
-        print(f"Settled: {', '.join(settled)}." if settled else "No thread has one of those sessions.")
+        print(f"Settled: {', '.join(settled)}." if settled else "No thread is waiting on one of those sessions.")
     else:
         print(status())
