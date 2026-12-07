@@ -57,6 +57,24 @@ To update Midway, run `claude plugin update midway@midway` (or turn on auto-upda
 
 Setup opens a local page (127.0.0.1 only) that asks who you are and what to call your orchestrator, then holds one conversation that asks only what Midway does not know yet: your company, people, products, code, how work is tracked, deployed, released and changed, where shared secrets live, who uses your products, and how you like to work. You can read, correct and delete every entry on its Knowledge step.
 
+## Updating
+
+Claude Code updates a plugin from this marketplace only when you ask it to: auto-update is off for marketplaces other than its own unless you turn it on (`/plugin`, Marketplaces). So Midway tells you instead. Once a day, at the start of a session, it has Claude Code refresh the marketplace you installed Midway from (`claude plugin marketplace update <marketplace>`, in the background, so the session never waits). From the next session start after that refresh, while that marketplace offers a newer version than the one running, your orchestrator says so in its first reply, with a line of what the new version brings, and asks once. It reads the marketplace's copy as text and runs nothing from it, and only your own yes takes the update. On your yes it runs `midway update`, which runs `claude plugin update midway@<marketplace> --scope user` for the marketplace you installed from, and nothing else; on your no, `midway update --skip` stops it offering that version again.
+
+An install on a version from before this notice existed hears nothing, so take that one update yourself. To take an update yourself at any time:
+
+```bash
+claude plugin update midway@midway --scope user
+```
+
+What stays yours, because Claude Code keeps it for the user:
+
+- **Loading the new version.** It loads when you type `/reload-plugins` or start a new session; until then a running session keeps the version it started with. The `midway` command, connectors and refresh jobs run the new version at once.
+- **A command the marketplace declares** (to install the plugin or fetch it): Claude Code shows it and asks you to accept it, and `midway update` never accepts it for you. Run the command above in a terminal and answer there.
+- **Claude Code's permission** to run `midway update`, where your settings ask for one.
+
+Turn the check off with `"updates": {"check": false}` in `settings.json`. It is also off wherever Claude Code's own updates are (`DISABLE_UPDATES`, `DISABLE_AUTOUPDATER` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`). Only the install for you (`--scope user`, as above) is checked: a project's or a local install is that project's to update, and a Midway run from a checkout (a directory marketplace or `midway launcher --pin`) is updated with git.
+
 ## Connecting your tools
 
 A tool is a fact: what it provides, and each way to reach it. For example, a tracker reached through its MCP connector:
@@ -108,6 +126,7 @@ Placeholders such as `{name}` are shell-quoted, secret values travel on stdin, a
 | `midway jobs list` / `install` / `run <job>` | The refresh jobs |
 | `midway routines` / `show <id>` / `install` / `--check` | The scheduled routines the install depends on (watchdog, restart task, refresh jobs, its own from the ontology): present, missing or stale, each one's exact prompt, and scheduling the jobs |
 | `midway memory threads` | The orchestrator's open work |
+| `midway update` / `--skip` | Take the newer Midway the marketplace it came from offers, or stop offering that version |
 | `midway restart arm`, `running`, `check`, `task --home <id>` | Clear the home session to load a new version and make sure it comes back: the state file its restart task reads, and that task's prompt |
 | `midway watchdog check`, `task` | Whether the home session has stalled, and the hourly watchdog task's prompt |
 | `midway permissions [--apply]` | The Claude Code permission entries the principal's rules permit; the principal adds them, in their own terminal |
@@ -133,7 +152,7 @@ Passwords, keys and tokens live in the system keychain. The ontology holds only 
 
 ## Security and privacy
 
-- **What leaves your machine:** your prompts and the context Claude Code sends to Claude; during setup, the conversation and what the ontology holds, sent to Claude through your own `claude` command; voice audio to ElevenLabs, only if you turn voice on; and the setup page loads fonts from Google Fonts and its graph library from unpkg.
+- **What leaves your machine:** your prompts and the context Claude Code sends to Claude; during setup, the conversation and what the ontology holds, sent to Claude through your own `claude` command; voice audio to ElevenLabs, only if you turn voice on; the setup page loads fonts from Google Fonts and its graph library from unpkg; and once a day Midway runs Claude Code's own `claude plugin marketplace update` for the marketplace Midway was installed from, which fetches that marketplace's repository from its host, as adding the marketplace did (see Updating). Midway adds nothing about you or your organisation to it; anything else the `claude` command sends is Claude Code's own, and its `DISABLE_UPDATES` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` switches stop the refresh. Nothing fetched is run until you take the update.
 - **What never leaves:** your personal graphs, your memory and your keychain. Business knowledge goes only to the repository you choose.
 - **Guard rails:** approvals and merges run only on a specific reviewed commit, refresh jobs get read-only access to the tools they read, and every write is validated before it is saved.
 - **Observability spend:** observability tools charge by the window a query scans, not its filters, so a hook refuses a log read over a day and any other time-series read over seven days, on the observability tool the ontology names and on any tool that reads logs, metrics or traces. Set the limits in `settings.json`:

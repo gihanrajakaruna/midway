@@ -63,8 +63,9 @@ READS = {"Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch"}
 AGENTS = {"Agent", "Task"}
 MONITOR = "production-monitor"  # the one agent the skills have home dispatch itself, after a release's window ends
 # Midway's own commands that are home's to run: knowledge, memory, records, what a session's brief needs (tool, repo),
-# the close-out (change), its restart and watchdog, and this guard. The sessions skill's Home section names the same.
-OWN_COMMANDS = {"know", "memory", "record", "tool", "repo", "change", "restart", "watchdog", "home"}
+# the close-out (change), its restart and watchdog, its routines, orders to a working session, taking an update on the
+# principal's yes, and this guard. The sessions skill's Home section names the same.
+OWN_COMMANDS = {"know", "memory", "record", "tool", "repo", "change", "restart", "watchdog", "routines", "order", "update", "home"}
 NEUTRAL = {"date", "echo", "printf", "true", "sleep", "cd"}  # commands that read and change nothing
 FILTERS = {"head", "tail", "cut", "wc", "grep", "sort", "uniq", "tr"}  # own only after a pipe, on another command's output
 WRITES = {">", ">>", "&>", "&>>", ">|"}
