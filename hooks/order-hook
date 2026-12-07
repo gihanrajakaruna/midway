@@ -1,0 +1,31 @@
+#!/bin/sh
+# Midway's order hook, after every tool call (PostToolUse). It runs on every call, so it is a shell script that starts
+# Midway only when an order waits in this session's inbox, and never for a subagent's call or in a Midway job, which
+# take no orders. Otherwise it exits at once and adds nothing. See lib/midway/orders.py.
+export LC_ALL=C  # byte matching: fast on a large event, whatever the locale
+inbox="${MIDWAY_HOME:-$HOME/.midway}/orders/inbox"
+waiting=  # an order waits for some session: only then is the event kept and looked at
+for order in "$inbox"/*/*.json; do
+  { [ -e "$order" ] || [ -L "$order" ]; } && waiting=1
+  break
+done
+if [ -n "${MIDWAY_JOB:-}" ] || [ -z "$waiting" ]; then
+  cat >/dev/null  # read the event all the same, so Claude Code never writes to a closed pipe
+  exit 0
+fi
+event=$(cat)
+# Claude Code writes the event's own session_id before the tool's input and result, so the first one is the session's.
+id=$(printf '%s' "$event" | head -c 4096 | grep -o '"session_id" *: *"[A-Za-z0-9_-]*"' | head -n 1 | sed 's/.*"\([A-Za-z0-9_-]*\)"$/\1/')
+work=
+for who in "${CLAUDE_CODE_HOST_SESSION_ID:-}" "$id"; do
+  [ -n "$who" ] || continue
+  for order in "$inbox/$who"/*.json; do
+    { [ -e "$order" ] || [ -L "$order" ]; } && work=1  # a dangling link too, so Midway sets it aside
+    break
+  done
+done
+[ -n "$work" ] || exit 0
+# A subagent's call: skip without starting Midway. A key nested in a tool's input may also match; that call skips, the next shows it.
+case "$event" in *'"agent_id"'*) exit 0 ;; esac
+printf '%s' "$event" | "$(dirname "$0")/../bin/midway" order hook
+exit 0
