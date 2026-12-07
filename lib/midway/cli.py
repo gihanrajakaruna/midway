@@ -121,6 +121,10 @@ def know(args):
         if os.environ.get("MIDWAY_JOB") and any(t.predicate.value == NS["mw"] + "permits" for t in triples):
             sys.exit("Refused: a refresh job reads pages anyone can write, so it never writes what lets sessions act without asking "
                      "(mw:permits). Only the principal adds that, to their own rules.")
+        if os.environ.get("MIDWAY_JOB") and any(t.object.value == NS["mw"] + "Routine" or t.predicate.value in
+                                                 {NS["mw"] + p for p in ("taskId", "prompt", "schedule")} for t in triples):
+            sys.exit("Refused: a refresh job reads pages anyone can write, so it never writes a routine (mw:Routine), whose prompt "
+                     "would run unattended on a schedule. Only the principal or the organisation's approvers declare one.")
         unread = o.unread(triples)
         if unread["lookalike"]:
             sys.exit("Refused: these use Midway's term names under another namespace, so no query would ever read them. Write "

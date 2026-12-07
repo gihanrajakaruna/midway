@@ -21,6 +21,11 @@ from pathlib import Path
 from . import jobs
 from .home import settings
 
+# Every routine Midway itself puts in the app's schedule starts its title with this, and its description with INSTALLED,
+# so the principal can tell them from their own tasks; a routine the principal or the organisation declares never has it.
+# No routine finds itself by its title, so the principal may rename one freely.
+LABEL = "\U0001F7E6 Midway \u00b7 "
+INSTALLED = "Installed by Midway: "
 # Problems: what session start names. The other states are fine, or someone's choice.
 MISSING, STALE = "missing", "stale"
 PROBLEMS = (MISSING, STALE)
@@ -40,16 +45,25 @@ def desktop() -> bool:
     return tasks_folder().is_dir() or os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "claude-desktop"
 
 
-def saved_prompt(task_id: str) -> str | None:
-    """A desktop task's prompt as the app keeps it, or None when there is no such task."""
+def saved(task_id: str) -> tuple[str, str] | None:
+    """A desktop task's description and prompt as the app keeps them, or None when there is no such task."""
     try:
         text = (tasks_folder() / task_id / "SKILL.md").read_text()
     except OSError:
         return None
+    description = ""
     if text.startswith("---"):
         end = text.find("\n---", 3)
-        text = text[end + 4:] if end >= 0 else text
-    return text.strip()
+        head, text = (text[3:end], text[end + 4:]) if end >= 0 else ("", text)
+        for line in head.splitlines():
+            if line.startswith("description:"):
+                description = line.split(":", 1)[1].strip().strip("'\"")
+    return description, text.strip()
+
+
+def saved_prompt(task_id: str) -> str | None:
+    found = saved(task_id)
+    return found[1] if found else None
 
 
 def same(a: str, b: str) -> bool:
@@ -65,27 +79,49 @@ def framework(o, use_desktop: bool) -> list[dict]:
     from .restart import task
     who = (o.run("principal") or [{}])[0]
     name = who.get("orchestratorName") or "Orchestrator"
-    watchdog = {"id": f"{slug(name)}-checkin-watchdog", "title": f"{name} check-in watchdog", "kind": "desktop",
-                "schedule": "hourly", "prompt": task("watchdog", o=o),
+    watchdog_id = f"{slug(name)}-checkin-watchdog"
+    watchdog = {"id": watchdog_id, "title": f"{LABEL}{name} check-in watchdog", "kind": "desktop", "schedule": "hourly",
+                "description": f"{INSTALLED}hourly, wakes {name}'s home session when its check-ins have stopped.",
+                "prompt": task("watchdog", o=o, task_id=watchdog_id),
                 "how": ("Hourly (any minute past the hour), on the model the principal's rules choose for it, else the cheapest, "
                         "in a permission mode that lets it run midway, message home and archive its own earlier runs.")}
-    restart = {"id": f"{slug(name)}-restart", "title": f"{name} restart after a clear", "kind": "desktop", "schedule": "armed",
+    restart = {"id": f"{slug(name)}-restart", "title": f"{LABEL}{name} restart after a clear", "kind": "desktop", "schedule": "armed",
+               "description": f"{INSTALLED}armed before {name}'s home session clears, it brings home back.",
                "how": "No schedule of its own: `midway restart arm` gives the one-time time to fire it at, before home clears."}
-    home = re.search(r"\blocal_[\w-]+", saved_prompt(restart["id"]) or "")
+    for r, command in ((watchdog, "watchdog check"), (restart, "restart check")):
+        r["id"] = adopted(r["id"], command)
+    held = saved_prompt(restart["id"])
+    home = re.search(r"\blocal_[\w-]+", held or "")
     restart["prompt"] = (task("restart", home[0], o=o) if home else
                          "Home makes it: the prompt `midway restart task --home <home's local_ id>` prints.")
-    restart["needs_home"] = not home
+    restart["needs_home"] = held is None  # with no task yet, home gives its id; a task whose prompt names none is stale
     found = [watchdog, restart]
     for r in found:
         r["state"] = desktop_state(r) if use_desktop else "no desktop app"
     return found
 
 
+def adopted(task_id: str, command: str) -> str:
+    """The id of the task already doing this job: the expected id when it exists, else one whose prompt runs `midway
+    <command>` (an install that made it before Midway named it), so home updates that one instead of making a second."""
+    if saved(task_id) is not None:
+        return task_id
+    try:
+        held = sorted(p.parent.name for p in tasks_folder().glob("*/SKILL.md") if f" {command}" in p.read_text())
+    except OSError:
+        return task_id
+    return held[0] if held else task_id
+
+
 def desktop_state(r: dict) -> str:
-    saved = saved_prompt(r["id"])
-    if saved is None:
+    """Missing; stale when its prompt, or a Midway routine's description, is not what Midway gives now; else present."""
+    found = saved(r["id"])
+    if found is None:
         return MISSING
-    return "present" if r.get("needs_home") or same(saved, r["prompt"]) else STALE
+    description, prompt = found
+    if r.get("description") and not same(description, r["description"]):
+        return STALE
+    return "present" if r.get("needs_home") or same(prompt, r["prompt"]) else STALE
 
 
 def declared(o, use_desktop: bool) -> list[dict]:
@@ -97,8 +133,11 @@ def declared(o, use_desktop: bool) -> list[dict]:
         r = {"id": row["id"], "title": row.get("label") or row["id"], "kind": "desktop", "schedule": row.get("schedule") or "",
              "prompt": row["prompt"], "model": row.get("model") or "", "graph": graph,
              "how": f"Declared in the ontology ({row['r']}, graph {graph})."}
-        if not org.personal(graph) and not org.maintainer():
-            r["state"] = "maintainer's install"
+        if graph in jobs.JOBS or graph.removeprefix("held-").removeprefix("raised-") in jobs.JOBS:
+            r["state"] = "refused"  # a refresh job's graph comes from pages anyone can write: never a scheduled prompt
+            r["how"] += " A refresh job's graph never declares a routine: declare it in the principal's graph or a business graph."
+        elif not org.personal(graph) and graph in org.files() and not org.maintainer():
+            r["state"] = "maintainer's install"  # shared knowledge: kept once, centrally, as a shared refresh job is
         elif not use_desktop:
             r["state"] = MISSING
             r["how"] += " It needs the Claude desktop app, which this install has not used."
@@ -108,24 +147,26 @@ def declared(o, use_desktop: bool) -> list[dict]:
     return found
 
 
-def scheduled() -> set[str]:
-    """The refresh jobs this machine has scheduled and loaded."""
-    names = list(jobs.JOBS)
+def scheduled(names: list[str]) -> set[str]:
+    """Which of these refresh jobs this machine has scheduled and loaded. The scheduler is asked only about jobs whose
+    agent or timer file is written, and given five seconds: one that hangs raises, so session start says the check failed
+    rather than wait out its hook or call a job missing."""
     if sys.platform == "darwin":
-        agents = Path.home() / "Library" / "LaunchAgents"
-        try:
-            listed = subprocess.run(["launchctl", "list"], capture_output=True, text=True).stdout.split()
-        except OSError:
-            return set()
-        return {n for n in names if f"dev.midway.{n}" in listed and (agents / f"dev.midway.{n}.plist").exists()}
-    if sys.platform.startswith("linux"):
-        units = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user"
-        written = [n for n in names if (units / f"midway-{n}.timer").exists()]  # systemctl prints nothing for a unit it lacks
+        written = [n for n in names if jobs.agent(n)[1].exists()]
         if not written:
             return set()
         try:
-            told = subprocess.run(["systemctl", "--user", "is-enabled", *(f"midway-{n}.timer" for n in written)],
-                                  capture_output=True, text=True).stdout.split()
+            listed = subprocess.run(["launchctl", "list"], capture_output=True, text=True, timeout=5).stdout.split()
+        except OSError:
+            return set()
+        return {n for n in written if jobs.agent(n)[0] in listed}
+    if sys.platform.startswith("linux"):
+        written = [n for n in names if (jobs.units() / jobs.timer(n)).exists()]  # systemctl prints nothing for a unit it lacks
+        if not written:
+            return set()
+        try:
+            told = subprocess.run(["systemctl", "--user", "is-enabled", *(jobs.timer(n) for n in written)],
+                                  capture_output=True, text=True, timeout=5).stdout.split()
         except OSError:
             return set()
         return {n for n, state in zip(written, told) if state == "enabled"}
@@ -134,14 +175,15 @@ def scheduled() -> set[str]:
 
 def refresh_jobs() -> list[dict]:
     run, off = settings()["jobs"].get("run", "local"), jobs.turned_off()
-    loaded = scheduled() if run == "local" else set()
+    loaded = scheduled(list(jobs.JOBS)) if run != "cloud" else set()
     found = []
     for name, j in jobs.JOBS.items():
         r = {"id": f"job-{name}", "title": f"Refresh job {name}", "kind": "job", "schedule": j["every"], "prompt": "",
              "how": f"{j['what']} Scheduled by `midway routines install` (or `midway jobs install`) with launchd or systemd."}
         if run == "off" or name in off:
-            r["state"] = "off"
-            r["how"] += " Turned off in settings.json (jobs.run, or jobs.off)."
+            r["state"] = STALE if name in loaded else "off"
+            r["how"] += (" Turned off in settings.json (jobs.run, or jobs.off)" + (", but still scheduled on this machine: "
+                         "`midway routines install` takes it off." if name in loaded else "."))
         elif jobs.shared(name):
             r["state"] = "maintainer's install"
         elif run == "cloud":
@@ -175,7 +217,8 @@ def session_note(o) -> str:
         return f"\n\n## Routines\nMidway could not check this install's scheduled routines ({str(e)[:150]}): run `midway routines`.\n"
     if not wrong:
         return ""
-    named = ", ".join(f"{r['id']} ({r['state']})" for r in wrong[:8]) + (f" and {len(wrong) - 8} more" if len(wrong) > 8 else "")
+    named = ", ".join(f"{r['id']} ({r['state']})" for r in wrong[:15]) + (
+        f" and {len(wrong) - 15} more, which `midway routines` lists" if len(wrong) > 15 else "")
     desk = [r for r in wrong if r["kind"] == "desktop"]
     jobs_ = [r for r in wrong if r["kind"] == "job"]
     out = f"\n\n## Routines\n{len(wrong)} scheduled routine{'s' if len(wrong) != 1 else ''} this install depends on: {named}."
@@ -183,7 +226,7 @@ def session_note(o) -> str:
         out += " `midway routines install` schedules the refresh jobs on this machine."
     if desk:
         out += (" Desktop tasks are made only by the home session, with the scheduled-task tools: create or update each there "
-                "now with the id, title, schedule and exact prompt `midway routines show <id>` prints (sessions skill, Routines).")
+                "now with the id, title, description, schedule and exact prompt `midway routines show <id>` prints (sessions skill, Routines).")
     return out + " Until then this install does not wake or refresh by itself.\n"
 
 
@@ -200,6 +243,8 @@ def show(found: list[dict], task_id: str):
         raise SystemExit(f"No routine {task_id}. One of: {', '.join(r['id'] for r in found)}")
     r = match[0]
     print(f"id: {r['id']}\ntitle: {r['title']}\nkind: {r['kind']}\nschedule: {r['schedule']}\nstate: {r['state']}")
+    if r.get("description"):
+        print(f"description: {r['description']}")
     if r.get("model"):
         print(f"model: {r['model']}")
     print(f"how: {r['how']}")
@@ -209,8 +254,7 @@ def show(found: list[dict], task_id: str):
 
 def main(args):
     if args.routines == "install":
-        lines = jobs.install()
-        print("\n".join(lines))
+        print("\n".join(jobs.install()))
     found = every()
     if args.routines == "show":
         return show(found, args.id)
