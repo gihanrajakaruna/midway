@@ -230,7 +230,7 @@ def session_start_room():
               "Shorten one, or set it to the stage it matters at (mw:appliesAt) instead of always.")
 
 
-def session_context(o, synced: str = "", update: str = "") -> tuple[str, list[str]]:
+def session_context(o, synced: str = "", update: list[str] | None = None) -> tuple[str, list[str]]:
     """The orchestrator's session-start text, and the labels of any "always" rules it names without printing, to fit."""
     from . import org
     who = o.run("principal")
@@ -314,13 +314,13 @@ def session_context(o, synced: str = "", update: str = "") -> tuple[str, list[st
 
     # The whole must fit CONTEXT_LIMIT, so the least needed parts shorten or drop first. If it still does not fit, the
     # longest "always" rules are named instead of printed, never cut off, and `midway know add` warns when that starts.
-    parts = {"shared": shared, "threads": threads, "queries": queries, "holds": holds}
+    parts = {"shared": shared, "update": update or [""], "threads": threads, "queries": queries, "holds": holds}
     pick = {k: 0 for k in parts}
 
     def text() -> str:
-        return guide.rstrip("\n") + "\n" + how() + lost + update + "".join(parts[k][pick[k]] for k in ("shared", "threads", "queries", "holds"))
+        return guide.rstrip("\n") + "\n" + how() + lost + "".join(parts[k][pick[k]] for k in ("update", "shared", "threads", "queries", "holds"))
 
-    for k in ("holds", "queries", "threads", "shared"):
+    for k in ("holds", "queries", "update", "threads", "shared"):
         while len(text()) > CONTEXT_LIMIT and pick[k] < len(parts[k]) - 1:
             pick[k] += 1
     while len(text()) > CONTEXT_LIMIT and full:
