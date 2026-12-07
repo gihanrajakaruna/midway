@@ -1,5 +1,5 @@
 {
-  "description": "Midway: every session starts with the orchestrator's guide, the ontology's summary and its open threads; a compaction is told what a hand-over keeps, and is followed by the sessions working on open threads; a plugin command the principal types opens a thread in its memory; an order sent to a session is put beside its next tool result, and one its own call drafted is sent; an observability or time-series read wider than the install allows is refused.",
+  "description": "Midway: every session starts with the orchestrator's guide, the ontology's summary and its open threads; a compaction is told what a hand-over keeps, and is followed by the sessions working on open threads; a plugin command the principal types opens a thread in its memory; an order sent to a session is put beside its next tool result, as a signal to stop and take the sender's message; an observability or time-series read wider than the install allows is refused.",
   "hooks": {
     "SessionStart": [
       {
