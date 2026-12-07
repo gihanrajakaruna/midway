@@ -1134,6 +1134,12 @@ class Midway(unittest.TestCase):
                        'mw:supersedes a owl:SymmetricProperty .', 'mw:undoes owl:inverseOf mw:supersedes .'):
             self.assertIn("never writes a routine", self.add(change, graph="wiki", ok=False), f"nor retires one: {change}")
         self.assertIn("never writes a routine", self.midway("know", "retire", "id:routine-mine", "--by", "id:page-x", ok=False))
+        for change in ('rdfs:label rdfs:subPropertyOf mw:model .', 'rdfs:label rdfs:subPropertyOf mw:schedule .'):
+            self.assertIn("never writes a routine", self.add(change, graph="wiki", ok=False), f"nor sets one's values: {change}")
+        self.assertIn("never writes a routine", self.midway("know", "add", "--graph", "principal", "--replace",
+                                                            stdin='id:page-y rdfs:label "y" .', ok=False),
+                      "nor replaces a graph that holds one")
+        self.add('id:page-x mw:retired true .', graph="wiki")  # a job still retires what is not a routine
         self.assertEqual(self.states()["mine"], "missing", "still expected after every attempt")
         del self.env["MIDWAY_JOB"]
         self.add(routine, graph="wiki")  # as if it got there some other way
@@ -1165,6 +1171,13 @@ class Midway(unittest.TestCase):
         finished = json.loads(done.stdout.strip().splitlines()[-1])
         self.assertEqual(finished["routines"], [], "an error is never counted as a routine")
         self.assertIn("timed out", finished["routinesUnchecked"])
+        del self.env["FAKE_SCHEDULER_HANGS"]
+        done = subprocess.run(["uv", "run", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
+                               "python", "-c", code], capture_output=True, text=True, timeout=300,
+                              env={**self.env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib")})
+        saved = json.loads((Path(self.env["MIDWAY_HOME"]) / "settings.json").read_text())["setup"]
+        self.assertEqual((saved["routinesUnchecked"], saved["routines"]), ("", ["alex-checkin-watchdog", "alex-restart"]),
+                         "a later check that answers replaces the earlier failure")
 
     def test_jobs_run_in_the_cloud_are_named_as_such(self):
         self.scheduler()

@@ -517,9 +517,7 @@ def finish(b):
             desk = [r["id"] for r in routines.problems(onto) if r["kind"] == "desktop"]
     except Exception as e:  # noqa: BLE001 - setup is recorded whatever the scheduler says; session start checks again
         desk, unchecked = [], str(e)[:120]
-    done = {"completed": org.now(), "jobs": lines, "routines": desk, "desktop": routines.desktop()}
-    if unchecked:
-        done["routinesUnchecked"] = unchecked
+    done = {"completed": org.now(), "jobs": lines, "routines": desk, "desktop": routines.desktop(), "routinesUnchecked": unchecked}
     save_settings({"setup": done})
     return {"ok": True, **done}
 
