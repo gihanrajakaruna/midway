@@ -26,6 +26,7 @@ midway journeys --environment test --grep <tag>     # only the journeys with thi
 ## Accounts and secrets
 - Each persona has its own account per environment. The username is in the ontology; the password is in the keychain under the account's `mw:secretRef`, and only the runner reads it. You never read, type or print a password, in a browser or anywhere else.
 - `midway secret check <name>` says whether a secret is set. When one is missing, give the principal `midway secret set <name>` to run in their own terminal.
+- While a run is going, its processes carry the sign-in secrets in their environment, and a process listing can print them. Never list processes with their full command lines or environment: to see whether a run is alive, match by name and print process ids only, or read the run's own output.
 - One sign-in attempt per run, so an account never locks. A failed sign-in is reported, never retried in a loop.
 - Production runs only as accounts with `mw:approvedForProduction true`. That approval is the principal's, given on the setup page; never record it yourself. Production journeys read by default; a journey that writes there uses only records its persona creates and removes, and only where a rule allows it.
 

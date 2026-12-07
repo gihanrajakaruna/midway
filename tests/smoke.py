@@ -915,5 +915,32 @@ class Midway(unittest.TestCase):
         for mark in set(re.findall(r"--mark (\w+)", deliver)):
             self.assertIn(mark, takes)
 
+    def test_the_skills_carry_what_installs_kept_as_rules_of_their_own(self):
+        """Behaviour every install needs is said in the skills, so no install holds it as a rule of its own: what a refusal
+        means, a question that stands on its own, the checks before a production deploy and before an approval."""
+        root = MIDWAY.parents[1]
+        deliver = (root / "skills" / "deliver" / "SKILL.md").read_text()
+        for words in ("A call denied with no reason given is most often a permission setting",
+                      "is never written down as a standing rule",
+                      "Each question stands on its own",
+                      "Before asking for a sign-in, open the page",
+                      "a ticket's status follows the work",
+                      "becomes a ticket (Report) and a line to the principal",
+                      "the go-ahead has ended",
+                      "after every push, the first and each later one, in the same turn",
+                      "their silence is never green",
+                      "look for an incident that is open",
+                      "read what production runs now",
+                      "It lists only what waits on someone else or on a time not yet come"):
+            self.assertIn(words, deliver)
+        self.assertLess(deliver.index("look for an incident that is open"), deliver.index("## 6. Monitor"), "the incident check comes before the deploy")
+        review = (root / "skills" / "review" / "SKILL.md").read_text()
+        self.assertIn("Immediately before approving, read the change's open threads", review)
+        self.assertIn("is not a result", (root / "agents" / "pipeline-watcher.md").read_text())
+        self.assertIn("Never list processes with their full command lines or environment", (root / "skills" / "journeys" / "SKILL.md").read_text())
+        for text in (deliver, review):  # generic: a skill names no organisation, tool vendor or person
+            for name in ("GitLab", "Jira", "New Relic", "Bugbot", "LaunchDarkly"):
+                self.assertNotIn(name, text.replace("(GitLab or GitHub, whichever the ontology names for the code host", ""))
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
