@@ -11,7 +11,11 @@ from urllib.parse import urlparse
 from .home import HOME, settings
 
 BASICS = ["git", "uv", "python3", "node", "npx", "docker"]  # what any delivery machine may have; no vendor's tools
-PROGRAMS = """SELECT DISTINCT ?command WHERE { ?b a mw:Binding ; mw:mode "cli" ; mw:command ?command }"""
+# A binding is used only while it is live: not retired, and reached by a live tool if any tool reaches it. Correcting a
+# connector by adding a new binding and retiring the old must never merge the two.
+LIVE = """FILTER NOT EXISTS { ?b mw:retired true }
+  FILTER (NOT EXISTS { ?anyTool mw:reachedBy ?b } || EXISTS { ?liveTool mw:reachedBy ?b FILTER NOT EXISTS { ?liveTool mw:retired true } })"""
+PROGRAMS = """SELECT DISTINCT ?command WHERE { ?b a mw:Binding ; mw:mode "cli" ; mw:command ?command . LIVE }""".replace("LIVE", LIVE)
 
 
 def clis() -> list[str]:
@@ -86,11 +90,11 @@ def ready(binding: dict, servers: dict) -> bool:
     return mode == "browser" and bool(binding.get("baseUrl"))
 
 
-CONNECTORS = """SELECT DISTINCT ?server ?url ?header ?command WHERE { ?b mw:mode "mcp" ; mw:mcpServer ?server .
-  OPTIONAL { ?b mw:baseUrl ?url } OPTIONAL { ?b mw:header ?header } OPTIONAL { ?b mw:command ?command } }"""
+CONNECTORS = """SELECT DISTINCT ?server ?url ?header ?command WHERE { ?b mw:mode "mcp" ; mw:mcpServer ?server . LIVE
+  OPTIONAL { ?b mw:baseUrl ?url } OPTIONAL { ?b mw:header ?header } OPTIONAL { ?b mw:command ?command } }""".replace("LIVE", LIVE)
 LOCAL = """SELECT ?command (GROUP_CONCAT(DISTINCT ?env; separator="\\n") AS ?envs) (GROUP_CONCAT(DISTINCT ?secret; separator="\\n") AS ?secrets)
-  WHERE { ?b mw:mode "mcp" ; mw:mcpServer $server ; mw:command ?command .
-  OPTIONAL { ?b mw:env ?env } OPTIONAL { ?b mw:secretEnv ?secret } } GROUP BY ?command"""
+  WHERE { ?b mw:mode "mcp" ; mw:mcpServer $server ; mw:command ?command . LIVE
+  OPTIONAL { ?b mw:env ?env } OPTIONAL { ?b mw:secretEnv ?secret } } GROUP BY ?command""".replace("LIVE", LIVE)
 
 
 def connect(scope: str = "user") -> list[str]:

@@ -4,6 +4,8 @@ Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor ve
 
 ## Unreleased
 
+- A retired binding is never used: `midway mcp-run`, `midway connect`, the programs `discover` looks for and the review account's token (`midway approve`) leave out a binding marked `mw:retired`, or one only retired tools reach. Before, correcting a local connector by adding a new binding and retiring the old one ran it with both bindings' environment merged.
+
 Behaviour that installs had been keeping as their own rules, and that every install needs:
 
 - Deliver, refusals: a call denied with no reason is most often a permission setting, confirmed with the smallest harmless call of the same kind; a guard doing its job means the work changes, not the guard; and one unexplained refusal is never written down as a standing rule, because the duty stays and is tried again when next due.
