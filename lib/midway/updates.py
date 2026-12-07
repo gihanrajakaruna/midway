@@ -186,14 +186,11 @@ def session_note(fetch: bool = True) -> list[str]:
         if not checking() or os.environ.get("MIDWAY_ROOT") or settings().get("root"):
             return [""]  # a checkout runs outside sessions: `midway update` would not reach this copy, and git updates it
         now = running()
-        market = came_from()
-        if not market:
-            return loaded_late(now, None)
-        mine = user_install(market)
-        if mine and newer(mine.get("version"), now):  # taken already: only to load
-            return loaded_late(now, market)
-        if not this_install():
+        if not came_from():  # no install names this copy any more: an update came after the session started
+            return loaded_late(now)
+        if not this_install():  # a project's or a local install, which only that project's settings update
             return [""]
+        market = this_install()["marketplace"]
         if fetch:
             refresh(market)
         found = offered(market)
@@ -219,15 +216,14 @@ def session_note(fetch: bool = True) -> list[str]:
         return [""]
 
 
-def loaded_late(now: str, market: str | None) -> list[str]:
+def loaded_late(now: str) -> list[str]:
     """For a copy Claude Code installed that is no longer its record (an update came after this session started, and a
     clear or a compaction runs session start again): the newer version installed from the same marketplace, if any."""
     cache = (plugins() / "cache").resolve()
     here = ROOT.resolve()
-    if not market:
-        if cache not in here.parents:  # a checkout or a directory marketplace: never checked
-            return [""]
-        market = here.relative_to(cache).parts[0]
+    if cache not in here.parents:  # a checkout or a directory marketplace: never checked
+        return [""]
+    market = here.relative_to(cache).parts[0]
     taken = user_install(market)
     if not taken or not newer(taken.get("version"), now):
         return [""]

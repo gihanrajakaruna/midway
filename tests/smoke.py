@@ -1135,8 +1135,8 @@ if sys.argv[1:3] == ["plugin", "update"] and mode != "unchanged":
         self.assertIn("/reload-plugins", out)
         self.assertFalse((Path(self.tmp.name) / "marketplace-code-ran").exists(), "nothing from the marketplace's copy ran")
         after = self.midway("context")  # a clear runs session start again from the copy it started with
-        self.assertIn(f"Midway {self.newer()} is installed, but this session runs {self.running()}", after)
-        self.assertNotIn("midway update`", after, "taken already, though another scope's record still names this copy")
+        self.assertNotIn("## Update", after, "a project's record still names this copy: it may be what loads here, so neither "
+                                             "an offer nor a reload Midway cannot vouch for")
 
     def test_update_says_so_when_it_did_not_take_and_where_there_is_nothing_newer(self):
         self.add(INSTALL, graph="install")
@@ -1181,6 +1181,25 @@ if sys.argv[1:3] == ["plugin", "update"] and mode != "unchanged":
         (Path(self.tmp.name) / "slow-pid").unlink()
         self.env["FAKE_CLAUDE"] = "slow-install"  # Claude Code installs it, then is slow to finish
         self.assertIn(f"Midway {self.newer()} is installed", self.midway("update"), "what was installed, read again after the stop")
+
+    def test_a_copy_only_a_project_install_names_is_left_to_that_project(self):
+        self.add(INSTALL, graph="install")
+        self.marketplace(self.newer(), refresh=True)
+        path = Path(self.env["CLAUDE_CONFIG_DIR"]) / "plugins" / "installed_plugins.json"
+        data = json.loads(path.read_text())
+        data["plugins"]["midway@tools-market"][1].update(installPath="/the/users/copy", version=self.newer())
+        path.write_text(json.dumps(data))
+        out = self.midway("context")
+        self.assertNotIn("## Update", out, "a reload here loads the project's copy, not the user's")
+        self.assertFalse((Path(self.env["MIDWAY_HOME"]) / "cache" / "update-check").exists(), "and nothing is refreshed for it")
+        self.assertIn("not installed from a marketplace for the user", self.midway("update", ok=False))
+
+    def test_a_limit_set_wrongly_never_fails_session_start(self):
+        self.add(INSTALL, graph="install")
+        self.marketplace(self.newer(), refresh=True)
+        self.env.update(MIDWAY_REFRESH_LIMIT="abc", MIDWAY_UPDATE_LIMIT="2s")
+        self.assertIn(f"Midway {self.newer()} is waiting", self.midway("context"))
+        self.assertEqual(len(self.claude_ran(1)), 1, "the refresh still starts, with the default limit")
 
     def test_update_refuses_a_midway_not_installed_from_a_marketplace(self):
         self.marketplace(self.newer(), installed_at="/some/other/copy")
