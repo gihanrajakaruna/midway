@@ -123,8 +123,8 @@ def install() -> list[str]:
         uninstall()
         return ["Refresh jobs are off on this install (settings.json jobs.run): none is scheduled on this machine."]
     if run == "cloud":
-        return [f"Cloud routine {name} ({j['every']}): ask the orchestrator to create it with the schedule skill: "
-                f"'Run the Midway refresh job {name}.'" for name, j in JOBS.items()]
+        return [f"Cloud routine {name} ({j['every']}): ask the orchestrator to create it with the schedule skill, titled "
+                f"'\U0001F7E6 Midway \u00b7 Refresh job {name}': 'Run the Midway refresh job {name}.'" for name, j in JOBS.items()]
     ensure()
     schedule = {"darwin": launchd, "linux": systemd}.get(sys.platform)
     logs, done = HOME / "jobs", []

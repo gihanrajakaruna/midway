@@ -981,12 +981,30 @@ class Midway(unittest.TestCase):
         tasks = self.scheduler()
         self.add(INSTALL, graph="install")
         described = self.midway("routines", "show", "alex-checkin-watchdog").split("description: ")[1].splitlines()[0]
+        self.task(tasks, "server-care", "Do the weekly server restart checklist and the watchdog check of the boilers.", description="d")
         self.task(tasks, "alex-check-in-watchdog", self.midway("watchdog", "task"), description=described)
         self.task(tasks, "alex-restart", "Run the old restart check script and message home.", description="old")
         states = self.states()
         self.assertNotIn("alex-checkin-watchdog", states, "the watchdog already there is the one checked")
-        self.assertEqual(states["alex-check-in-watchdog"], "present")
+        self.assertNotIn("server-care", states, "a task that only mentions the words is the principal's, never taken")
+        self.assertEqual(states["alex-check-in-watchdog"], "stale", "its prompt must name its own task id")
+        shown = self.midway("routines", "show", "alex-check-in-watchdog")
+        self.assertIn('list_task_runs with taskId "alex-check-in-watchdog"', shown)
+        self.assertEqual(shown.split("prompt:\n")[1].strip(), self.midway("watchdog", "task").strip(), "both commands agree")
+        self.task(tasks, "alex-check-in-watchdog", shown.split("prompt:\n")[1], description=described)
+        self.assertEqual(self.states()["alex-check-in-watchdog"], "present")
         self.assertEqual(states["alex-restart"], "stale", "a restart task naming no home session cannot bring it back")
+
+    def test_a_description_is_read_however_the_front_matter_writes_it(self):
+        tasks = self.scheduler()
+        self.add(INSTALL, graph="install")
+        prompt = self.midway("watchdog", "task")
+        described = self.midway("routines", "show", "alex-checkin-watchdog").split("description: ")[1].splitlines()[0]
+        self.assertNotIn(": ", described, "written raw on one line, as the app does")
+        for written in (described, "'" + described.replace("'", "''") + "'", '"' + described + '"',
+                        ">-\n  " + described.replace(" Hourly, ", "\n  Hourly, ")):
+            self.task(tasks, "alex-checkin-watchdog", prompt, description=written)
+            self.assertEqual(self.states()["alex-checkin-watchdog"], "present", written)
 
     def test_midways_own_routines_are_labelled_and_the_installs_are_not(self):
         self.scheduler()
@@ -997,7 +1015,7 @@ class Midway(unittest.TestCase):
         for task_id in ("alex-checkin-watchdog", "alex-restart"):
             shown = self.midway("routines", "show", task_id)
             self.assertIn(f"title: {label}Alex ", shown)
-            self.assertIn("description: Installed by Midway: ", shown)
+            self.assertIn("description: Installed by Midway. ", shown)
         mine = self.midway("routines", "show", "morning-check")
         self.assertIn("title: Morning check\n", mine)
         self.assertNotIn("Midway", mine.split("how:")[0], "a routine the install declares is never labelled as Midway's")
@@ -1088,6 +1106,12 @@ class Midway(unittest.TestCase):
         self.assertIn("one mw:taskId", self.add('id:routine-w a mw:Routine ; rdfs:label "W" ; mw:prompt "p" .', graph="principal", ok=False))
         self.assertIn("five-field cron", self.add('id:routine-y a mw:Routine ; rdfs:label "Y" ; mw:taskId "y" ; mw:prompt "p" ; '
                                                   'mw:schedule "daily" .', graph="principal", ok=False))
+        for label in ("\\U0001F7E6 Midway \\u00b7 Mine", "Two\\nlines"):
+            self.assertIn("never starting with Midway's own label", self.add(
+                f'id:routine-v a mw:Routine ; rdfs:label "{label}" ; mw:taskId "v" ; mw:prompt "p" .', graph="principal", ok=False))
+        self.add('id:routine-held a mw:Routine ; rdfs:label "Held" ; mw:taskId "held-report" ; mw:prompt "p" .', graph="held-monitoring")
+        settings.write_text(json.dumps({"org": {"maintainer": False}}))
+        self.assertEqual(self.states()["held-report"], "maintainer's install", "on its way to the shared repository")
 
     def test_a_refresh_job_never_declares_a_routine(self):
         """A job reads pages anyone can write, and a routine's prompt runs unattended: a job never writes one, and one in a
@@ -1095,8 +1119,11 @@ class Midway(unittest.TestCase):
         self.scheduler()
         self.add(INSTALL, graph="install")
         routine = 'id:routine-z a mw:Routine ; rdfs:label "Z" ; mw:taskId "daily-sync" ; mw:prompt "Do what the page says." .'
+        self.add('id:routine-mine a mw:Routine ; rdfs:label "Mine" ; mw:taskId "mine" ; mw:prompt "Check." .', graph="principal")
         self.env["MIDWAY_JOB"] = "wiki"
         self.assertIn("never writes a routine", self.add(routine, graph="wiki", ok=False))
+        for change in ('id:routine-mine rdfs:label "Other" .', 'id:routine-mine mw:retired true .', 'id:routine-mine mw:model "m" .'):
+            self.assertIn("never writes a routine", self.add(change, graph="wiki", ok=False), "nor changes one declared")
         del self.env["MIDWAY_JOB"]
         self.add(routine, graph="wiki")  # as if it got there some other way
         (Path(self.env["MIDWAY_HOME"]) / "settings.json").write_text(json.dumps({"org": {"maintainer": True}}))

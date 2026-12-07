@@ -25,7 +25,7 @@ from .home import settings
 # so the principal can tell them from their own tasks; a routine the principal or the organisation declares never has it.
 # No routine finds itself by its title, so the principal may rename one freely.
 LABEL = "\U0001F7E6 Midway \u00b7 "
-INSTALLED = "Installed by Midway: "
+INSTALLED = "Installed by Midway. "  # plain words: the app writes the description raw on one front-matter line
 # Problems: what session start names. The other states are fine, or someone's choice.
 MISSING, STALE = "missing", "stale"
 PROBLEMS = (MISSING, STALE)
@@ -48,16 +48,24 @@ def desktop() -> bool:
 def saved(task_id: str) -> tuple[str, str] | None:
     """A desktop task's description and prompt as the app keeps them, or None when there is no such task."""
     try:
-        text = (tasks_folder() / task_id / "SKILL.md").read_text()
+        text = (tasks_folder() / task_id / "SKILL.md").read_text(errors="replace")
     except OSError:
         return None
     description = ""
     if text.startswith("---"):
         end = text.find("\n---", 3)
         head, text = (text[3:end], text[end + 4:]) if end >= 0 else ("", text)
-        for line in head.splitlines():
+        lines = head.splitlines()
+        for n, line in enumerate(lines):
             if line.startswith("description:"):
-                description = line.split(":", 1)[1].strip().strip("'\"")
+                value = line.split(":", 1)[1].strip()
+                if value in (">", ">-", "|", "|-"):  # a folded or literal block: the indented lines after it
+                    value = " ".join(x.strip() for x in lines[n + 1:] if x.startswith((" ", "\t")))
+                elif len(value) > 1 and value[0] == value[-1] == "'":
+                    value = value[1:-1].replace("''", "'")
+                elif len(value) > 1 and value[0] == value[-1] == '"':
+                    value = value[1:-1].replace('\\"', '"')
+                description = value
     return description, text.strip()
 
 
@@ -74,22 +82,29 @@ def slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "orchestrator"
 
 
+def orchestrator(o) -> str:
+    return (o.run("principal") or [{}])[0].get("orchestratorName") or "Orchestrator"
+
+
+def watchdog_id(o) -> str:
+    """The watchdog task's id: the one already running Midway's watchdog check, else the one named after the orchestrator."""
+    return adopted(f"{slug(orchestrator(o))}-checkin-watchdog", "watchdog check")
+
+
 def framework(o, use_desktop: bool) -> list[dict]:
     """The check-in watchdog and the restart task, named after the orchestrator."""
     from .restart import task
-    who = (o.run("principal") or [{}])[0]
-    name = who.get("orchestratorName") or "Orchestrator"
-    watchdog_id = f"{slug(name)}-checkin-watchdog"
-    watchdog = {"id": watchdog_id, "title": f"{LABEL}{name} check-in watchdog", "kind": "desktop", "schedule": "hourly",
-                "description": f"{INSTALLED}hourly, wakes {name}'s home session when its check-ins have stopped.",
-                "prompt": task("watchdog", o=o, task_id=watchdog_id),
+    name = orchestrator(o)
+    wid = watchdog_id(o)
+    watchdog = {"id": wid, "title": f"{LABEL}{name} check-in watchdog", "kind": "desktop", "schedule": "hourly",
+                "description": f"{INSTALLED}Hourly, it wakes the home session of {name} when check-ins have stopped.",
+                "prompt": task("watchdog", o=o, task_id=wid),
                 "how": ("Hourly (any minute past the hour), on the model the principal's rules choose for it, else the cheapest, "
                         "in a permission mode that lets it run midway, message home and archive its own earlier runs.")}
     restart = {"id": f"{slug(name)}-restart", "title": f"{LABEL}{name} restart after a clear", "kind": "desktop", "schedule": "armed",
-               "description": f"{INSTALLED}armed before {name}'s home session clears, it brings home back.",
+               "description": f"{INSTALLED}Armed before the home session of {name} clears, it brings home back.",
                "how": "No schedule of its own: `midway restart arm` gives the one-time time to fire it at, before home clears."}
-    for r, command in ((watchdog, "watchdog check"), (restart, "restart check")):
-        r["id"] = adopted(r["id"], command)
+    restart["id"] = adopted(restart["id"], "restart check")
     held = saved_prompt(restart["id"])
     home = re.search(r"\blocal_[\w-]+", held or "")
     restart["prompt"] = (task("restart", home[0], o=o) if home else
@@ -102,15 +117,18 @@ def framework(o, use_desktop: bool) -> list[dict]:
 
 
 def adopted(task_id: str, command: str) -> str:
-    """The id of the task already doing this job: the expected id when it exists, else one whose prompt runs `midway
-    <command>` (an install that made it before Midway named it), so home updates that one instead of making a second."""
+    """The id of the task already doing this job: the expected id when it exists, else the one task whose prompt runs
+    Midway's own `<launcher> <command>` (made before Midway named it), so home updates that one instead of making a
+    second. A task that only mentions the words is not Midway's; with more than one candidate, none is taken."""
+    from .launcher import command as launcher
     if saved(task_id) is not None:
         return task_id
+    runs = f"`{launcher()} {command}"
     try:
-        held = sorted(p.parent.name for p in tasks_folder().glob("*/SKILL.md") if f" {command}" in p.read_text())
+        held = [p.parent.name for p in tasks_folder().glob("*/SKILL.md") if runs in p.read_text(errors="replace")]
     except OSError:
         return task_id
-    return held[0] if held else task_id
+    return held[0] if len(held) == 1 else task_id
 
 
 def desktop_state(r: dict) -> str:
@@ -136,7 +154,8 @@ def declared(o, use_desktop: bool) -> list[dict]:
         if graph in jobs.JOBS or graph.removeprefix("held-").removeprefix("raised-") in jobs.JOBS:
             r["state"] = "refused"  # a refresh job's graph comes from pages anyone can write: never a scheduled prompt
             r["how"] += " A refresh job's graph never declares a routine: declare it in the principal's graph or a business graph."
-        elif not org.personal(graph) and graph in org.files() and not org.maintainer():
+        elif (not org.personal(graph) and not org.maintainer()
+              and (graph.startswith((org.HELD, org.RAISED)) or graph in org.files())):
             r["state"] = "maintainer's install"  # shared knowledge: kept once, centrally, as a shared refresh job is
         elif not use_desktop:
             r["state"] = MISSING
@@ -255,7 +274,10 @@ def show(found: list[dict], task_id: str):
 def main(args):
     if args.routines == "install":
         print("\n".join(jobs.install()))
-    found = every()
+    try:
+        found = every()
+    except subprocess.TimeoutExpired as e:
+        raise SystemExit(f"This machine's scheduler did not answer in {e.timeout:g} seconds ({e.cmd[0]}): run `midway routines` again.")
     if args.routines == "show":
         return show(found, args.id)
     table(found)

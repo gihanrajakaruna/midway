@@ -194,7 +194,7 @@ def task(kind: str, home: str = "", o=None, task_id: str = "") -> str:
     text = (ROOT / "templates" / f"{kind}-task.md").read_text()
     return text.format(orchestrator=who.get("orchestratorName") or "the orchestrator",
                        principal=who.get("callName") or who.get("principalName") or "the principal",
-                       midway=command(), home=home, task_id=task_id or f"{routines.slug(who.get('orchestratorName') or '')}-checkin-watchdog").strip()
+                       midway=command(), home=home, task_id=task_id or routines.watchdog_id(o or Ontology())).strip()
 
 
 def main(args):

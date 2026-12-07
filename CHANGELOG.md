@@ -9,8 +9,8 @@ Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor ve
 - Setup's last step names the routines left for the home session to make.
 - Every routine Midway brings is labelled as Midway's in the app's schedule: its title starts with "🟦 Midway · " and its description with "Installed by Midway", and `midway routines` calls it stale when its description lacks that. A routine the principal or the organisation declares never has the label. The watchdog finds its own earlier runs by its task's id (`list_task_runs`), not by its title, so a task can be renamed freely.
 - settings.json `"jobs": {"off": ["<job>"]}` keeps a job off this machine's schedule, for one the install runs some other way: `midway routines install` (and `jobs install`) takes it off, and with `jobs.run` "off" takes every job off. A job off in settings but still scheduled is reported stale.
-- A refresh job never writes a routine (`know add` refuses `mw:Routine` and its terms inside a job, as it refuses `mw:permits`), and a routine in a refresh job's graph is never expected: a routine's prompt runs unattended, and a job reads pages anyone can write.
-- A watchdog or restart task an install made under another id before this release is found by the command its prompt runs and checked there, so home updates it rather than making a second.
+- A refresh job never writes a routine, nor changes one already declared (`know add` refuses `mw:Routine`, its terms and any routine's facts inside a job, as it refuses `mw:permits`), a declared routine's label is one line and never Midway's label, and a routine in a refresh job's graph is never expected: a routine's prompt runs unattended, and a job reads pages anyone can write.
+- A watchdog or restart task an install made under another id before this release is found when exactly one task's prompt runs Midway's own command (by the launcher's path) and checked there, its prompt naming its own id, so home updates it rather than making a second. A task that only mentions the words is never taken.
 
 ## 0.6.0
 

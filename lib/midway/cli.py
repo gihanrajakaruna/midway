@@ -112,7 +112,7 @@ def know(args):
                 or (sys.stdin.read() if words in ("", "-") else open(words).read()))
         import pyoxigraph as ox
         import os
-        from .ontology import NS, TURTLE_PREFIXES
+        from .ontology import NS, TURTLE_PREFIXES, short
         try:
             triples = list(ox.parse(TURTLE_PREFIXES + text, format=ox.RdfFormat.TURTLE))
         except SyntaxError as e:
@@ -121,8 +121,10 @@ def know(args):
         if os.environ.get("MIDWAY_JOB") and any(t.predicate.value == NS["mw"] + "permits" for t in triples):
             sys.exit("Refused: a refresh job reads pages anyone can write, so it never writes what lets sessions act without asking "
                      "(mw:permits). Only the principal adds that, to their own rules.")
+        routines_held = {r["r"] for r in o.select("SELECT ?r WHERE { ?r a mw:Routine }")} if os.environ.get("MIDWAY_JOB") else set()
         if os.environ.get("MIDWAY_JOB") and any(t.object.value == NS["mw"] + "Routine" or t.predicate.value in
-                                                 {NS["mw"] + p for p in ("taskId", "prompt", "schedule")} for t in triples):
+                                                 {NS["mw"] + p for p in ("taskId", "prompt", "schedule", "model")}
+                                                 or short(t.subject) in routines_held for t in triples):
             sys.exit("Refused: a refresh job reads pages anyone can write, so it never writes a routine (mw:Routine), whose prompt "
                      "would run unattended on a schedule. Only the principal or the organisation's approvers declare one.")
         unread = o.unread(triples)
