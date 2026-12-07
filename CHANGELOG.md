@@ -6,6 +6,18 @@ Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor ve
 
 - A retired binding is never used: `midway mcp-run`, `midway connect`, the programs `discover` looks for and the review account's token (`midway approve`) leave out a binding marked `mw:retired`, or one only retired tools reach. Before, correcting a local connector by adding a new binding and retiring the old one ran it with both bindings' environment merged.
 
+Behaviour that installs had been keeping as their own rules, and that every install needs:
+
+- Deliver, refusals: a call denied with no reason is most often a permission setting, confirmed with the smallest harmless call of the same kind; a guard doing its job means the work changes, not the guard; and one unexplained refusal is never written down as a standing rule, because the duty stays and is tried again when next due.
+- Deliver, Asking: each question to the principal stands on its own, naming its item and quoting in full any text to approve. Before asking for a sign-in, the page is opened and read; another session's word that one is needed is checked the same way.
+- Deliver, Understand: a ticket is set to the status its workflow gives work under way when the work starts, where a rule allows.
+- Deliver, Rounds: a fault found in something else becomes a ticket and a line to the principal, never work inside this change; a go-ahead ends when the change it was given for fails its test.
+- Deliver, Ship: CI is watched after every push, in the same turn, and read through the code host. Where the desktop app's pull request tools cannot read the organisation's code host, their silence is never green; the pipeline-watcher agent says the same.
+- Deliver, Release: before the first production deploy, look for an open or very recent incident; right before each one, read what production runs and stop where it is newer than the release.
+- Deliver, Report: Outstanding lists only what waits on someone else or on a time not yet come.
+- Journeys: while a run is going, processes are never listed with their full command lines or environment, since the suite's processes carry the sign-in secrets there.
+- Review: a review account reads the change's threads, conflicts and distance behind its target again immediately before approving, and waits for a review bot it asked.
+
 ## 0.6.0
 
 - Neither home nor a working session clears its context for size (check-ins no longer tell a session at 60 per cent to write a hand-over and clear itself): Claude Code compacts it when it fills, at the size the principal sets. A PreCompact hook (`midway compact-hook before`) tells the summary to keep what a hand-over would (the principal's unfinished orders and approvals in their exact words, every head, gate and check in play, the sessions waiting and the next step), and a SessionStart hook for a compaction (`midway compact-hook after`) names the sessions working on open threads and reminds home to keep its check-in loop. Home clears only to load a new version of the plugin or of Midway, which a compaction does not load.
