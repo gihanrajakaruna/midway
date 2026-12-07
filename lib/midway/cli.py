@@ -112,7 +112,7 @@ def know(args):
                 or (sys.stdin.read() if words in ("", "-") else open(words).read()))
         import pyoxigraph as ox
         import os
-        from .ontology import NS, TURTLE_PREFIXES
+        from .ontology import NS, TURTLE_PREFIXES, short
         try:
             triples = list(ox.parse(TURTLE_PREFIXES + text, format=ox.RdfFormat.TURTLE))
         except SyntaxError as e:
@@ -121,6 +121,17 @@ def know(args):
         if os.environ.get("MIDWAY_JOB") and any(t.predicate.value == NS["mw"] + "permits" for t in triples):
             sys.exit("Refused: a refresh job reads pages anyone can write, so it never writes what lets sessions act without asking "
                      "(mw:permits). Only the principal adds that, to their own rules.")
+        # a routine is out of a job's reach whichever way a triple names it: as its subject, as its object (a supersedes link
+        # retires it), through the terms a routine is read by (a sub-property, inverse or symmetric declaration of one gives
+        # routines values through the reasoner), or by replacing a graph that holds one
+        terms = {f"mw:{p}" for p in ("Routine", "supersedes", "retired", "taskId", "prompt", "schedule", "model")}
+        guarded = ({r["r"] for r in o.select("SELECT ?r WHERE { ?r a mw:Routine }")} | terms) if os.environ.get("MIDWAY_JOB") else set()
+        held_here = os.environ.get("MIDWAY_JOB") and args.replace and o.select(
+            f"SELECT ?r WHERE {{ GRAPH <{graph(args.graph).value}> {{ ?r ?p ?v }} ?r a mw:Routine }} LIMIT 1")
+        if os.environ.get("MIDWAY_JOB") and (held_here or any(short(t.predicate) in terms - {"mw:supersedes", "mw:retired"} or short(t.subject) in guarded
+                                                              or short(t.object) in guarded for t in triples)):
+            sys.exit("Refused: a refresh job reads pages anyone can write, so it never writes a routine (mw:Routine), whose prompt "
+                     "would run unattended on a schedule. Only the principal or the organisation's approvers declare one.")
         unread = o.unread(triples)
         if unread["lookalike"]:
             sys.exit("Refused: these use Midway's term names under another namespace, so no query would ever read them. Write "
@@ -318,11 +329,13 @@ def session_context(o, synced: str = "") -> tuple[str, list[str]]:
 
     # The whole must fit CONTEXT_LIMIT, so the least needed parts shorten or drop first. If it still does not fit, the
     # longest "always" rules are named instead of printed, never cut off, and `midway know add` warns when that starts.
+    from . import routines  # a routine that is missing is named in full: the parts below shorten first
+    missing = routines.session_note(o)
     parts = {"shared": shared, "threads": threads, "queries": queries, "holds": holds}
     pick = {k: 0 for k in parts}
 
     def text() -> str:
-        return guide.rstrip("\n") + "\n" + how() + lost + "".join(parts[k][pick[k]] for k in ("shared", "threads", "queries", "holds"))
+        return guide.rstrip("\n") + "\n" + how() + lost + missing + "".join(parts[k][pick[k]] for k in ("shared", "threads", "queries", "holds"))
 
     for k in ("holds", "queries", "threads", "shared"):
         while len(text()) > CONTEXT_LIMIT and pick[k] < len(parts[k]) - 1:
@@ -555,6 +568,17 @@ def main():
     j.add_argument("action", choices=["list", "install", "run"])
     j.add_argument("job", nargs="?")
     j.set_defaults(fn=lambda a: __import__("midway.jobs", fromlist=["main"]).main(a.action, a.job))
+
+    rt = sub.add_parser("routines", help="the scheduled routines this install depends on (the check-in watchdog, the restart "
+                        "task, the refresh jobs, and its own from the ontology): which exist, and which are missing or stale")
+    rt.add_argument("routines", nargs="?", choices=["list", "show", "install"], default="list",
+                    help="list (the default); show <id>: its title, schedule and exact prompt; install: schedule the refresh "
+                         "jobs, the routines the command line can make")
+    rt.add_argument("id", nargs="?")
+    rt.add_argument("--check", action="store_true", help="fail when any routine is missing or stale")
+    rt.add_argument("--jobs", choices=["local", "cloud", "off"],
+                    help="with install: where the refresh jobs run, as the principal chose (recorded, so it is not asked again)")
+    rt.set_defaults(fn=lambda a: __import__("midway.routines", fromlist=["main"]).main(a))
 
     r = sub.add_parser("journeys", help="run journeys as each persona")
     r.add_argument("--environment", default="test")

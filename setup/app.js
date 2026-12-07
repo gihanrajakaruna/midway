@@ -517,6 +517,14 @@ function check(mark, text, detail = "", link = null) {
   return item;
 }
 
+function routinesLine(bot) { // the watchdog and the rest: only the desktop app's home session can make them
+  const s = state.settings.setup || {}, left = s.routines || [];
+  if (!s.desktop) return check("later", "Wake-ups and routines", `With the Claude desktop app, make a session ${bot}'s home: ${bot} creates its check-in watchdog and routines there`);
+  if (s.routinesUnchecked) return check("later", "Wake-ups and routines", `Not checked (${s.routinesUnchecked}): ${bot} checks them again when its home session starts`);
+  return left.length ? check("left", "Wake-ups and routines", `${bot} creates ${left.length} when you open its home session: ${left.join(", ")}`)
+    : check("done", "Wake-ups and routines", "Every routine is in place");
+}
+
 function showEnd() {
   const p = state.principal, bot = p?.orchestratorName || "Your orchestrator", call = p?.callName || p?.principalName;
   const completed = state.settings.setup?.completed, jobs = state.settings.jobs.run;
@@ -550,7 +558,7 @@ function showEnd() {
       check("done", "Business knowledge", `${state.facts.business} things, ${state.org.remote ? `shared at ${state.org.remote}` : "on this machine until you publish it"}`),
       jobs === "off" ? check("later", "Refresh jobs", "Not running yet") : check(failed.length || jobs === "cloud" ? "left" : "done", "Refresh jobs",
         jobs === "cloud" ? `Ask ${bot} to create them` : failed.length ? `${failed.length} could not be scheduled. ${failed[0]}` : "Scheduled on this machine"),
-      ...topicLines, signIns);
+      routinesLine(bot), ...topicLines, signIns);
     $("#next-steps").replaceChildren(...[`Open a new Claude Code session. Sessions already open don't know what you said here.`,
       `Say hello to ${bot} and ask for something, such as "what do you know about ${p?.organisationName || "my work"}?"`,
       "Run midway setup again whenever you want to add or change something. It carries on from here."].map(t => el("li", { textContent: t })));

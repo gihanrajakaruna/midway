@@ -51,6 +51,10 @@ Start a Claude Code session once: it writes Midway's launcher to `~/.midway/bin/
 midway setup
 ```
 
+Setup schedules the refresh jobs it was asked to run. The routines that outlive every session, such as the check-in watchdog that wakes your orchestrator when its check-ins stop, are desktop app scheduled tasks, which only a session in the Claude desktop app can make: open the app, make a session your orchestrator's home (pinned, titled with its name), and it creates them there. Until each is in place, your orchestrator offers at the start of a session to set them up, and does it on your yes; `midway routines` lists them all.
+
+To update Midway, run `claude plugin update midway@midway` (or turn on auto-update for the midway marketplace under `/plugin`, Marketplaces), then start a new session: if the new version brings a routine or changes one, your orchestrator offers to set it up in the same way.
+
 Setup opens a local page (127.0.0.1 only) that asks who you are and what to call your orchestrator, then holds one conversation that asks only what Midway does not know yet: your company, people, products, code, how work is tracked, deployed, released and changed, where shared secrets live, who uses your products, and how you like to work. You can read, correct and delete every entry on its Knowledge step.
 
 ## Connecting your tools
@@ -102,6 +106,7 @@ Placeholders such as `{name}` are shell-quoted, secret values travel on stdin, a
 | `midway secret set <NAME>` / `pull` / `push` | Keep secrets in the keychain, shared through your store |
 | `midway org status` / `sync` / `publish` | The organisation's shared knowledge |
 | `midway jobs list` / `install` / `run <job>` | The refresh jobs |
+| `midway routines` / `show <id>` / `install` / `--check` | The scheduled routines the install depends on (watchdog, restart task, refresh jobs, its own from the ontology): present, missing or stale, each one's exact prompt, and scheduling the jobs |
 | `midway memory threads` | The orchestrator's open work |
 | `midway restart arm`, `running`, `check`, `task --home <id>` | Clear the home session to load a new version and make sure it comes back: the state file its restart task reads, and that task's prompt |
 | `midway watchdog check`, `task` | Whether the home session has stalled, and the hourly watchdog task's prompt |
@@ -144,6 +149,7 @@ Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.
 
 - Built-in pull request approval and merge support GitHub and GitLab.
 - Refresh jobs are scheduled with launchd on macOS and systemd user timers on Linux. Windows is not supported yet.
+- Desktop scheduled tasks (the watchdog, the restart task, an install's own routines) are made only by a session in the Claude desktop app; the command line sees which exist and their prompts, not their schedule or whether they are on. A terminal-only install has the refresh jobs but no home to wake.
 - Journeys expect a Playwright suite whose tests carry journey codes such as `J01`.
 
 ## Feedback

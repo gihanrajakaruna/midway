@@ -22,6 +22,18 @@ mw:RuleShape a sh:NodeShape ;
     sh:or ( [ sh:path mw:evidence ; sh:minCount 1 ] [ sh:path prov:wasDerivedFrom ; sh:minCount 1 ] ) ;
     sh:message "A rule says where it came from: evidence or a source." .
 
+mw:RoutineShape a sh:NodeShape ;
+    sh:targetClass mw:Routine ;
+    sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:pattern "^(?![\\s\\S]*[\\n\\r])(?!\U0001F7E6 Midway).+$" ;
+                  sh:message "A routine has one label, its title in the app: one line, never starting with Midway's own label, which only the routines Midway brings carry." ] ;
+    sh:property [ sh:path mw:taskId ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:pattern "^(?![\\s\\S]*\\n)[a-z0-9][a-z0-9-]{0,63}$" ;
+                  sh:message "A routine has one mw:taskId, lower case words joined by hyphens, as the app names its folder." ] ;
+    sh:property [ sh:path mw:prompt ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ;
+                  sh:message "A routine has one mw:prompt, the whole of what each run is told." ] ;
+    sh:property [ sh:path mw:schedule ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:pattern "^(?![\\s\\S]*\\n)\\S+( \\S+){4}$" ;
+                  sh:message "A routine's mw:schedule is five-field cron in local time, such as \"0 8 * * 1-5\"." ] ;
+    sh:property [ sh:path mw:model ; sh:maxCount 1 ; sh:datatype xsd:string ] .
+
 mw:PermitsShape a sh:NodeShape ;
     sh:targetSubjectsOf mw:permits ;
     sh:class mw:Rule ;
