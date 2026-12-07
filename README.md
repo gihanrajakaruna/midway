@@ -54,7 +54,7 @@ Setup opens a local page (127.0.0.1 only) that asks who you are and what to call
 
 ## Updating
 
-Claude Code updates a plugin from this marketplace only when you ask it to: auto-update is off for marketplaces other than its own unless you turn it on (`/plugin`, Marketplaces). So Midway tells you instead. Once a day, at the start of a session, it has Claude Code refresh the marketplace you installed Midway from (`claude plugin marketplace update <marketplace>`, in the background, so the session never waits). From the next session start after that refresh, while that marketplace offers a newer version than the one running, your orchestrator says so in its first reply, with a line of what the new version brings, and asks once. It reads the marketplace's copy as text and runs nothing from it, and only your own yes takes the update. On your yes it runs `midway update`, which runs `claude plugin update midway@<marketplace>` for the marketplace and scope you installed from, and nothing else; on your no, `midway update --skip` stops it offering that version again.
+Claude Code updates a plugin from this marketplace only when you ask it to: auto-update is off for marketplaces other than its own unless you turn it on (`/plugin`, Marketplaces). So Midway tells you instead. Once a day, at the start of a session, it has Claude Code refresh the marketplace you installed Midway from (`claude plugin marketplace update <marketplace>`, in the background, so the session never waits). From the next session start after that refresh, while that marketplace offers a newer version than the one running, your orchestrator says so in its first reply, with a line of what the new version brings, and asks once. It reads the marketplace's copy as text and runs nothing from it, and only your own yes takes the update. On your yes it runs `midway update`, which runs `claude plugin update midway@<marketplace> --scope user` for the marketplace you installed from, and nothing else; on your no, `midway update --skip` stops it offering that version again.
 
 An install on a version from before this notice existed hears nothing, so take that one update yourself. To take an update yourself at any time:
 
@@ -68,7 +68,7 @@ What stays yours, because Claude Code keeps it for the user:
 - **A command the marketplace declares** (to install the plugin or fetch it): Claude Code shows it and asks you to accept it, and `midway update` never accepts it for you. Run the command above in a terminal and answer there.
 - **Claude Code's permission** to run `midway update`, where your settings ask for one.
 
-Turn the check off with `"updates": {"check": false}` in `settings.json`. It is also off wherever Claude Code's own updates are (`DISABLE_UPDATES`, `DISABLE_AUTOUPDATER` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`). A Midway run from a checkout (a directory marketplace or `midway launcher --pin`) is not checked: update it with git.
+Turn the check off with `"updates": {"check": false}` in `settings.json`. It is also off wherever Claude Code's own updates are (`DISABLE_UPDATES`, `DISABLE_AUTOUPDATER` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`). Only the install for you (`--scope user`, as above) is checked: a project's or a local install is that project's to update, and a Midway run from a checkout (a directory marketplace or `midway launcher --pin`) is updated with git.
 
 ## Connecting your tools
 
