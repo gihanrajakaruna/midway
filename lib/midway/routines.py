@@ -59,8 +59,13 @@ def saved(task_id: str) -> tuple[str, str] | None:
         for n, line in enumerate(lines):
             if line.startswith("description:"):
                 value = line.split(":", 1)[1].strip()
-                if value in (">", ">-", "|", "|-"):  # a folded or literal block: the indented lines after it
-                    value = " ".join(x.strip() for x in lines[n + 1:] if x.startswith((" ", "\t")))
+                if re.fullmatch(r"[>|](?:[+-]?\d?|\d[+-])", value):  # a folded or literal block: its own indented lines
+                    block = []
+                    for x in lines[n + 1:]:
+                        if x.strip() and not x.startswith((" ", "\t")):
+                            break
+                        block.append(x.strip())
+                    value = " ".join(x for x in block if x)
                 elif len(value) > 1 and value[0] == value[-1] == "'":
                     value = value[1:-1].replace("''", "'")
                 elif len(value) > 1 and value[0] == value[-1] == '"':
@@ -197,7 +202,8 @@ def refresh_jobs() -> list[dict]:
     loaded = scheduled(list(jobs.JOBS)) if run != "cloud" else set()
     found = []
     for name, j in jobs.JOBS.items():
-        r = {"id": f"job-{name}", "title": f"Refresh job {name}", "kind": "job", "schedule": j["every"], "prompt": "",
+        r = {"id": f"job-{name}", "title": f"{LABEL}Refresh job {name}", "kind": "job", "schedule": j["every"], "prompt": "",
+             "description": f"{INSTALLED}{j['what']}",
              "how": f"{j['what']} Scheduled by `midway routines install` (or `midway jobs install`) with launchd or systemd."}
         if run == "off" or name in off:
             r["state"] = STALE if name in loaded else "off"
@@ -207,7 +213,8 @@ def refresh_jobs() -> list[dict]:
             r["state"] = "maintainer's install"
         elif run == "cloud":
             r["state"] = "cloud"
-            r["how"] = f"A cloud scheduled task (the schedule skill) with the prompt 'Run the Midway refresh job {name}.'"
+            r["how"] = (f"A cloud scheduled task (the schedule skill) titled '{r['title']}', with the prompt "
+                        f"'Run the Midway refresh job {name}.'")
         elif sys.platform not in ("darwin",) and not sys.platform.startswith("linux"):
             r["state"] = "unsupported"
         else:

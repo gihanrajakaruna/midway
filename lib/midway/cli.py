@@ -121,10 +121,12 @@ def know(args):
         if os.environ.get("MIDWAY_JOB") and any(t.predicate.value == NS["mw"] + "permits" for t in triples):
             sys.exit("Refused: a refresh job reads pages anyone can write, so it never writes what lets sessions act without asking "
                      "(mw:permits). Only the principal adds that, to their own rules.")
-        routines_held = {r["r"] for r in o.select("SELECT ?r WHERE { ?r a mw:Routine }")} if os.environ.get("MIDWAY_JOB") else set()
-        if os.environ.get("MIDWAY_JOB") and any(t.object.value == NS["mw"] + "Routine" or t.predicate.value in
-                                                 {NS["mw"] + p for p in ("taskId", "prompt", "schedule", "model")}
-                                                 or short(t.subject) in routines_held for t in triples):
+        # a routine is out of a job's reach whichever way a triple names it: as its subject, as its object (a supersedes link
+        # retires it), or through Midway's own retirement terms (a sub-property, inverse or symmetric declaration of them)
+        guarded = ({r["r"] for r in o.select("SELECT ?r WHERE { ?r a mw:Routine }")}
+                   | {"mw:Routine", "mw:supersedes", "mw:retired"}) if os.environ.get("MIDWAY_JOB") else set()
+        if os.environ.get("MIDWAY_JOB") and any(t.predicate.value in {NS["mw"] + p for p in ("taskId", "prompt", "schedule", "model")}
+                                                 or short(t.subject) in guarded or short(t.object) in guarded for t in triples):
             sys.exit("Refused: a refresh job reads pages anyone can write, so it never writes a routine (mw:Routine), whose prompt "
                      "would run unattended on a schedule. Only the principal or the organisation's approvers declare one.")
         unread = o.unread(triples)
