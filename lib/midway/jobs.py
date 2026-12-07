@@ -54,6 +54,26 @@ def unattended_git() -> dict[str, str]:
             "GIT_CONFIG_VALUE_1": f"!{cli} auth git-credential"}
 
 
+def agent(name: str) -> tuple[str, Path]:
+    """A job's launchd label and the agent file that schedules it (macOS)."""
+    return f"dev.midway.{name}", Path.home() / "Library" / "LaunchAgents" / f"dev.midway.{name}.plist"
+
+
+def units() -> Path:
+    """Where the jobs' systemd user units are written (Linux)."""
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user"
+
+
+def timer(name: str) -> str:
+    return f"midway-{name}.timer"
+
+
+def turned_off() -> set[str]:
+    """The jobs this install runs some other way or not at all: settings.json `"jobs": {"off": ["wiki"]}`."""
+    off = settings()["jobs"].get("off")
+    return {str(name) for name in off} if isinstance(off, list) else set()
+
+
 def shared(job: str) -> bool:
     """A job whose graph is the organisation's shared knowledge runs once, centrally, not on every install."""
     from . import org
@@ -96,16 +116,24 @@ def run(job: str):
 
 
 def install() -> list[str]:
-    """Schedule every job: launchd agents or systemd timers on this machine, or the routine prompts for the cloud."""
-    if settings()["jobs"]["run"] == "cloud":
-        return [f"Cloud routine {name} ({j['every']}): ask the orchestrator to create it with the schedule skill: "
-                f"'Run the Midway refresh job {name}.'" for name, j in JOBS.items()]
+    """Schedule every job: launchd agents or systemd timers on this machine, or the routine prompts for the cloud. Jobs
+    the install turned off (settings.json jobs.run "off", or jobs.off) are taken off this machine's schedule."""
+    run = settings()["jobs"].get("run", "local")
+    if run == "off":
+        uninstall()
+        return ["Refresh jobs are off on this install (settings.json jobs.run): none is scheduled on this machine."]
+    if run == "cloud":
+        return [f"Cloud routine {name} ({j['every']}): ask the orchestrator to create it with the schedule skill, titled "
+                f"'\U0001F7E6 Midway \u00b7 Refresh job {name}': 'Run the Midway refresh job {name}.'" for name, j in JOBS.items()]
     ensure()
     schedule = {"darwin": launchd, "linux": systemd}.get(sys.platform)
     logs, done = HOME / "jobs", []
     logs.mkdir(parents=True, exist_ok=True)
     for name, j in JOBS.items():
-        if shared(name):
+        if name in turned_off():
+            uninstall([name])
+            done.append(f"{name}: off on this install (settings.json jobs.off)")
+        elif shared(name):
             done.append(f"{name}: refreshed by the maintainer's install, as shared knowledge")
         elif not schedule:
             done.append(f"{name}: not scheduled, as Midway schedules jobs on macOS and Linux only. Run `midway jobs run {name}` yourself.")
@@ -115,18 +143,17 @@ def install() -> list[str]:
     return done
 
 
-def uninstall():
-    """Take this machine's schedule away, for an install that runs its jobs elsewhere or not yet."""
-    for name in JOBS:
-        plist = Path.home() / "Library" / "LaunchAgents" / f"dev.midway.{name}.plist"
+def uninstall(names=None):
+    """Take this machine's schedule away, for an install that runs its jobs elsewhere or not yet (or only these jobs)."""
+    for name in names or JOBS:
+        plist = agent(name)[1]
         if plist.exists():
             told("launchctl", "bootout", f"gui/{os.getuid()}/{plist.stem}")
             plist.unlink()
-        units = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user"
-        timer, service = units / f"midway-{name}.timer", units / f"midway-{name}.service"
-        if timer.exists():
-            told("systemctl", "--user", "disable", "--now", timer.name)
-            timer.unlink()
+        unit, service = units() / timer(name), units() / f"midway-{name}.service"
+        if unit.exists():
+            told("systemctl", "--user", "disable", "--now", unit.name)
+            unit.unlink()
             service.unlink(missing_ok=True)
             told("systemctl", "--user", "daemon-reload")
 
@@ -160,10 +187,8 @@ def told(*command: str) -> str:
 
 
 def launchd(name: str, at: dict, log: Path) -> str:
-    agents = Path.home() / "Library" / "LaunchAgents"
-    agents.mkdir(parents=True, exist_ok=True)
-    label = f"dev.midway.{name}"
-    plist = agents / f"{label}.plist"
+    label, plist = agent(name)
+    plist.parent.mkdir(parents=True, exist_ok=True)
     plist.write_bytes(plistlib.dumps({
         "Label": label,
         "ProgramArguments": ["/bin/zsh", "-lc", f"{shlex.quote(MIDWAY)} jobs run {name}"],  # a login shell, for tokens
@@ -183,21 +208,21 @@ def systemd(name: str, at: dict, log: Path) -> str:
     def quoted(text: str) -> str:  # one systemd word: % and $ are systemd's own otherwise
         return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%") + '"'
 
-    units = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user"
-    units.mkdir(parents=True, exist_ok=True)
+    folder = units()
+    folder.mkdir(parents=True, exist_ok=True)
     shell = os.environ.get("SHELL") or "/bin/sh"  # a login shell, for tokens
     run_it = quoted(f"{shlex.quote(MIDWAY)} jobs run {name}").replace("$", "$$")
     env = "".join(f"Environment={quoted(f'{k}={v}')}\n" for k, v in environment().items())
     day = f"{DAYS[at['Weekday'] % 7]} " if "Weekday" in at else ""
-    (units / f"midway-{name}.service").write_text(
+    (folder / f"midway-{name}.service").write_text(
         f"[Unit]\nDescription=Midway refresh job: {name}\n\n[Service]\nType=oneshot\n{env}"
         f"ExecStart={shell} -lc {run_it}\n"
         f"StandardOutput=append:{str(log).replace('%', '%%')}\nStandardError=append:{str(log).replace('%', '%%')}\n")
-    (units / f"midway-{name}.timer").write_text(
+    (folder / timer(name)).write_text(
         f"[Unit]\nDescription=Midway refresh job: {name}\n\n[Timer]\n"
         f"OnCalendar={day}*-*-* {at.get('Hour', 0):02}:{at.get('Minute', 0):02}:00\nPersistent=true\n\n"
         f"[Install]\nWantedBy=timers.target\n")
-    return told("systemctl", "--user", "daemon-reload") or told("systemctl", "--user", "enable", "--now", f"midway-{name}.timer")
+    return told("systemctl", "--user", "daemon-reload") or told("systemctl", "--user", "enable", "--now", timer(name))
 
 
 def main(action: str, job: str | None):
