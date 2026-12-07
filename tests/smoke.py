@@ -1290,5 +1290,16 @@ class Midway(unittest.TestCase):
             for name in ("GitLab", "Jira", "New Relic", "Bugbot", "LaunchDarkly"):
                 self.assertNotIn(name, text.replace("(GitLab or GitHub, whichever the ontology names for the code host", ""))
 
+    def test_the_sessions_skill_says_what_a_relayed_approval_and_a_stall_are(self):
+        """Home reads back an approval it passed on, tells a stalled session from a quiet one, and unarchives one it still needs."""
+        skill = (MIDWAY.parents[1] / "skills" / "sessions" / "SKILL.md").read_text()
+        passing = skill.split("## Passing on the principal's approval")[1].split("\n## ")[0]
+        self.assertIn("A session can refuse an approval passed on this way", passing)
+        self.assertIn("ask the principal to give it in that session itself", passing)
+        checking = skill.split("## Checking in")[1].split("\n## ")[0]
+        self.assertIn("more than 20 minutes old", checking)
+        self.assertIn("A progress line is not progress", checking)
+        self.assertIn("is unarchived without asking", checking)
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
