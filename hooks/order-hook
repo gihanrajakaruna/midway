@@ -1,0 +1,19 @@
+#!/bin/sh
+# Midway's order hook, after every tool call (PostToolUse). It runs on every call, so it is a shell script that starts
+# Midway only when there is something to do: an order waiting in this session's inbox, or an order line in this call's
+# event (one `midway order send` drafted). Otherwise it exits at once and adds nothing. See lib/midway/orders.py.
+event=$(cat)
+inbox="${MIDWAY_HOME:-$HOME/.midway}/orders/inbox"
+work=
+case "$event" in *midway-order:*) work=1 ;; esac
+ids=$(printf '%s' "$event" | grep -o '"session_id" *: *"[A-Za-z0-9_-]*"' | sed 's/.*"\([A-Za-z0-9_-]*\)"$/\1/')
+for id in "${CLAUDE_CODE_HOST_SESSION_ID:-}" $ids; do
+  [ -n "$id" ] || continue
+  for order in "$inbox/$id"/*.json; do
+    [ -e "$order" ] && work=1
+    break
+  done
+done
+[ -n "$work" ] || exit 0
+printf '%s' "$event" | "$(dirname "$0")/../bin/midway" order hook
+exit 0

@@ -119,6 +119,7 @@ Everything an install holds is in its Midway home, `~/.midway` (or `MIDWAY_HOME`
 - `org/`: the business's knowledge, a git repository of Turtle files every colleague's install reads.
 - `memory/`: the orchestrator's log and open threads.
 - `records/`: one run record per piece of work.
+- `orders/`: orders to sessions, unread (`inbox/`), read (`read/`) and refused (`refused/`); kept 30 days.
 - `settings.json`, `runs/`, `jobs/`: settings, journey results and job digests.
 - `window-queries.log`: each observability or time-series read the window guard checked.
 
@@ -136,6 +137,8 @@ Passwords, keys and tokens live in the system keychain. The ontology holds only 
   ```
 
   `servers` and `commands` add MCP servers and command-line tools to guard; `exempt_events` adds event types that, like usage and billing data, are never limited. Only you can allow a wider window for a while, by writing an expiry time into `~/.midway/window-wide-until`.
+
+- **Orders to a working session:** the desktop app holds a message to a session until its turn ends, so the orchestrator also sends it as an order (`midway order send <session or thread>`), which the session sees beside its next tool result; `midway order list` shows which are read. Only the sending session's own hook can send one, stamped with that session's id as Claude Code gives it and sealed with a key in your keychain, so text from a page, a file or another tool never arrives as an order, and a session cannot claim to be another. A session that deliberately reads that key from your keychain could still forge one, so an order is trusted as the sending session's message is and no more: an approval counts only in your own words, and an order never widens what a session may do. `"orders": {"unread_minutes": 5}` in `settings.json` sets when a check-in reports one unread.
 
 Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).
 

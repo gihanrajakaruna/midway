@@ -443,6 +443,21 @@ def main():
     for parser in (o, u, c, lg, th, rc):
         parser.set_defaults(fn=remember)
 
+    orders = sub.add_parser("order", help="orders to a session in the middle of a turn: sent by the sender's own hook, shown beside "
+                                     "the receiver's next tool result, and listed read or unread").add_subparsers(dest="order", required=True)
+    osd = orders.add_parser("send", help="draft an order to a session (its local_ id, its Claude Code session id, or its thread "
+                                         "t-NNN); this session's hook sends it as the call returns, stamped as from this session")
+    osd.add_argument("to")
+    osd.add_argument("text", nargs="?", help="the order's text, or - or nothing to read it from stdin")
+    ol = orders.add_parser("list", help="orders with their sender, receiver, time sent and state (unread, or read and when)")
+    ol.add_argument("--unread", action="store_true", help="only orders not read yet")
+    ol.add_argument("--overdue", action="store_true", help="only orders unread past settings orders.unread_minutes (default 5)")
+    ol.add_argument("--to", help="only orders to this session or thread")
+    orders.add_parser("hook", help="the order hook's work after a tool call (hooks/order-hook runs it; reads the event on stdin)")
+    orders.choices["send"].set_defaults(fn=lambda a: __import__("midway.orders", fromlist=["main"]).main(a))
+    for name in ("list", "hook"):
+        orders.choices[name].set_defaults(fn=lambda a: __import__("midway.orders", fromlist=["main"]).main(a))
+
     rec = sub.add_parser("record", help="the run record of a piece of work: its frame, a time-stamped line per stage and event, "
                                         "and the run's evaluation of itself").add_subparsers(dest="record", required=True)
     ro = rec.add_parser("open", help="open a record with its frame on stdin: ## Request, ## Intent, ## Value and ## Verification")

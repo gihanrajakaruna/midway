@@ -2,6 +2,10 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## Unreleased
+
+- An order reaches a session in the middle of a turn. The desktop app holds a message to a session until its turn ends, so a session in one long turn could leave the principal's approval or a change of priorities unread for hours. `midway order send <session or thread>` drafts an order; the sending session's own hook sends it, stamped with that session's id as Claude Code gives it and sealed with the install's key in the keychain; the receiving session's hook (`hooks/order-hook`, after every tool call, starting Midway only when an order waits) puts it beside the next tool result, quoted and labelled with the sender, time and id, and marks it read. `midway order list [--unread | --overdue]` shows each order's state, and a check-in reports one unread past `orders.unread_minutes` (five by default). A file planted in the orders folder, an order line printed by any other command or in a subagent, an order moved to another session's inbox and a replay are refused unshown. The sessions skill sends an order as well as the app's message whenever the receiving session is working, and the deliver skill acts on an order from the session that briefed it at once, with the same trust as its message.
+
 ## 0.6.0
 
 - Neither home nor a working session clears its context for size (check-ins no longer tell a session at 60 per cent to write a hand-over and clear itself): Claude Code compacts it when it fills, at the size the principal sets. A PreCompact hook (`midway compact-hook before`) tells the summary to keep what a hand-over would (the principal's unfinished orders and approvals in their exact words, every head, gate and check in play, the sessions waiting and the next step), and a SessionStart hook for a compaction (`midway compact-hook after`) names the sessions working on open threads and reminds home to keep its check-in loop. Home clears only to load a new version of the plugin or of Midway, which a compaction does not load.
