@@ -1,7 +1,7 @@
 {
   "name": "midway",
   "displayName": "Midway",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "An ontology-driven software factory for Claude Code: an AI orchestrator works for you, knows your organisation through an OWL ontology queried in SPARQL, and takes work from intent to production through your organisation's own tools.",
   "author": { "name": "Gihan Rajakaruna", "url": "https://github.com/gihanrajakaruna" },
   "homepage": "https://github.com/gihanrajakaruna/midway",

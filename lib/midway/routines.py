@@ -245,7 +245,8 @@ def jobs_unchosen() -> bool:
 
 def session_note(o) -> str:
     """What session start says: nothing when every routine is there; otherwise what is missing or stale, and that the
-    orchestrator offers to set all of it up at once and does it on one yes, so the principal never has to ask for it."""
+    orchestrator sets all of it up at once without asking, as part of the install or update; only turning the refresh jobs on
+    waits for the principal's yes."""
     try:
         wrong = problems(o)
         ask = jobs_unchosen()
@@ -260,20 +261,22 @@ def session_note(o) -> str:
     if wrong:
         out += (f"{len(wrong)} scheduled routine{'s' if len(wrong) != 1 else ''} this install depends on: {named}. Until they "
                 "are in place this install does not wake or refresh by itself. ")
-    out += ("Do not wait to be asked: in your first reply (after `midway restart running`, when a restart message brought "
-            "you back), tell the principal in a line or two what you will set up and ask once (where their rules already let "
-            "you set up routines, do it and report instead); on a yes, set up all of it (sessions skill, Routines).")
+    if wrong:
+        out += ("They are part of installing or updating Midway, so do not wait to be asked and do not ask: in your first "
+                "turn (after `midway restart running`, when a restart message brought you back), say in a line what you are "
+                "setting up, set up all of it and report what is in place (sessions skill, Routines).")
     if any(r["kind"] == "job" for r in wrong):
         out += " Refresh jobs: `midway routines install`."
     if ask:
-        out += (" The refresh jobs are off, and this install has no recorded answer to where they run: ask in the same "
-                "question, even where rules let you set up routines, and never turn them on without the principal's yes; yes "
-                "is `midway routines install --jobs local`, no is `--jobs off`, and either is not asked again.")
+        out += (" The refresh jobs are off, and this install has no recorded answer to where they run: do not wait to be "
+                "asked: ask the principal once, in your first reply, and never turn them on without their yes, since they "
+                "start unattended work; yes is `midway routines install --jobs local`, no is `--jobs off`, and either is not "
+                "asked again.")
     if desk and os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "claude-desktop":
         out += (" Desktop tasks: only the orchestrator's home session makes them, from `midway routines show <id>`. In any other "
-                "desktop session, send home one message naming them, so home offers them now rather than at its next start, "
-                "and tell the principal in a line; with no home session yet, offer in the same question to make this one "
-                "home. The app asks its own approval for each task it changes: say so when you ask.")
+                "desktop session, send home one message naming them, so home sets them up now rather than at its next "
+                "start, and tell the principal in a line; with no home session yet, ask the principal once whether to make "
+                "this one home. The app asks its own approval for each task it changes: say so in your line.")
     elif desk:
         out += (" Desktop tasks: this is not a Claude desktop app session, so say that the orchestrator's home session in the "
                 "app sets them up when it next starts.")
