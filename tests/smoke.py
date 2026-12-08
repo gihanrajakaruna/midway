@@ -1415,15 +1415,16 @@ class Midway(unittest.TestCase):
         self.assertNotIn("## Routines", quiet)
         self.assertEqual(self.midway("routines", "--check").count("present"), 7)
 
-    def test_an_updated_install_is_offered_its_routines_once_without_asking(self):
+    def test_an_updated_install_sets_up_its_routines_without_asking(self):
         """An install set up before Midway named its routines, with the refresh jobs off and no recorded answer to where they run:
-        the first session after the update offers all of it at once, and an answer about the jobs is not asked again."""
+        the first session after the update sets up its routines without asking, asks once only whether to turn the jobs on,
+        and an answer about the jobs is not asked again."""
         tasks = self.scheduler()
         self.add(INSTALL, graph="install")
         settings = Path(self.env["MIDWAY_HOME"]) / "settings.json"
         settings.write_text(json.dumps({"jobs": {"run": "off"}, "setup": {"completed": "2026-11-01"}}))
         out = self.midway("context")
-        for said in ("Do not wait to be asked", "ask once", "alex-checkin-watchdog (missing)", "no recorded answer to where they run", "never turn them on without",
+        for said in ("do not wait to be asked and do not ask", "set up all of it", "ask the principal once", "alex-checkin-watchdog (missing)", "no recorded answer to where they run", "never turn them on without",
                      "--jobs local", "not a Claude desktop app session"):
             self.assertIn(said, out)
         self.assertNotIn("job-code", out, "jobs off are offered, not reported missing")
