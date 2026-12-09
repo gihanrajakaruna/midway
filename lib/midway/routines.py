@@ -6,7 +6,9 @@ An install keeps three kinds:
   the orchestrator's home session creates them. The app keeps each as a folder `scheduled-tasks/<id>/` in Claude Code's
   configuration folder, with the prompt in `SKILL.md` after its front matter: so this module can tell which exist and
   whether each prompt is the one Midway prints now, but not their schedule or whether they are switched on.
-- The refresh jobs, which the command line schedules itself (launchd or systemd, `jobs.py`).
+- The refresh jobs, which the command line schedules itself (launchd or systemd, `jobs.py`), unless a desktop task runs
+  one instead: its prompt runs the launcher's `jobs run <job>`. One whose agent or timer someone disabled on this machine
+  by hand is their choice, not missing.
 - The install's own routines: `mw:Routine` facts in the ontology (a daily check, a weekly report), each a desktop task
   with its id, cron schedule and prompt. A personal one (in the principal or install graph) is this install's own; one in
   the business's graphs runs once, on the maintainer's install, as a shared refresh job does.
@@ -171,6 +173,31 @@ def declared(o, use_desktop: bool) -> list[dict]:
     return found
 
 
+def runners() -> dict[str, list[str]]:
+    """The refresh jobs a desktop task runs instead of this machine's scheduler: each job's name, with the ids of the tasks
+    whose prompt runs `<launcher> jobs run <job>`, the launcher by its full path or from the home folder (`~/`, `$HOME/`).
+    A task that only names the command, without the launcher's path, is not counted, as `adopted` takes none such."""
+    from .launcher import LAUNCHER
+    ways = [str(LAUNCHER)]
+    try:
+        inside = LAUNCHER.relative_to(Path.home())
+        ways += [f"{start}/{inside}" for start in ("~", "$HOME", "${HOME}")]
+    except ValueError:
+        pass
+    runs = re.compile(r"(?:%s)\s+jobs\s+run\s+([\w-]+)" % "|".join(map(re.escape, ways)))
+    found: dict[str, list[str]] = {}
+    try:
+        skills = sorted(tasks_folder().glob("*/SKILL.md"))
+    except OSError:
+        return found
+    for skill in skills:
+        held = saved(skill.parent.name)
+        for job in sorted(set(runs.findall(held[1] if held else ""))):
+            if job in jobs.JOBS:
+                found.setdefault(job, []).append(skill.parent.name)
+    return found
+
+
 def scheduled(names: list[str]) -> set[str]:
     """Which of these refresh jobs this machine has scheduled and loaded. The scheduler is asked only about jobs whose
     agent or timer file is written, and given five seconds: one that hangs raises, so session start says the check failed
@@ -200,6 +227,10 @@ def scheduled(names: list[str]) -> set[str]:
 def refresh_jobs() -> list[dict]:
     run, off = settings()["jobs"].get("run", "local"), jobs.turned_off()
     loaded = scheduled(list(jobs.JOBS)) if run != "cloud" else set()
+    by_task = runners()
+    local = run == "local" and (sys.platform == "darwin" or sys.platform.startswith("linux"))
+    unloaded = [n for n in jobs.JOBS if n not in loaded and n not in off and not by_task.get(n)]
+    held = jobs.disabled_here(unloaded) if local else set()
     found = []
     for name, j in jobs.JOBS.items():
         r = {"id": f"job-{name}", "title": f"{LABEL}Refresh job {name}", "kind": "job", "schedule": j["every"], "prompt": "",
@@ -211,12 +242,24 @@ def refresh_jobs() -> list[dict]:
                          "`midway routines install` takes it off." if name in loaded else "."))
         elif jobs.shared(name):
             r["state"] = "maintainer's install"
+        elif by_task.get(name):
+            r["via"] = f"desktop task {', '.join(by_task[name])}"
+            r["state"] = STALE if name in loaded else "present"
+            r["how"] = (f"{j['what']} Run by the {r['via']}, whose prompt runs `{jobs.MIDWAY} jobs run {name}`, instead of this "
+                        "machine's scheduler. The command line cannot see that task's schedule or whether it is on.")
+            if name in loaded:
+                r["how"] += (" It is still scheduled on this machine as well, so it runs twice: `midway routines install` takes "
+                             "this machine's off.")
         elif run == "cloud":
             r["state"] = "cloud"
             r["how"] = (f"A cloud scheduled task (the schedule skill) titled '{r['title']}', with the prompt "
                         f"'Run the Midway refresh job {name}.'")
         elif sys.platform not in ("darwin",) and not sys.platform.startswith("linux"):
             r["state"] = "unsupported"
+        elif name in held:
+            r["state"] = "disabled"
+            r["how"] += (f" Its {jobs.entry(name)} is disabled on this machine by hand, so it does not run, and `midway routines "
+                         f"install` leaves it alone: {jobs.enable_again(name)}, then `midway routines install`, turns it back on.")
         else:
             r["state"] = "present" if name in loaded else MISSING
         found.append(r)
@@ -287,7 +330,7 @@ def table(found: list[dict]):
     width = max([len(r["id"]) for r in found] + [2])
     print(f"{'id':{width}}  {'kind':7}  {'schedule':12}  state")
     for r in found:
-        print(f"{r['id']:{width}}  {r['kind']:7}  {r['schedule'][:12]:12}  {r['state']}")
+        print(f"{r['id']:{width}}  {r['kind']:7}  {r['schedule'][:12]:12}  {r['state']}" + (f" ({r['via']})" if r.get("via") else ""))
 
 
 def show(found: list[dict], task_id: str):
@@ -295,7 +338,8 @@ def show(found: list[dict], task_id: str):
     if not match:
         raise SystemExit(f"No routine {task_id}. One of: {', '.join(r['id'] for r in found)}")
     r = match[0]
-    print(f"id: {r['id']}\ntitle: {r['title']}\nkind: {r['kind']}\nschedule: {r['schedule']}\nstate: {r['state']}")
+    print(f"id: {r['id']}\ntitle: {r['title']}\nkind: {r['kind']}\nschedule: {r['schedule']}\nstate: {r['state']}"
+          + (f" ({r['via']})" if r.get("via") else ""))
     if r.get("description"):
         print(f"description: {r['description']}")
     if r.get("model"):

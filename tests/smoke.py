@@ -47,16 +47,24 @@ class Midway(unittest.TestCase):
         self.env.pop("CLAUDE_CODE_ENTRYPOINT", None)
         fakes = Path(self.tmp.name) / "fakebin"
         fakes.mkdir()
+        # A name in $MIDWAY_HOME/disabled was switched off by hand, as `launchctl disable` or `systemctl --user mask` does,
+        # and the scheduler refuses to start it, as the real ones do.
         (fakes / "launchctl").write_text(
-            '#!/bin/sh\n[ -n "$FAKE_SCHEDULER_HANGS" ] && sleep 30\nstate="$MIDWAY_HOME/loaded"\ntouch "$state"\ncase "$1" in\n'
+            '#!/bin/sh\n[ -n "$FAKE_SCHEDULER_HANGS" ] && sleep 30\nstate="$MIDWAY_HOME/loaded"\noff="$MIDWAY_HOME/disabled"\n'
+            'touch "$state" "$off"\ncase "$1" in\n'
             '  list) echo "PID Status Label"; sed "s/^/- 0 /" "$state";;\n'
-            '  bootstrap) basename "$3" .plist >> "$state";;\n'
+            '  print-disabled) echo "disabled services = {"; sed \'s/.*/\t"&" => disabled/\' "$off"; echo "}";;\n'
+            '  bootstrap) label=$(basename "$3" .plist); if grep -qx "$label" "$off"; then '
+            'echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; fi; echo "$label" >> "$state";;\n'
             '  bootout) grep -vx "${2##*/}" "$state" > "$state.new"; mv "$state.new" "$state"; exit 3;;\nesac\n')
         (fakes / "systemctl").write_text(
-            '#!/bin/sh\n[ -n "$FAKE_SCHEDULER_HANGS" ] && sleep 30\nstate="$MIDWAY_HOME/loaded"\ntouch "$state"\nshift\ncase "$1" in\n'
-            '  enable) echo "$3" >> "$state";;\n'
+            '#!/bin/sh\n[ -n "$FAKE_SCHEDULER_HANGS" ] && sleep 30\nstate="$MIDWAY_HOME/loaded"\noff="$MIDWAY_HOME/disabled"\n'
+            'touch "$state" "$off"\nshift\ncase "$1" in\n'
+            '  enable) if grep -qx "$3" "$off"; then echo "Failed to enable unit: Unit file $3 is masked." >&2; exit 1; fi; '
+            'echo "$3" >> "$state";;\n'
             '  disable) grep -vx "$3" "$state" > "$state.new"; mv "$state.new" "$state";;\n'
-            '  is-enabled) shift; for u in "$@"; do grep -qx "$u" "$state" && echo enabled || echo disabled; done;;\nesac\n')
+            '  is-enabled) shift; for u in "$@"; do if grep -qx "$u" "$off"; then echo masked; '
+            'elif grep -qx "$u" "$state"; then echo enabled; else echo disabled; fi; done;;\nesac\n')
         for tool in ("launchctl", "systemctl"):
             (fakes / tool).chmod(0o755)
         self.env["PATH"] = f"{fakes}:{self.env['PATH']}"
@@ -1397,6 +1405,54 @@ class Midway(unittest.TestCase):
         self.assertEqual({self.states()[f"job-{j}"] for j in self.JOBS}, {"off"})
         self.assertFalse(any(name.startswith(("dev.midway.", "midway-")) for name in
                              (Path(self.env["MIDWAY_HOME"]) / "loaded").read_text().split()), "every job taken off the schedule")
+
+    def test_a_job_a_desktop_task_runs_is_present_and_a_disabled_agent_is_left_alone(self):
+        """An install may run a refresh job from the desktop app's schedule instead, and switch this machine's copy off by
+        hand (`launchctl disable`, `systemctl --user mask`). Neither is missing, and install fails on neither."""
+        tasks = self.scheduler()
+        home = Path(self.env["HOME"]) / ".midway"  # in the home folder, so a task can run the launcher as ~/.midway/bin/midway
+        self.env.update(MIDWAY_HOME=str(home), MIDWAY_ORG=str(home / "org"))
+        self.add(INSTALL, graph="install")
+        self.midway("routines", "install")
+        loaded, off = home / "loaded", home / "disabled"
+        mac = sys.platform == "darwin"
+        name = "dev.midway.wiki" if mac else "midway-wiki.timer"  # as launchd or systemd knows it
+        entry = (Path(self.env["HOME"]) / "Library" / "LaunchAgents" / f"{name}.plist" if mac
+                 else Path(self.env["XDG_CONFIG_HOME"]) / "systemd" / "user" / name)
+        written = entry.read_bytes()
+        off.write_text(f"{name}\n")  # the principal switches wiki off on this machine by hand
+        loaded.write_text("".join(f"{n}\n" for n in loaded.read_text().split() if n != name))
+        self.assertEqual(self.states()["job-wiki"], "disabled")
+        self.assertIn("turns it back on", self.midway("routines", "show", "job-wiki"))
+        self.assertNotIn("job-wiki", self.midway("context"), "someone's choice, not a problem to fix")
+        out = self.midway("routines", "install")
+        line = next(x for x in out.splitlines() if x.startswith("wiki:"))
+        self.assertRegex(line, "disabled on this machine.*, so left alone")
+        for error in ("not scheduled:", "Bootstrap failed", "Failed to enable"):
+            self.assertNotIn(error, out)
+        self.assertEqual(entry.read_bytes(), written, "left alone, not rewritten")
+        self.assertEqual({self.states()[f"job-{j}"] for j in self.JOBS if j != "wiki"}, {"present"}, "the others as they were")
+
+        self.task(tasks, "wiki-refresh", "Each Sunday.\n\n1. Run: ~/.midway/bin/midway jobs run wiki\n2. Report.", description="d")
+        self.task(tasks, "notes", "Never run `midway jobs run wiki` here: the job does that.", description="d")
+        self.task(tasks, "other-job", f"Run {home}/bin/midway jobs run wikis now.", description="d")
+        self.assertEqual(self.states()["job-wiki"], "present (desktop task wiki-refresh)",
+                         "only a task that runs the job through the launcher, by its path")
+        self.assertIn("wiki-refresh", self.midway("routines", "show", "job-wiki"))
+        self.assertNotIn("job-wiki", self.midway("context"))
+        out = self.midway("routines", "install")
+        self.assertRegex(next(x for x in out.splitlines() if x.startswith("wiki:")),
+                         "run by the desktop task wiki-refresh.*disabled on this machine.*left alone")
+        self.assertEqual(entry.read_bytes(), written)
+
+        off.write_text("")  # switched on again here as well, so it would run twice
+        loaded.write_text(loaded.read_text() + f"{name}\n")
+        self.assertEqual(self.states()["job-wiki"], "stale (desktop task wiki-refresh)")
+        self.assertIn("runs twice", self.midway("routines", "show", "job-wiki"))
+        self.assertIn("wiki: run by the desktop task wiki-refresh, so not scheduled on this machine", self.midway("routines", "install"))
+        self.assertEqual(self.states()["job-wiki"], "present (desktop task wiki-refresh)")
+        self.assertFalse(entry.exists())
+        self.assertNotIn(name, loaded.read_text().split())
 
     def test_session_start_names_what_is_missing_and_is_quiet_when_all_is_there(self):
         tasks = self.scheduler()
