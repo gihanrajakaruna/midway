@@ -124,7 +124,7 @@ Placeholders such as `{name}` are shell-quoted, secret values travel on stdin, a
 | `midway secret set <NAME>` / `pull` / `push` | Keep secrets in the keychain, shared through your store |
 | `midway org status` / `sync` / `publish` | The organisation's shared knowledge |
 | `midway jobs list` / `install` / `run <job>` | The refresh jobs |
-| `midway routines` / `show <id>` / `install` / `--check` | The scheduled routines the install depends on (watchdog, restart task, refresh jobs, its own from the ontology): present, missing or stale, each one's exact prompt, and scheduling the jobs |
+| `midway routines` / `show <id>` / `install` / `--check` | The scheduled routines the install depends on (watchdog, restart task, refresh jobs, its own from the ontology): present, missing or stale, each one's exact prompt, and scheduling the jobs (a job a desktop task runs instead, or one disabled on this machine by hand, is left alone) |
 | `midway memory threads` | The orchestrator's open work |
 | `midway update` / `--skip` | Take the newer Midway the marketplace it came from offers, or stop offering that version |
 | `midway restart arm`, `running`, `check`, `task --home <id>` | Clear the home session to load a new version and make sure it comes back: the state file its restart task reads, and that task's prompt |

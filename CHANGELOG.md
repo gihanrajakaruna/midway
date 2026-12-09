@@ -2,6 +2,11 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## Unreleased
+
+- A refresh job a desktop task runs is present. An install may run a job from the desktop app's schedule instead of launchd or systemd: a task whose prompt runs the launcher's `jobs run <job>` (by its full path, or as `~/...` or `$HOME/...`) makes `midway routines` list that job as present through the task, and `midway routines install` takes this machine's copy off so it never runs twice. A task that only names the command is not counted.
+- A refresh job whose launchd agent was disabled by hand (`launchctl disable`) or whose systemd timer was masked is the principal's choice: `midway routines` calls it disabled, not missing, so session start no longer asks for it, and `midway routines install` leaves it alone and says so in one line instead of failing with the scheduler's error.
+
 ## 0.7.0
 
 - A retired binding is never used: `midway mcp-run`, `midway connect`, the programs `discover` looks for and the review account's token (`midway approve`) leave out a binding marked `mw:retired`, or one only retired tools reach. Before, correcting a local connector by adding a new binding and retiring the old one ran it with both bindings' environment merged.

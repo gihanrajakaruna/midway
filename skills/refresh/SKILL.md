@@ -5,7 +5,7 @@ description: What each background refresh job does and how to run one by hand wi
 
 # Refresh
 
-Background jobs keep the ontology current with no one involved. `midway jobs list` shows them and when each last ran, `midway jobs install` puts them on their schedule, and `midway jobs run <job>` runs one now. `midway routines` says whether each is scheduled; a job the install runs some other way, or not at all, is listed in settings.json `"jobs": {"off": [...]}` and never scheduled.
+Background jobs keep the ontology current with no one involved. `midway jobs list` shows them and when each last ran, `midway jobs install` puts them on their schedule, and `midway jobs run <job>` runs one now. `midway routines` says whether each is scheduled; a job the install runs some other way, or not at all, is listed in settings.json `"jobs": {"off": [...]}` and never scheduled. A job a desktop task runs (its prompt runs the launcher's `jobs run <job>`) is present through that task, and one whose launchd agent or systemd timer was disabled by hand is disabled: `midway routines install` leaves it alone, so never try to fix either.
 
 ## Every job
 - Reads its rules first: `midway know run rules-for text=<job>`.
