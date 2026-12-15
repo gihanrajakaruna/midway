@@ -252,6 +252,85 @@ class Midway(unittest.TestCase):
         self.add(person + 'id:account-host-sam a foaf:OnlineAccount ; rdfs:label "Sam on the code host" ; mw:username "sam" ; '
                  'prov:wasDerivedFrom <https://code.example.com/sam> .', graph="people")
 
+    # ----- journeys: a journey that signs in as a second persona gets that persona's account -----
+
+    SUITE = r"""
+import json, os, re, sys
+args, record = sys.argv[1:], os.environ["SUITE_RECORD"]
+grep = args[args.index("--grep") + 1] if "--grep" in args else ""
+invert = args[args.index("--grep-invert") + 1] if "--grep-invert" in args else ""
+seen = {k: os.environ.get(k) for k in ("BROKER_USER", "BROKER_PASSWORD", "GROUP_A_HEAD_OFFICE_USERNAME", "GROUP_A_HEAD_OFFICE_PASSWORD")}
+with open(record, "a") as f:
+    f.write(json.dumps({"args": args, "seen": seen}) + "\n")
+if "sign-in" in args:
+    sys.exit(0)
+ran = [t for t in ("@J01", "@J23") if re.search(grep, t) and not (invert and re.search(invert, t))]
+specs = [{"file": t[1:] + ".spec.ts", "title": t, "tests": [{"results": [{"status": "passed", "attachments": []}]}]} for t in ran]
+print(json.dumps({"suites": [{"specs": specs}]}))
+"""
+
+    def journeys_with_a_companion(self, on: str = 'id:journey-j23 mw:needsPersona id:persona-group-a .') -> Path:
+        """A broker runs J01 and J23 on Test; J23 also signs in as Group A Head Office. The suite records what it was given."""
+        folder = Path(self.tmp.name) / "suite"
+        folder.mkdir()
+        (folder / "suite.py").write_text(self.SUITE)
+        self.env.update({"SUITE_RECORD": str(folder / "record.jsonl"), "BROKER_SECRET": "broker-pw", "GROUP_A_SECRET": "group-a-pw",
+                         "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring"})  # never this machine's keychain
+        run = f"{sys.executable} {folder / 'suite.py'}"
+        self.add(f"""
+id:environment-test a mw:Environment ; rdfs:label "Test" ; mw:tier "test" .
+id:suite-app a mw:JourneySuite ; rdfs:label "app-journeys" ; mw:path "{folder}" ; mw:command "{run} journeys" ;
+    mw:signInCommand "{run} sign-in" ; mw:usernameVar "BROKER_USER" ; mw:passwordVar "BROKER_PASSWORD" .
+id:journey-j01 a mw:Journey ; rdfs:label "Make a client" ; mw:code "J01" ; mw:tag "@J01" ; mw:testedBy id:suite-app .
+id:journey-j23 a mw:Journey ; rdfs:label "Open another broker's client" ; mw:code "J23" ; mw:tag "@J23" ; mw:testedBy id:suite-app .
+id:persona-broker a mw:Persona ; rdfs:label "Broker" ; mw:hasAccount id:account-broker ; mw:mayRun id:journey-j01, id:journey-j23 .
+id:account-broker a mw:TestAccount ; mw:forEnvironment id:environment-test ; mw:username "broker" ; mw:secretRef "BROKER_SECRET" .
+id:persona-group-a a mw:Persona ; rdfs:label "Group A Head Office" ; mw:hasAccount id:account-group-a .
+id:account-group-a a mw:TestAccount ; mw:forEnvironment id:environment-test ; mw:username "group-a" ; mw:secretRef "GROUP_A_SECRET" .
+{on}
+""", graph="access")
+        return folder / "record.jsonl"
+
+    def suite_calls(self, record: Path) -> list[dict]:
+        calls = [json.loads(line) for line in record.read_text().splitlines()] if record.exists() else []
+        record.unlink(missing_ok=True)
+        return calls
+
+    def test_a_journey_that_needs_a_second_persona_gets_its_account_for_that_run_only(self):
+        record = self.journeys_with_a_companion()
+        out = self.midway("journeys", "--environment", "test")
+        self.assertIn("Broker: J01 ok, J23 ok", out)
+        self.assertNotIn("group-a-pw", out, "a password is never printed")
+        sign_in, journeys = self.suite_calls(record)
+        self.assertEqual(journeys["seen"], {"BROKER_USER": "broker", "BROKER_PASSWORD": "broker-pw",
+                                            "GROUP_A_HEAD_OFFICE_USERNAME": "group-a", "GROUP_A_HEAD_OFFICE_PASSWORD": "group-a-pw"})
+        self.assertIsNone(sign_in["seen"]["GROUP_A_HEAD_OFFICE_PASSWORD"], "only the journeys command gets the second persona")
+        self.midway("journeys", "--environment", "test", "--grep", "@J01")
+        self.assertIsNone(self.suite_calls(record)[-1]["seen"]["GROUP_A_HEAD_OFFICE_PASSWORD"], "not given when its journey does not run")
+
+    def test_a_journey_whose_second_persona_has_no_password_is_skipped_and_the_rest_run(self):
+        record = self.journeys_with_a_companion()
+        self.env.pop("GROUP_A_SECRET")
+        out = self.midway("journeys", "--environment", "test")
+        self.assertIn("J01 ok, J23 skipped: no password in the keychain for Group A Head Office", out)
+        journeys = self.suite_calls(record)[-1]
+        self.assertEqual(journeys["args"][-4:], ["--grep", "@J01", "--grep-invert", "@J23"])
+        self.assertIsNone(journeys["seen"]["GROUP_A_HEAD_OFFICE_USERNAME"])
+        out = self.midway("journeys", "--environment", "test", "--grep", "@J")
+        self.assertIn("J01 ok, J23 skipped", out, "a grep never runs a journey left out")
+
+    def test_a_suite_can_need_a_second_persona_for_every_journey(self):
+        record = self.journeys_with_a_companion(on="id:suite-app mw:needsPersona id:persona-group-a .")
+        self.midway("journeys", "--environment", "test", "--grep", "@J01")
+        self.assertEqual(self.suite_calls(record)[-1]["seen"]["GROUP_A_HEAD_OFFICE_USERNAME"], "group-a")
+
+    def test_only_a_journey_or_suite_needs_a_persona_and_it_names_a_known_persona(self):
+        self.journeys_with_a_companion(on="")
+        self.assertIn("Only a journey or a journey suite", self.add(
+            'id:environment-test mw:needsPersona id:persona-group-a .', graph="access", ok=False))
+        self.assertIn("names a persona", self.add('id:journey-j01 mw:needsPersona id:environment-test .', graph="access", ok=False))
+        self.assertIn("does not know", self.add('id:journey-j01 mw:needsPersona id:persona-nobody .', graph="access", ok=False))
+
     # ----- deleting: the ontology holds only what is current; git keeps the history -----
 
     def test_delete_removes_a_thing_and_every_link_to_it(self):
