@@ -105,7 +105,11 @@ def delete(o, things: list[str], fresh: bool = False):
         sys.exit("Refused: a refresh job reads pages anyone can write, so it never deletes. It replaces its own graph "
                  "(`midway know add --replace`), which leaves out what its sources no longer say.")
     targets = {iri(t) for t in things}
-    quads = org.about(o, targets)
+    # a rule of this install's own goes from this install alone: the organisation's rule of the same id, which the fence
+    # hid here, is the organisation's and comes back into use
+    own = {r for r in targets if r in org.clashes(o)}
+    quads = [q for q in org.about(o, targets) if q.graph_name not in o.shared or
+             not own & {q.subject.value, q.object.value}]
     if not fresh and org.remote() and any(q.graph_name in o.shared for q in quads):  # decide on the main branch as it is now
         return delete(org.current(), things, fresh=True)
     refused = org.undeletable(o, targets)
@@ -125,7 +129,10 @@ def delete(o, things: list[str], fresh: bool = False):
     theirs = {t for t in targets for q in quads if q.graph_name in o.shared and t in (q.subject.value, q.object.value)}
     told = ", ".join(short(ox.NamedNode(t)) for t in sorted(theirs))  # the organisation hears only of its own
     before = org.kept(o)
-    org.remove(o, targets)
+    org.remove(o, targets - own)
+    if own:
+        org.remove(o, own, {q.graph_name for q in quads})
+        o.store.extend(q for q in o.fenced if own & {q.subject.value, q.object.value})
     o.reason()
     back = sorted(before - org.kept(o) - targets)
     if back:
@@ -141,6 +148,8 @@ def delete(o, things: list[str], fresh: bool = False):
     if local:
         o.save(f"Delete {named}")
         print(f"Deleted {named} from the {', '.join(local)} graph{'s' * (len(local) > 1)}.")
+    if own:
+        print(f"The organisation's {', '.join(short(ox.NamedNode(t)) for t in sorted(own))}, of the same id, is in use here again.")
     if shared:
         print(f"The organisation's {', '.join(shared)} graph no longer has {told}." if not link else
               f"Deleted {told} from the organisation's {', '.join(shared)} graph, " + (
@@ -324,6 +333,12 @@ def know(args):
             if refused:
                 sys.exit(f"Refused: the {args.graph} graph is the business's, and these are personal or secret. Add a personal fact "
                          "to the principal graph (--graph principal), and keep a secret in the keychain:\n- " + "\n- ".join(refused))
+        if args.graph in org.PERSONAL_GRAPHS:  # the fence would hide the organisation's rule here, and a delete reach it
+            rules = {t.subject for t in triples if t.predicate.value == NS["mw"] + "statement"}
+            for q in [*o.store, *o.fenced]:
+                if q.subject in rules and q.graph_name in o.shared:
+                    sys.exit(f"Refused: the organisation's {q.graph_name.value[len(NS['g']):]} graph already has {short(q.subject)}, "
+                             "and a rule of this install's own under the same id would hide it here. Give yours another id.")
         if args.propose:  # checked in a copy of the store, so the live one is as it was until the principal accepts
             live, o.store = o.store, ox.Store()
             o.store.extend(live)
@@ -362,6 +377,13 @@ def know(args):
             sys.exit("Personal facts refer to the business's, so validate both together, or the business's alone.")
         ok, report = o.validate()
         print("Valid." if ok else report)
+        import pyoxigraph as ox
+        from . import org
+        from .ontology import short
+        for rule, graphs in sorted(org.clashes(o).items()):
+            print(f"\n{short(ox.NamedNode(rule))} is both one of this install's own rules and the organisation's "
+                  f"({', '.join(sorted(graphs))} graph), so the organisation's is hidden here. Add yours again under another id, "
+                  "then `midway know delete` this one: the organisation's stays.")
         unread = o.unread()
         if unread["lookalike"]:
             print("\nWritten under a namespace Midway does not read, so no query or session start sees them; write them again "

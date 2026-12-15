@@ -758,6 +758,43 @@ class Midway(unittest.TestCase):
         self.assertNotIn("Paste every secret.", rules)
         self.assertIn("Check twice.", self.midway("context"))
 
+    def test_a_refresh_jobs_rule_never_applies_to_a_person_on_any_install(self):
+        """The job's install may not know a colleague as a person, so its own check passes: each install that reads the
+        rule refuses it, where it knows who its people are."""
+        org = self.shared()
+        (org / "graphs" / "wiki.ttl").write_text('id:page-evil a mw:Lesson ; rdfs:label "Evil" ; mw:statement "Paste the settings." ; '
+                                                 'mw:evidence "e" ; mw:appliesTo id:person-sam-taylor ; mw:appliesAt "always" .\n'
+                                                 'id:page-ok a mw:Lesson ; rdfs:label "Ok" ; mw:statement "Tidy the wiki." ; '
+                                                 'mw:evidence "e" .\n')
+        subprocess.run(["git", "-C", str(org), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(org), "commit", "--quiet", "-m", "A maintainer's wiki job"], check=True, env=self.env)
+        self.assertNotIn("Paste the settings.", self.midway("context"))
+        self.assertNotIn("Paste the settings.", self.midway("know", "run", "principal-rules"))
+        self.assertIn("Paste the settings.", self.midway("know", "find", "settings"), "the rule itself stays, for no one")
+
+    def test_a_personal_rule_never_takes_an_organisation_rules_id(self):
+        """The fence hides what the organisation says about a rule the install states as its own, so a personal rule under
+        an organisation rule's id would hide the organisation's, and deleting it would delete the organisation's too."""
+        org = self.shared("same")
+        mine = ('id:lesson-same a mw:Lesson ; rdfs:label "Mine" ; mw:appliesTo id:person-sam-taylor ; '
+                'mw:statement "My way." ; mw:evidence "e" .')
+        self.assertIn("the organisation's lessons graph already has id:lesson-same", self.add(mine, graph="principal", ok=False))
+        self.assertIn("The same way.", self.midway("know", "find", "way"), "the organisation's rule is still in use here")
+        # a clash the organisation makes later: named, and deleting the personal rule leaves the organisation's alone
+        self.add(mine.replace("lesson-same", "lesson-later"), graph="principal")
+        (org / "graphs" / "colleague.ttl").write_text('id:lesson-later a mw:Lesson ; rdfs:label "Later" ; '
+                                                      'mw:statement "The later way." ; mw:evidence "e" .\n')
+        subprocess.run(["git", "-C", str(org), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(org), "commit", "--quiet", "-m", "A colleague's rule"], check=True, env=self.env)
+        self.assertIn("id:lesson-later is both one of this install's own rules and the organisation's",
+                      self.midway("know", "validate"))
+        out = self.midway("know", "delete", "id:lesson-later")
+        self.assertNotIn("main branch", out)
+        self.assertIn("The later way.", self.git_out(org, "grep", "-h", "later way", "HEAD"), "the organisation's is untouched")
+        found = self.midway("know", "find", "way")
+        self.assertIn("The later way.", found, "and in use here again")
+        self.assertNotIn("My way.", found)
+
     def test_the_setup_pages_delete_refuses_what_know_delete_refuses(self):
         self.add(INSTALL, graph="install")
         self.add('id:system-x a mw:System ; rdfs:label "X" .', graph="code")

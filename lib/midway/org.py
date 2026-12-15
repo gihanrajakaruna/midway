@@ -277,18 +277,54 @@ def brought_in(timeout: int = 60):
     return o, gone, merged, caught_up(o)
 
 
-def fence(store, shared: set, graph):
+def fence(store, shared: set, graph) -> list:
     """Take out of the organisation's graphs, in this store only, what they say about a rule this install states as its
     own, and their retiring of one: a personal rule is never the organisation's to reword, rescope or retire, and its id
-    is easy to guess from its label, so a refresh job reading pages anyone can write could otherwise reach it."""
+    is easy to guess from its label, so a refresh job reading pages anyone can write could otherwise reach it. What was
+    taken out, so a delete of the personal rule can put the organisation's back."""
     import pyoxigraph as ox
     from .ontology import NS
     statement, supersedes = ox.NamedNode(NS["mw"] + "statement"), ox.NamedNode(NS["mw"] + "supersedes")
     own = {q.subject for g in PERSONAL_GRAPHS for q in store.quads_for_pattern(None, statement, None, graph(g))}
+    taken = []
     for rule in own:
         for q in list(store.quads_for_pattern(rule, None, None)) + list(store.quads_for_pattern(None, supersedes, rule)):
             if q.graph_name in shared:
                 store.remove(q)
+                taken.append(q)
+    return taken
+
+
+def unscope(store, graph):
+    """Take out of each refresh job's graph, in this store only, a rule's applying to a person, an orchestrator or an
+    install, whose sessions would take it as their own. The job's install checks that against whom it knows, and a
+    colleague's install may keep its principal's person record personal, so every install that reads the rule checks it."""
+    import pyoxigraph as ox
+    from .jobs import JOBS
+    from .ontology import NS
+    mw, kind = NS["mw"], ox.NamedNode(NS["rdf"] + "type")
+    applies = ox.NamedNode(mw + "appliesTo")
+    anyone = {q.subject for k in ("Person", "Orchestrator", "Installation")
+              for q in store.quads_for_pattern(None, kind, ox.NamedNode(mw + k))}
+    anyone |= {q.object for p in ("principal", "orchestrator") for q in store.quads_for_pattern(None, ox.NamedNode(mw + p), None)}
+    for job in JOBS:
+        for q in list(store.quads_for_pattern(None, applies, None, graph(job))):
+            if q.object in anyone:
+                store.remove(q)
+
+
+def clashes(o) -> dict:
+    """This install's own rules whose id the organisation's graphs also describe, each with those graphs' names: the fence
+    hides the organisation's there, so each should take another id."""
+    import pyoxigraph as ox
+    from .ontology import NS, graph
+    statement = ox.NamedNode(NS["mw"] + "statement")
+    own = {q.subject for g in PERSONAL_GRAPHS for q in o.store.quads_for_pattern(None, statement, None, graph(g))}
+    found = {}
+    for q in getattr(o, "fenced", []):
+        if q.subject in own:  # not a link to one, which is how a page would try to retire it
+            found.setdefault(q.subject.value, set()).add(q.graph_name.value[len(NS["g"]):])
+    return found
 
 
 def few(names: list[str]) -> str:
