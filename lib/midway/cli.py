@@ -142,15 +142,20 @@ def know(args):
         if args.replace and (graph(args.graph) in o.shared or mine):  # a refresh of a shared graph: only a maintainer's install does it
             if not text.strip():
                 sys.exit(f"Refused: no facts were given, and an empty {args.graph} graph would replace the shared one.")
-            o.store.clear_graph(graph(args.graph))
-            import pyoxigraph as ox
-            from .ontology import TURTLE_PREFIXES
+            # checked in a copy of the store, the new graph in place of the old: a proposal waits for the principal, and a
+            # replacement goes live through the shared repository, so neither changes this process's live store
+            live, o.store = o.store, ox.Store()
+            o.store.extend(q for q in live if q.graph_name != graph(args.graph))
             o.store.load(input=TURTLE_PREFIXES + text, format=ox.RdfFormat.TURTLE, to_graph=graph(args.graph))
             o.reason()
             ok, report = o.validate()
+            o.store = live
             if not ok:
                 sys.exit("Refused, the facts do not fit the shapes:\n" + report)
-            if args.propose:  # checked, and held for the principal: nothing reaches the shared repository yet
+            if args.propose:  # checked as accept checks it, and held for the principal: nothing reaches the shared repository yet
+                refused = org.problems(triples, set())
+                if refused:
+                    sys.exit("Not proposed, because some facts are personal or secret:\n- " + "\n- ".join(refused))
                 proposal.parent.mkdir(parents=True, exist_ok=True)
                 proposal.write_text(text)
                 print(f"Proposed in {proposal}. `midway know accept --graph {args.graph} --replace` shares it.")
@@ -168,8 +173,13 @@ def know(args):
             if refused:
                 sys.exit(f"Refused: the {args.graph} graph is the business's, and these are personal or secret. Add a personal fact "
                          "to the principal graph (--graph principal), and keep a secret in the keychain:\n- " + "\n- ".join(refused))
+        if args.propose:  # checked in a copy of the store, so the live one is as it was until the principal accepts
+            live, o.store = o.store, ox.Store()
+            o.store.extend(live)
         written = o.add(text, args.graph, replace=args.replace)
         ok, report = o.validate()
+        if args.propose:
+            o.store = live
         if not ok:
             sys.exit("Refused, the facts do not fit the shapes:\n" + report)
         if args.propose:  # held outside the live ontology until the principal confirms it
