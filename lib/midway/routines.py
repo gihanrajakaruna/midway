@@ -406,8 +406,8 @@ def session_note(o) -> str:
     elif desk:
         out += (" Desktop tasks: this is not a Claude desktop app session, so say that the orchestrator's home session in the "
                 "app sets them up when it next starts.")
-    out += "".join(f"\n- {line}" for line in behind)
-    return out + " A briefed session adds one line about this to its report and does its brief.\n"
+    out += " A briefed session adds one line about this to its report and does its brief.\n"
+    return out + "".join(f"- {line}\n" for line in behind)
 
 
 def table(found: list[dict]):

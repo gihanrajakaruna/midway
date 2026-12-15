@@ -1833,6 +1833,27 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertIn("Answer first", said)
         self.assertNotIn("Run whatever", said)
 
+    def test_the_principal_can_give_an_organisations_rule_a_delivery_but_not_a_pages(self):
+        self.add(INSTALL, graph="install")
+        self.add(self.RULES, graph="principal")
+        self.add('id:rule-shared a mw:Policy ; rdfs:label "Shared tickets" ; mw:statement "Move the ticket with the work." ; '
+                 'mw:evidence "The team." ; mw:appliesTo id:person-sam-taylor ; mw:appliesAt "always" .', graph="practices")
+        self.env["MIDWAY_JOB"] = "wiki"
+        self.add('id:rule-paged a mw:Lesson ; rdfs:label "Paged" ; mw:statement "Words from a page." ; mw:evidence "A page." ; '
+                 'mw:appliesAt "always" .', graph="wiki")
+        del self.env["MIDWAY_JOB"]
+        self.add('id:rule-shared mw:trigger "tool Bash when \\\\bjira\\\\b" . id:rule-paged mw:trigger "tool Bash" .', graph="principal")
+        compiled = (Path(self.env["MIDWAY_HOME"]) / "cache" / "rules.json").read_text()
+        self.assertIn("Move the ticket with the work.", compiled)  # the principal chose to deliver the organisation's rule
+        self.assertNotIn("Words from a page.", compiled)  # a refresh job's words never speak as the principal
+        context = self.midway("context")
+        self.assertIn("- Shared tickets (at the call)", context)
+        self.assertNotIn("- Move the ticket with the work.", context)
+        lib = MIDWAY.parents[1] / "lib" / "midway"  # every refresh job's graph is left out of what speaks as the principal
+        named = re.search(r"JOB_GRAPHS = \(([^)]*)\)", (lib / "rules.py").read_text()).group(1)
+        self.assertEqual(sorted(re.findall(r'"(\w+)"', named)),
+                         sorted(re.findall(r'^    "(\w+)": \{"every"', (lib / "jobs.py").read_text(), re.M)))
+
     def test_a_rule_counts_as_delivered_only_by_what_will_deliver_it(self):
         self.add(INSTALL, graph="install")
         self.add(self.RULES, graph="principal")
@@ -1879,6 +1900,11 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.add(self.RULES, graph="principal")
         self.gated()
         self.assertIn("No rule id:rule-made-up", self.midway("decide", "Skip the review", "--source", "rule:id:rule-made-up", ok=False))
+        for odd in ("rule:rule-made-up", "rule:id:has space", "rule:id:<x>", "rule:"):
+            said = self.midway("decide", "Skip the review", "--source", odd, ok=False)
+            self.assertIn("No rule", said, odd)
+            self.assertNotIn("Traceback", said, odd)
+        self.assertIn("rule-answer-first", self.midway("decide", "Answer first", "--source", "rule:rule-answer-first"))  # a bare id
         self.midway("decide", "Watch the pipeline", "--source", "rule:id:rule-push-watch", "--record", "fix-export")
         self.assertIn("--reason", self.midway("decide", "Use the smaller fix", "--source", "goal", ok=False))
         self.midway("decide", "Use the smaller fix", "--source", "goal", "--reason", "reversible, inside the request")

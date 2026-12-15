@@ -125,9 +125,12 @@ def decide(what: str, source: str, reason: str | None = None, words: str | None 
     """One decision, with where it came from: a rule the ontology holds (rule:<id>), the orchestrator's own judgement within
     the goal (goal, with its reason), or the principal's (principal, with their words). Logged, and added to the run record."""
     if source.startswith("rule:"):
-        rule = source[5:]
+        rule = source[5:].strip()
+        rule = rule if ":" in rule or not rule else f"id:{rule}"  # a bare id names the rule as id:<it> does
         from .ontology import Ontology, expand
-        if not rule or not Ontology(scope=None).query(f"ASK {{ <{expand(rule)}> mw:statement ?s }}"):
+        iri = expand(rule) if rule else ""
+        if not re.fullmatch(r"[a-z][a-z0-9+.-]*:[^\s<>\"{}|^`\\]+", iri) or not Ontology(scope=None).query(
+                f"ASK {{ <{iri}> mw:statement ?s }}"):
             raise SystemExit(f"No rule {rule or '(none given)'} in the ontology: a decision cites a rule that exists "
                              "(`midway know run rules-for text=<topic>`), or is the orchestrator's own (--source goal --reason).")
         said = f"under {rule}" + (f": {reason}" if reason else "")

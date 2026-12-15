@@ -12,8 +12,10 @@ cache/rules.json, which this module writes at session start and after every chan
 
 A rule with none of these but mw:appliesAt "always" is still printed in full at session start.
 
-Only the install's own graphs (principal and install) are read: a refresh job's graph comes from pages anyone can write,
-and the organisation's graphs from every colleague, so neither may speak as the principal beside every call.
+How a rule is delivered is read only from the install's own graphs (principal and install): a refresh job's graph comes
+from pages anyone can write, and the organisation's graphs from every colleague, so neither may decide what speaks as
+the principal beside every call. Its words come from there too, or, for an organisation's rule the principal has given a
+delivery, from the organisation's graphs, never a refresh job's.
 """
 from __future__ import annotations
 
@@ -27,17 +29,21 @@ GATES = ("folder-guard", "window-guard", "contract-gate", "verifier-gate")  # as
 STANDING_ROOM = 2000  # characters of standing rules beside every prompt before Midway warns
 TRIGGER = re.compile(r"(tool|prompt|failure) (.+?)(?: when (.+))?")
 
-QUERY = """SELECT ?r (SAMPLE(?l) AS ?label) (SAMPLE(?s) AS ?statement) (GROUP_CONCAT(DISTINCT ?t; SEPARATOR="\\u001f") AS ?triggers)
+JOB_GRAPHS = ("wiki", "application", "code", "people", "journeys")  # as jobs.JOBS names them; a smoke test keeps them in step
+QUERY = """SELECT ?r (SAMPLE(?l) AS ?label) (COALESCE(SAMPLE(?ps), SAMPLE(?bs)) AS ?statement) (GROUP_CONCAT(DISTINCT ?t; SEPARATOR="\\u001f") AS ?triggers)
     (GROUP_CONCAT(DISTINCT ?g; SEPARATOR=" ") AS ?gates) (MAX(?every) AS ?standing) (MAX(?al) AS ?always) (MAX(?mine) AS ?principals)
-    WHERE { GRAPH ?sg { ?r mw:statement ?s } FILTER (?sg IN (g:principal, g:install)) FILTER NOT EXISTS { ?r mw:retired true }
+    WHERE { { GRAPH ?sg { ?r mw:statement ?ps } FILTER (?sg IN (g:principal, g:install)) }
+      UNION { GRAPH ?bg { ?r mw:statement ?bs } FILTER (?bg NOT IN (g:principal, g:install, g:meta, g:inferred, g:schema, JOBS)) }
+      FILTER NOT EXISTS { ?r mw:retired true }
       OPTIONAL { ?r rdfs:label ?l }
       OPTIONAL { GRAPH ?tg { ?r mw:trigger ?t } FILTER (?tg IN (g:principal, g:install)) }
       OPTIONAL { GRAPH ?eg { ?r mw:enforcedBy ?g } FILTER (?eg IN (g:principal, g:install)) }
       BIND(EXISTS { GRAPH ?ag { ?r mw:appliesAt "every-prompt" } FILTER (?ag IN (g:principal, g:install)) } AS ?every)
       BIND(EXISTS { ?r mw:appliesAt "always" } AS ?al)
       BIND(EXISTS { ?i a mw:Installation ; mw:principal ?p . ?r mw:appliesTo ?p } AS ?mine)
-      FILTER(BOUND(?t) || BOUND(?g) || ?every || ?al) }
-    GROUP BY ?r ORDER BY ?r"""
+      FILTER(BOUND(?t) || BOUND(?g) || ?every || (?al && BOUND(?ps)))
+      FILTER(BOUND(?ps) || BOUND(?t) || BOUND(?g) || ?every) }
+    GROUP BY ?r ORDER BY ?r""".replace("JOBS", ", ".join(f"g:{j}" for j in JOB_GRAPHS))
 
 
 def parse(trigger: str) -> dict:
