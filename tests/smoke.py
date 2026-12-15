@@ -927,6 +927,35 @@ class Midway(unittest.TestCase):
         self.add('id:rule-y a mw:Rule ; mw:statement "y" ; mw:evidence "e" ; mw:appliesTo id:organisation-this .', graph="interview")
         self.assertIn("valid", self.midway("org", "check"))
 
+    def test_a_proposed_refresh_of_a_shared_graph_waits_for_accept_and_is_checked_as_accept_checks_it(self):
+        """A maintainer's refresh job proposes a whole shared graph: nothing reaches the shared repository or the live
+        ontology until the principal accepts it, and a proposal is refused for whatever accept would refuse."""
+        self.add(INSTALL, graph="install")
+        self.midway("org", "start", "--name", "Example Org")
+        settings = Path(self.env["MIDWAY_HOME"]) / "settings.json"
+        settings.write_text(json.dumps({**json.loads(settings.read_text() if settings.exists() else "{}"), "org": {"maintainer": True}}))
+        org, proposal = Path(self.env["MIDWAY_ORG"]), Path(self.env["MIDWAY_HOME"]) / "proposed" / "people.ttl"
+        head = lambda: subprocess.run(["git", "rev-parse", "HEAD"], cwd=org, capture_output=True, text=True).stdout.strip()
+        people = lambda: {r["label"] for r in self.rows("know", "sparql", "SELECT ?label WHERE { GRAPH g:people { ?p rdfs:label ?label } }")}
+        one = 'id:person-ana-lee a mw:Person ; rdfs:label "Ana Lee" .\n'
+        two = one + 'id:person-ben-ito a mw:Person ; rdfs:label "Ben Ito" .\n'
+        self.midway("know", "add", "--graph", "people", "--replace", stdin=one)
+        before = head()
+        self.assertIn("Proposed in", self.midway("know", "add", "--graph", "people", "--replace", "--propose", stdin=two))
+        self.assertEqual(head(), before, "nothing reaches the shared repository on --propose")
+        self.assertNotIn("Ben Ito", (org / "graphs" / "people.ttl").read_text())
+        self.assertEqual(people(), {"Ana Lee"}, "nor the live ontology")
+        self.assertEqual(proposal.read_text(), two)
+        record = two + 'id:orchestrator-other a mw:Orchestrator ; rdfs:label "Other" ; mw:pronouns "they/them" ; mw:represents id:person-ana-lee .\n'
+        refused = self.midway("know", "add", "--graph", "people", "--replace", "--propose", stdin=record, ok=False)
+        self.assertIn("install's own record", refused, "a proposal accept would refuse is refused now, not at accept")
+        self.assertEqual(proposal.read_text(), two, "and the proposal held before stays as it was")
+        self.midway("know", "accept", "--graph", "people", "--replace")
+        self.assertNotEqual(head(), before)
+        self.assertIn("Ben Ito", (org / "graphs" / "people.ttl").read_text())
+        self.assertEqual(people(), {"Ana Lee", "Ben Ito"})
+        self.assertFalse(proposal.exists())
+
     # ----- operations: any store or system, named by the ontology -----
 
     def test_shared_secrets_come_from_the_operations_the_ontology_names(self):
