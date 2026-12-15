@@ -1,9 +1,12 @@
-"""Approve and merge merge requests the way the ontology says, so the token and the checks live in code.
+"""Approve, comment on, decline and merge merge requests the way the ontology says, so the token and the checks live in code.
 
 The code host is the tool the ontology names for the capability "code host": GitLab (`glab`) or GitHub (`gh`).
-An approval runs as a review account the ontology names on a code-host binding (mw:account, with the token's
-name in mw:tokenName). It only approves, only on the head the reviewer checked, and never prints the token.
-A merge runs as the principal's own login, and only when the merge request is clean at that moment.
+A review account the ontology names on a code-host binding (mw:account, with the token's name in mw:tokenName) acts
+only on a merge request it is a reviewer of, only on the head it reviewed, and never prints the token. Before it acts,
+the code host is asked whose token it is, so a token that signs in as anyone else (the principal's own, say) is refused
+before anything is posted. It can approve, post one comment (its review's findings), or decline: close a merge request
+that is behind its target, with a comment saying why. A merge runs as the principal's own login, and only when the
+merge request is clean at that moment.
 """
 import json
 import os
@@ -49,9 +52,40 @@ def run(args: list[str], host: str, env: dict | None = None, secret: str = "") -
     return done.stdout
 
 
-def approve(project: str, iid: str, account: str, sha: str):
+def signed_in(account: str) -> str:
+    """The account's token, once the code host says it signs in as that account."""
     token = token_for(account)
+    github = provider() == "github"
+    who = json.loads(run(["gh", "api", "user"] if github else ["glab", "api", "user"], "GitHub" if github else "GitLab",
+                         {**os.environ, "GH_TOKEN" if github else "GITLAB_TOKEN": token}, token))
+    name = who.get("login") if github else who.get("username")
+    if name != account:
+        sys.exit(f"Nothing done: the token named for {account} signs in as {name or 'no one'}.")
+    return token
+
+
+def body_of(path: str) -> str:
+    text = (sys.stdin.read() if path == "-" else open(path, encoding="utf-8").read()).strip()
+    if not text:
+        sys.exit("Nothing posted: the comment is empty.")
+    return text
+
+
+def approve(project: str, iid: str, account: str, sha: str):
+    token = signed_in(account)
     (approve_github if provider() == "github" else approve_gitlab)(project, iid, account, sha, token)
+
+
+def comment(project: str, iid: str, account: str, sha: str, path: str):
+    body = body_of(path)
+    token = signed_in(account)
+    (comment_github if provider() == "github" else comment_gitlab)(project, iid, account, sha, token, body)
+
+
+def decline(project: str, iid: str, account: str, sha: str, path: str):
+    body = body_of(path)
+    token = signed_in(account)
+    (decline_github if provider() == "github" else decline_gitlab)(project, iid, account, sha, token, body)
 
 
 def merge(project: str, iid: str, sha: str):
@@ -80,6 +114,49 @@ def approve_gitlab(project: str, iid: str, account: str, sha: str, token: str):
           f"{approvals['approvals_left']} left.")
 
 
+def reviewable_gitlab(project: str, iid: str, account: str, sha: str) -> dict:
+    """The merge request, when the account may act on it: open, at the head reviewed, and the account one of its reviewers."""
+    mr, _ = state(project, iid)
+    reviewers = [r["username"] for r in mr.get("reviewers") or []]
+    problems = [p for p, bad in [
+        (f"the head is {mr['sha'][:10]}, not {sha[:10]}", mr["sha"] != sha),
+        (f"it is {mr['state']}", mr["state"] != "opened"),
+        (f"{account} is not one of its reviewers", account not in reviewers),
+        (f"{account} is its author", mr["author"]["username"] == account),
+    ] if bad]
+    if problems:
+        sys.exit("Nothing done: " + "; ".join(problems) + ".")
+    return mr
+
+
+def note_gitlab(project: str, iid: str, account: str, token: str, body: str) -> str:
+    path = f"projects/{quote(project, safe='')}/merge_requests/{iid}/notes"
+    note = json.loads(run(["glab", "api", "-X", "POST", path, "-f", f"body={body}"], "GitLab",
+                          {**os.environ, "GITLAB_TOKEN": token}, token))
+    author = (note.get("author") or {}).get("username")
+    if author != account:
+        sys.exit(f"GitLab posted note {note.get('id')} as {author}, not {account}: delete it.")
+    return str(note.get("id"))
+
+
+def comment_gitlab(project: str, iid: str, account: str, sha: str, token: str, body: str):
+    reviewable_gitlab(project, iid, account, sha)
+    print(f"Posted note {note_gitlab(project, iid, account, token, body)} on !{iid} as {account}, on {sha[:10]}.")
+
+
+def decline_gitlab(project: str, iid: str, account: str, sha: str, token: str, body: str):
+    mr = reviewable_gitlab(project, iid, account, sha)
+    behind = mr.get("diverged_commits_count")
+    if not behind:
+        sys.exit(f"Not declined: !{iid} is not behind its target.")
+    note = note_gitlab(project, iid, account, token, body)
+    closed = json.loads(run(["glab", "api", "-X", "PUT", f"projects/{quote(project, safe='')}/merge_requests/{iid}",
+                             "-f", "state_event=close"], "GitLab", {**os.environ, "GITLAB_TOKEN": token}, token))
+    if closed.get("state") != "closed":
+        sys.exit(f"Note {note} is posted, but GitLab left !{iid} {closed.get('state')}.")
+    print(f"Declined !{iid} as {account}: {behind} commits behind its target; note {note} says why.")
+
+
 def merge_gitlab(project: str, iid: str, sha: str):
     mr, approvals = state(project, iid)
     pipeline = (mr.get("head_pipeline") or {}).get("status")
@@ -100,7 +177,8 @@ def merge_gitlab(project: str, iid: str, sha: str):
 
 # ----- GitHub -----
 
-PR_FIELDS = "headRefOid,baseRefName,isDraft,state,author,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup"
+PR_FIELDS = ("headRefOid,baseRefName,isDraft,state,author,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,"
+             "reviewRequests,latestReviews")
 
 
 def pull(project: str, number: str) -> dict:
@@ -130,10 +208,58 @@ def approve_github(project: str, number: str, account: str, sha: str, token: str
     print(f"Approved as {account} on {sha[:10]}. Review decision: {pull(project, number)['reviewDecision'] or 'none required'}.")
 
 
+def behind_github(project: str, pr: dict) -> int:
+    return json.loads(run(["gh", "api", f"repos/{project}/compare/{quote(pr['baseRefName'], safe='')}...{pr['headRefOid']}"],
+                          "GitHub")).get("behind_by", 0)
+
+
+def reviewable_github(project: str, number: str, account: str, sha: str) -> dict:
+    """The pull request, when the account may act on it: open, at the head reviewed, and the account asked to review it
+    (GitHub drops the request once its review is in, so a review of its own counts too)."""
+    pr = pull(project, number)
+    reviewers = {r.get("login") for r in pr.get("reviewRequests") or []} | \
+                {(r.get("author") or {}).get("login") for r in pr.get("latestReviews") or []}
+    problems = [p for p, bad in [
+        (f"the head is {pr['headRefOid'][:10]}, not {sha[:10]}", pr["headRefOid"] != sha),
+        (f"it is {pr['state'].lower()}", pr["state"] != "OPEN"),
+        (f"{account} is not one of its reviewers", account not in reviewers),
+        (f"{account} is its author", pr["author"]["login"] == account),
+    ] if bad]
+    if problems:
+        sys.exit("Nothing done: " + "; ".join(problems) + ".")
+    return pr
+
+
+def note_github(project: str, number: str, account: str, token: str, body: str) -> str:
+    note = json.loads(run(["gh", "api", "-X", "POST", f"repos/{project}/issues/{number}/comments", "-f", f"body={body}"],
+                          "GitHub", {**os.environ, "GH_TOKEN": token}, token))
+    author = (note.get("user") or {}).get("login")
+    if author != account:
+        sys.exit(f"GitHub posted comment {note.get('id')} as {author}, not {account}: delete it.")
+    return str(note.get("id"))
+
+
+def comment_github(project: str, number: str, account: str, sha: str, token: str, body: str):
+    reviewable_github(project, number, account, sha)
+    print(f"Posted comment {note_github(project, number, account, token, body)} on #{number} as {account}, on {sha[:10]}.")
+
+
+def decline_github(project: str, number: str, account: str, sha: str, token: str, body: str):
+    pr = reviewable_github(project, number, account, sha)
+    behind = behind_github(project, pr)
+    if not behind:
+        sys.exit(f"Not declined: #{number} is not behind its target.")
+    note = note_github(project, number, account, token, body)
+    closed = json.loads(run(["gh", "api", "-X", "PATCH", f"repos/{project}/pulls/{number}", "-f", "state=closed"],
+                            "GitHub", {**os.environ, "GH_TOKEN": token}, token))
+    if closed.get("state") != "closed":
+        sys.exit(f"Comment {note} is posted, but GitHub left #{number} {closed.get('state')}.")
+    print(f"Declined #{number} as {account}: {behind} commits behind its target; comment {note} says why.")
+
+
 def merge_github(project: str, number: str, sha: str):
     pr = pull(project, number)
-    behind = json.loads(run(["gh", "api", f"repos/{project}/compare/{quote(pr['baseRefName'], safe='')}...{pr['headRefOid']}"],
-                            "GitHub")).get("behind_by", 0)
+    behind = behind_github(project, pr)
     problems = [p for p, bad in [
         (f"the head is {pr['headRefOid'][:10]}, not {sha[:10]}", pr["headRefOid"] != sha),
         (f"it is {pr['state'].lower()}", pr["state"] != "OPEN"),

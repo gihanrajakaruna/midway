@@ -1184,6 +1184,86 @@ class Midway(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stdout.strip().split(":"), [other, "/usr/bin", "/bin"])
 
+    # ----- review accounts: approve, comment and decline only as themselves -----
+
+    def merge_request_host(self, mr: dict) -> Path:
+        """A GitLab glab that serves one merge request (7 in example/app) from mr.json, says whose token is in
+        GITLAB_TOKEN (bot-token is review-bot's, any other the principal's), and logs every note and close to posted."""
+        d = Path(self.tmp.name) / "host"
+        d.mkdir(exist_ok=True)
+        (d / "mr.json").write_text(json.dumps({"sha": "a" * 40, "state": "opened", "draft": False, "author": {"username": "dev"},
+                                               "reviewers": [{"username": "review-bot"}], "diverged_commits_count": 0, **mr}))
+        glab = Path(self.tmp.name) / "fakebin" / "glab"
+        glab.write_text(f"""#!{sys.executable}
+import json, os, sys
+d, args = {str(d)!r}, sys.argv[1:]
+who = "review-bot" if os.environ.get("GITLAB_TOKEN") == "bot-token" else "principal"
+fields = dict(a.split("=", 1) for a in args if "=" in a and not a.startswith("projects/"))
+path = next(a for a in args if a.startswith(("projects/", "user")))
+if path == "user":
+    print(json.dumps({{"username": who}}))
+elif path.endswith("/notes"):
+    open(d + "/posted", "a").write(json.dumps({{"by": who, "body": fields["body"]}}) + "\\n")
+    print(json.dumps({{"id": 99, "author": {{"username": who}}}}))
+elif fields.get("state_event") == "close":
+    open(d + "/posted", "a").write(json.dumps({{"by": who, "closed": True}}) + "\\n")
+    print(json.dumps({{"state": "closed"}}))
+elif path.endswith("/approvals"):
+    print(json.dumps({{"approved_by": [], "approvals_left": 1}}))
+else:
+    print(open(d + "/mr.json").read())
+""")
+        glab.chmod(0o755)
+        self.add("""
+            id:tool-host a mw:Tool ; rdfs:label "Host" ; mw:provides mw:CodeHost ; mw:provider "gitlab" ; mw:reachedBy id:binding-host .
+            id:binding-host a mw:Binding ; rdfs:label "Host CLI" ; mw:mode "cli" ; mw:command "glab" .
+            id:binding-review a mw:Binding ; rdfs:label "Host as review-bot" ; mw:mode "api" ; mw:account "review-bot" ;
+                mw:tokenName "REVIEW_TOKEN" .
+        """, graph="tools")
+        self.env["REVIEW_TOKEN"] = "bot-token"
+        findings = Path(self.tmp.name) / "findings.md"
+        findings.write_text("Major: the parser drops the last line.\n")
+        return d
+
+    def posted(self, d: Path) -> list[dict]:
+        return [json.loads(line) for line in (d / "posted").read_text().splitlines()] if (d / "posted").exists() else []
+
+    def review(self, verb: str, *extra: str, ok: bool = True) -> str:
+        return self.midway(verb, "example/app", "7", "--as", "review-bot", "--sha", "a" * 40,
+                           "--body-file", str(Path(self.tmp.name) / "findings.md"), *extra, ok=ok)
+
+    def test_a_review_account_posts_its_findings_as_itself_on_the_head_it_reviewed(self):
+        d = self.merge_request_host({})
+        self.assertIn("as review-bot", self.review("comment"))
+        self.assertEqual(self.posted(d), [{"by": "review-bot", "body": "Major: the parser drops the last line."}])
+        self.assertIn("is not behind its target", self.review("decline", ok=False), "an up-to-date one is never declined")
+        self.assertEqual(len(self.posted(d)), 1)
+
+    def test_a_review_account_declines_only_a_merge_request_behind_its_target(self):
+        d = self.merge_request_host({"diverged_commits_count": 5})
+        self.assertIn("5 commits behind", self.review("decline"))
+        self.assertEqual([p["by"] for p in self.posted(d)], ["review-bot", "review-bot"])
+        self.assertTrue(self.posted(d)[1]["closed"])
+
+    def test_a_review_account_acts_on_nothing_it_did_not_review(self):
+        for mr, why in (({"sha": "b" * 40}, "the head is bbbbbbbbbb"), ({"reviewers": [{"username": "someone"}]}, "not one of its reviewers"),
+                        ({"state": "merged", "diverged_commits_count": 2}, "it is merged"), ({"author": {"username": "review-bot"}}, "is its author")):
+            d = self.merge_request_host(mr)
+            for verb in ("comment", "decline"):
+                self.assertIn(why, self.review(verb, ok=False))
+            self.assertEqual(self.posted(d), [])
+        (Path(self.tmp.name) / "findings.md").write_text("  \n")
+        self.assertIn("the comment is empty", self.review("comment", ok=False))
+
+    def test_a_token_that_signs_in_as_anyone_else_posts_nothing(self):
+        """The binding's token is the principal's by mistake: nothing goes out under the principal's name."""
+        d = self.merge_request_host({"diverged_commits_count": 3})
+        self.env["REVIEW_TOKEN"] = "principals-token"
+        for verb in ("comment", "decline"):
+            self.assertIn("signs in as principal", self.review(verb, ok=False))
+        self.assertIn("signs in as principal", self.midway("approve", "example/app", "7", "--as", "review-bot", "--sha", "a" * 40, ok=False))
+        self.assertEqual(self.posted(d), [])
+
     # ----- deploys: one guarded production job, through the tool the ontology names -----
 
     def deploy_tool(self, barred: str = "", guards: bool = True) -> Path:
