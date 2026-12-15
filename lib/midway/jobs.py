@@ -6,6 +6,7 @@ macOS, systemd user timers on Linux) or in the cloud, as the install's settings 
 """
 import os
 import plistlib
+import re
 import shlex
 import shutil
 import subprocess
@@ -68,6 +69,44 @@ def timer(name: str) -> str:
     return f"midway-{name}.timer"
 
 
+def entry(name: str) -> str:
+    """What schedules a job on this machine, by the name its scheduler knows."""
+    return f"launchd agent {agent(name)[0]}" if sys.platform == "darwin" else f"systemd timer {timer(name)}"
+
+
+def enable_again(name: str) -> str:
+    return (f"`launchctl enable gui/{os.getuid()}/{agent(name)[0]}`" if sys.platform == "darwin"
+            else f"`systemctl --user unmask {timer(name)}`")
+
+
+def disabled_here(names: list[str]) -> set[str]:
+    """Which of these jobs someone switched off on this machine's scheduler by hand: a launchd agent disabled with
+    `launchctl disable`, or a systemd timer masked. Midway does neither (it takes a job off with bootout or disable), so it
+    is the principal's choice, and the scheduler refuses to start the job: `install` leaves it alone, and `midway routines`
+    calls it disabled, not missing. Given five seconds, as `routines.scheduled` is: one that hangs raises."""
+    if not names:
+        return set()
+    if sys.platform == "darwin":
+        try:
+            told = subprocess.run(["launchctl", "print-disabled", f"gui/{os.getuid()}"], capture_output=True, text=True,
+                                  timeout=5).stdout
+        except OSError:
+            return set()
+        off = set(re.findall(r'"([^"]+)"\s*=>\s*(?:disabled|true)\b', told))  # `true` on older macOS
+        return {n for n in names if agent(n)[0] in off}
+    if sys.platform.startswith("linux"):
+        written = [n for n in names if (units() / timer(n)).exists()]  # systemctl prints nothing for a unit it lacks
+        if not written:
+            return set()
+        try:
+            told = subprocess.run(["systemctl", "--user", "is-enabled", *(timer(n) for n in written)],
+                                  capture_output=True, text=True, timeout=5).stdout.split()
+        except OSError:
+            return set()
+        return {n for n, state in zip(written, told) if state.startswith("masked")}
+    return set()
+
+
 def turned_off() -> set[str]:
     """The jobs this install runs some other way or not at all: settings.json `"jobs": {"off": ["wiki"]}`."""
     off = settings()["jobs"].get("off")
@@ -117,7 +156,8 @@ def run(job: str):
 
 def install() -> list[str]:
     """Schedule every job: launchd agents or systemd timers on this machine, or the routine prompts for the cloud. Jobs
-    the install turned off (settings.json jobs.run "off", or jobs.off) are taken off this machine's schedule."""
+    the install turned off (settings.json jobs.run "off", or jobs.off), or runs from a desktop task instead, are taken off
+    this machine's schedule; one whose agent or timer someone disabled here by hand is left alone, and said so."""
     run = settings()["jobs"].get("run", "local")
     if run == "off":
         uninstall()
@@ -125,18 +165,34 @@ def install() -> list[str]:
     if run == "cloud":
         return [f"Cloud routine {name} ({j['every']}): ask the orchestrator to create it with the schedule skill, titled "
                 f"'\U0001F7E6 Midway \u00b7 Refresh job {name}': 'Run the Midway refresh job {name}.'" for name, j in JOBS.items()]
+    from .routines import runners
     ensure()
     schedule = {"darwin": launchd, "linux": systemd}.get(sys.platform)
+    by_task = runners()
+    try:
+        held = disabled_here(list(JOBS)) if schedule else set()
+    except subprocess.TimeoutExpired:
+        held = set()
     logs, done = HOME / "jobs", []
     logs.mkdir(parents=True, exist_ok=True)
     for name, j in JOBS.items():
+        left = f"its {entry(name)} is disabled on this machine, so left alone"
         if name in turned_off():
             uninstall([name])
             done.append(f"{name}: off on this install (settings.json jobs.off)")
         elif shared(name):
             done.append(f"{name}: refreshed by the maintainer's install, as shared knowledge")
+        elif by_task.get(name):  # the desktop app runs it: this machine's scheduler never runs it as well
+            tasks = ", ".join(by_task[name])
+            if name in held:
+                done.append(f"{name}: run by the desktop task {tasks}; {left}")
+            else:
+                uninstall([name])
+                done.append(f"{name}: run by the desktop task {tasks}, so not scheduled on this machine as well")
         elif not schedule:
             done.append(f"{name}: not scheduled, as Midway schedules jobs on macOS and Linux only. Run `midway jobs run {name}` yourself.")
+        elif name in held:
+            done.append(f"{name}: {left} ({enable_again(name)}, then this command, turns it back on)")
         else:
             problem = schedule(name, j["at"], logs / f"{name}.log")
             done.append(f"{name}: {j['every']}, on this machine" if not problem else f"{name}: not scheduled: {problem}")
