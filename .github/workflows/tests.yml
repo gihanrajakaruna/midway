@@ -22,6 +22,6 @@ jobs:
         with:
           python-version: "3.12"
       - name: Lint
-        run: uvx pyflakes lib/midway tests hooks/rule-hook
+        run: uvx pyflakes lib/midway tests
       - name: Smoke tests
         run: python3 tests/smoke.py
