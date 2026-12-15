@@ -791,19 +791,20 @@ class Midway(unittest.TestCase):
         subprocess.run(["git", "-C", str(org), "commit", "--quiet", "-m", "A colleague's rule, and a page"], check=True, env=self.env)
         self.assertIn("id:lesson-later is both one of this install's own rules and the organisation's",
                       self.midway("know", "validate"))
-        out = self.midway("know", "delete", "id:lesson-later")
-        self.assertNotIn("main branch", out)
+        out = self.midway("know", "delete", "id:lesson-later", "id:lesson-ref")  # with an organisation thing that links to it
+        self.assertNotIn("id:lesson-later from the organisation", out)
         self.assertIn("The later way.", self.git_out(org, "grep", "-h", "later way", "HEAD"), "the organisation's is untouched")
         found = self.midway("know", "find", "way")
         self.assertIn("The later way.", found, "and in use here again")
         self.assertNotIn("My way.", found)
-        self.assertIn("colleague.ttl", self.git_out(org, "grep", "-l", "appliesTo id:lesson-later", "HEAD"), "nor its links")
+        self.assertNotIn("lesson-ref", self.git_out(org, "grep", "-l", "lesson-ref", "HEAD"), "what was the organisation's went")
         # the setup page's delete is the same
         self.add(mine.replace("lesson-same", "lesson-again"), graph="principal")
         (org / "graphs" / "colleague.ttl").write_text((org / "graphs" / "colleague.ttl").read_text() +
                                                       'id:lesson-again a mw:Lesson ; rdfs:label "Again" ; '
                                                       'mw:statement "The again way." ; mw:evidence "e" .\n'
-                                                      'id:lesson-ref mw:dependsOn id:lesson-again .\n')
+                                                      'id:lesson-cites a mw:Lesson ; rdfs:label "Cites" ; mw:statement "See again." ; '
+                                                      'mw:evidence "e" ; mw:appliesTo id:lesson-again .\n')
         subprocess.run(["git", "-C", str(org), "commit", "--quiet", "-am", "Another rule"], check=True, env=self.env)
         done = self.python("from midway import setup_server as s, ontology; s.onto = ontology.Ontology(); import json; "
                            "print(json.dumps(s.delete({'id': 'id:lesson-again'})))")

@@ -566,7 +566,7 @@ def about(o, iris: set[str]) -> list:
     own = own_rules(o) & set(iris)
     return [q for i in sorted(iris) for q in [*o.store.quads_for_pattern(ox.NamedNode(i), None, None, None),
                                               *o.store.quads_for_pattern(None, None, ox.NamedNode(i), None)]
-            if q.graph_name not in skip and not (i in own and q.graph_name in o.shared)]
+            if q.graph_name not in skip and not (q.graph_name in o.shared and own & {q.subject.value, q.object.value})]
 
 
 def remove(o, iris: set[str], graphs=None):
