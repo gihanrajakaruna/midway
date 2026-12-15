@@ -184,7 +184,8 @@ def overreach(o, job: str, before: set, written) -> bool:
             return elsewhere(s, kind, statement)
         if p == supersedes:
             return elsewhere(v, kind, statement)
-        if p == applies and any(o.store.quads_for_pattern(v, kind, k) for k in people):
+        if p == applies and isinstance(v, (ox.NamedNode, ox.BlankNode)) and any(
+                next(iter(o.store.quads_for_pattern(v, kind, k)), None) for k in people):
             return True
         return p.value.startswith(mw) and p.value[len(mw):] in CLAIMS and elsewhere(s, statement)
     return any(claimed(s, p, v) for s, p, v in claims(o) - before) or any(claimed(t.subject, t.predicate, t.object) for t in written)
