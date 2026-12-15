@@ -766,6 +766,19 @@ def main():
     a.add_argument("--sha", required=True, help="the head you reviewed")
     a.set_defaults(fn=lambda a: __import__("midway.merges", fromlist=["approve"]).approve(a.project, a.iid, a.account, a.sha))
 
+    for name, what in (("comment", "post a review's findings on a merge request or pull request as a review account "
+                                    "the ontology names, on the head it reviewed"),
+                       ("decline", "close a merge request or pull request that is behind its target, with a comment "
+                                    "saying why, as a review account the ontology names")):
+        r = sub.add_parser(name, help=what)
+        r.add_argument("project", help="group/project on GitLab, owner/repo on GitHub")
+        r.add_argument("iid", help="the merge request's iid, or the pull request's number")
+        r.add_argument("--as", dest="account", required=True, help="the review account, one of its reviewers")
+        r.add_argument("--sha", required=True, help="the head you reviewed")
+        r.add_argument("--body-file", required=True, help="the comment, in Markdown; - reads it from standard input")
+        r.set_defaults(fn=lambda a, name=name: getattr(__import__("midway.merges", fromlist=[name]), name)(
+            a.project, a.iid, a.account, a.sha, a.body_file))
+
     m = sub.add_parser("merge", help="merge a clean merge request (GitLab) or pull request (GitHub) as the principal")
     m.add_argument("project", help="group/project on GitLab, owner/repo on GitHub")
     m.add_argument("iid", help="the merge request's iid, or the pull request's number")

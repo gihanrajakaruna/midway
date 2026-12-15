@@ -2,6 +2,10 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## Unreleased
+
+- A review account can post its findings and decline a change that is behind its target, as itself. `midway comment <project> <iid> --as <account> --sha <head> --body-file <file>` posts one comment, and `midway decline` with the same arguments posts the comment and closes the merge request or pull request, only when it is behind its target. Each acts only on an open change the account is a reviewer of, at the head it reviewed, never on one it wrote. Before `approve`, `comment` or `decline` does anything, the code host is asked whose token the binding names, and one that signs in as anyone else, such as the principal's own, is refused with nothing posted; a comment the code host files under another name is reported for deleting.
+
 ## 0.8.0
 
 - The ontology keeps only what is current, and git keeps the history. `midway know delete id:<thing> [id:<thing> ...]` deletes things, everything said about them, the nameless parts only they had and every link to them, from every graph that holds them. A thing in the organisation's shared knowledge goes by a commit on the main branch on a maintainer's install, and by a merge request on any other; the setup page still refuses that on a colleague's install. Before deciding, both bring in the main branch as it is now (the setup page for any delete or change it makes to the organisation's knowledge), so a delete that would leave the main branch failing its shapes is refused rather than pushed, and a failure on the way to the remote leaves the install as it was. The organisation's commit or merge request names only the things it holds, and only those are recorded as in review.
