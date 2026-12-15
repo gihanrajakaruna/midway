@@ -367,6 +367,16 @@ def know(args):
         o.save(f"{'Replace' if args.replace else 'Add to'} {args.graph}")
         if args.action == "accept":
             proposal.unlink()
+        try:  # the rule hook reads triggers and standing rules from the cache: bring it up to date now
+            from . import rules
+            for warning in rules.compile(o):
+                print(f"Warning: {warning}")
+            if '"always"' in text and rules.undelivered_always(o):
+                print("Note: an \"always\" rule with no delivery is printed in full at every session start, where it fades in a long "
+                      "session. Give it a gate (mw:enforcedBy), a trigger (mw:trigger) or make it standing (mw:appliesAt "
+                      "\"every-prompt\"), so it arrives when it applies (knowledge skill).")
+        except Exception as e:  # noqa: BLE001 - the write is saved; say what could not be compiled
+            print(f"Warning: the rules could not be compiled for the rule hook ({str(e)[:200]}); session start tries again.")
         if '"always"' in text:  # session start prints "always" rules in full, and its room is fixed
             session_start_room()
         if written == args.graph:
@@ -422,9 +432,9 @@ def context(_):
         windowguard.note(o)
     except Exception:
         pass
-    try:  # the home guard reads which connectors are the organisation's systems the same way
-        from . import homeguard
-        homeguard.note(o)
+    try:  # the rule hook reads the principal's rules without loading the ontology
+        from . import rules
+        rules.compile(o)
     except Exception:
         pass
     from . import updates  # a newer Midway waiting in its marketplace; never fails or slows the session
@@ -472,21 +482,33 @@ def session_context(o, synced: str = "", update: list[str] | None = None, folder
         WHERE { ?i a mw:Installation ; mw:principal ?p . ?r mw:appliesTo ?p ; mw:statement ?s .
         FILTER NOT EXISTS { ?r mw:retired true } OPTIONAL { ?r mw:area ?a } OPTIONAL { ?r rdfs:label ?l }
         BIND(EXISTS { ?r mw:appliesAt "always" } AS ?on) } GROUP BY ?r ORDER BY ?area ?r""")
-    always = [r for r in rules if r["always"] == "true"]
+    from . import rules as delivery
+    try:  # how each of the principal's rules reaches a session: a gate, a trigger or every prompt
+        ways = {r["id"]: delivery.how(r) for r in delivery.rows(o) if r["principals"] and delivery.delivered(r)}
+    except Exception:  # noqa: BLE001 - session start never fails for it: the rules are then printed as before
+        ways = {}
+    delivered = [r for r in rules if r["r"] in ways]
+    always = [r for r in rules if r["always"] == "true" and r["r"] not in ways]
     full, named_only = list(always), []  # printed in full; named only, when the full text would not fit
 
-    def how() -> str:  # the rules the principal wants in every session, in full; the rest are read when work reaches them
+    def how() -> str:  # the rules that arrive when they apply, named; the rest of "always", in full; the rest by topic
         if not rules:
             return ""
         out = f"\n## How {name} works\n"
+        if delivered:
+            out += ("These reach you when they apply, in full, from Midway's hooks: "
+                    + "; ".join(f"{r.get('label') or r['r']} ({ways[r['r']]})" for r in delivered) + ".\n")
         if full:
             out += "These apply in every session:\n" + "\n".join(f"- {r['statement']}" for r in full) + "\n"
         if named_only:
             out += ("These apply in every session too but do not fit here, so read them now with `midway know run principal-rules`: "
                     + "; ".join(r.get("label") or r["r"] for r in named_only) + ".\n")
-        if full or named_only:
+        if delivered or full or named_only:
             out += "\n"
-        return out + (f"{len(rules) - len(always)} more rules apply to {name} by topic. Read them with `midway know run principal-rules` "
+        rest = len(rules) - len(always) - len(delivered)
+        if not rest:
+            return out.rstrip("\n") + "\n"
+        return out + (f"{rest} more rules apply to {name} by topic. Read them with `midway know run principal-rules` "
                       "before you act on an approval, a sign-in, a release, a message or anything outward-facing, and find one by topic "
                       "with `midway know run rules-for text=<topic>` or `midway know find <words>`.")
 
@@ -562,22 +584,25 @@ def session_context(o, synced: str = "", update: list[str] | None = None, folder
 def remember(args):
     from . import memory
     if args.memory == "open":
-        print(f"{memory.open_thread(args.title, session=args.session, note=args.note)['id']} opened.")
+        print(f"{memory.open_thread(args.title, session=args.session, note=args.note, record=args.record)['id']} opened.")
     elif args.memory == "update":
-        print(memory.one_line(memory.update(args.id, state=args.state, session=args.session, note=args.note)))
+        print(memory.one_line(memory.update(args.id, state=args.state, session=args.session, note=args.note, record=args.record)))
+    elif args.memory == "sweep":
+        settled = memory.sweep(set(args.live))
+        print(f"Settled as archived: {', '.join(settled)}." if settled else "Every thread's session is still listed, or settled already.")
     elif args.memory == "close":
-        closed = memory.update(args.id, state=memory.CLOSED, note=args.note)
+        closed = memory.update(args.id, state=memory.CLOSED, note=args.note, dropped=args.dropped)
         print(f"{args.id} closed." + (f" Its session is finished: archive {closed['session']} in this turn, alone in its response, and "
                                       "its reviewer sessions with it (sessions skill)." if closed.get("archive") == "due" else ""))
     elif args.memory == "log":
         print(memory.log(args.text, args.thread))
-        try:  # a check-in marks its session as home, and is told which turns the home guard spoke in since the last one
-            from . import homeguard  # and which finished sessions are still listed
+        try:  # a check-in marks its session as home, and is told the refusals since the last one, finished sessions still
+            from . import homesession  # listed and routines past their deadline
             said = ""
-            if not args.thread and homeguard.is_check_in(args.text):
-                homeguard.confirm()
-                said = homeguard.check_in()
-        except Exception:  # noqa: BLE001 - the line is logged whatever the guard can read
+            if not args.thread and homesession.is_check_in(args.text):
+                homesession.mark()
+                said = homesession.check_in()
+        except Exception:  # noqa: BLE001 - the line is logged whatever else can be read
             said = ""
         if said:
             print(said)
@@ -657,9 +682,9 @@ def main():
         fn=lambda a: sys.exit(__import__("midway.org", fromlist=["check"]).check()))
 
     sub.add_parser("context", help="the orchestrator's session-start context").set_defaults(fn=context)
-    sub.add_parser("prompt-hook", help="note a plugin command the principal typed, and in the home session remind it to answer "
-                                       "first (the hook; reads the event on stdin)").set_defaults(
-        fn=lambda a: __import__("midway.homeguard", fromlist=["prompt_hook"]).prompt_hook(sys.stdin.read()))
+    sub.add_parser("prompt-hook", help="note a plugin command the principal typed, so a thread follows it (the hook; reads the "
+                                       "event on stdin)").set_defaults(
+        fn=lambda a: __import__("midway.memory", fromlist=["prompt_hook"]).prompt_hook(sys.stdin.read()))
     sub.add_parser("window-guard", help="refuse an observability or time-series read wider than the install allows (the hook; "
                                     "reads the event on stdin)").set_defaults(
         fn=lambda a: __import__("midway.windowguard", fromlist=["hook"]).hook(sys.stdin.read()))
@@ -667,30 +692,33 @@ def main():
     sub.add_parser("folder-guard", help="refuse switching a repository's shared checkout off its default branch (the hook, "
                                         "through hooks/folder-hook; reads the event on stdin)").set_defaults(
         fn=lambda a: __import__("midway.folderguard", fromlist=["hook"]).hook(sys.stdin.read()))
-    sub.add_parser("home-guard", help="in the home session, notice work that belongs in a session of its own, and settle a "
-                                      "session the app archived (the hook; reads the event on stdin)").set_defaults(
-        fn=lambda a: __import__("midway.homeguard", fromlist=["hook"]).hook(sys.stdin.read()))
-    hm = sub.add_parser("home", help="the home session and its guard: mark this session as home, what the guard has seen, "
-                                     "and the finished sessions still listed")
+    hm = sub.add_parser("home", help="the home session: mark this session as home, and the finished sessions still listed")
     hm.add_argument("action", choices=["mark", "unmark", "status", "archived"],
                     help="mark: this session is home (run it as a shell call of the home session); unmark; status; "
                          "archived <local_ id>...: settle a finished session that the app no longer lists")
     hm.add_argument("sessions", nargs="*")
-    hm.set_defaults(fn=lambda a: __import__("midway.homeguard", fromlist=["main"]).main(a))
+    hm.set_defaults(fn=lambda a: __import__("midway.homesession", fromlist=["main"]).main(a))
 
     mem = sub.add_parser("memory", help="the orchestrator's log and open threads").add_subparsers(dest="memory", required=True)
     o = mem.add_parser("open", help="open a thread of work")
     o.add_argument("--title", required=True)
     o.add_argument("--session", help="the session doing the work (its local_ id)")
     o.add_argument("--note")
-    u = mem.add_parser("update", help="change a thread's state, session or note")
+    o.add_argument("--record", help="the run record of its work: closing the thread waits on its gates")
+    u = mem.add_parser("update", help="change a thread's state (waiting, parked or blocked when it waits on the principal), "
+                                      "session, note or run record")
     u.add_argument("id")
     u.add_argument("--state")
     u.add_argument("--session")
     u.add_argument("--note")
-    c = mem.add_parser("close", help="close a thread once its work is verified or dropped")
+    u.add_argument("--record")
+    c = mem.add_parser("close", help="close a thread once its work is verified (its record's contract green, and a verifier's "
+                                     "pass where one is needed) or given up (--dropped)")
     c.add_argument("id")
     c.add_argument("--note")
+    c.add_argument("--dropped", help="the work was given up, and why: closes it whatever its record says, logged")
+    sw = mem.add_parser("sweep", help="settle every thread whose session the app no longer lists: give the app's own list")
+    sw.add_argument("--live", nargs="*", default=[], help="the local_ ids of every session the app still lists (list_sessions)")
     lg = mem.add_parser("log", help="add a line to today's log")
     lg.add_argument("text")
     lg.add_argument("--thread")
@@ -698,22 +726,26 @@ def main():
     th.add_argument("--all", action="store_true", help="closed ones too")
     rc = mem.add_parser("recent", help="the log for the last few hours")
     rc.add_argument("--hours", type=float, default=24)
-    for parser in (o, u, c, lg, th, rc):
+    for parser in (o, u, c, lg, th, rc, sw):
         parser.set_defaults(fn=remember)
 
-    orders = sub.add_parser("order", help="orders to a session in the middle of a turn: a sealed signal shown beside its next tool "
-                                     "result, to stop at a safe point and take the sender's message").add_subparsers(dest="order", required=True)
-    osd = orders.add_parser("send", help="send an order to a session (its local_ id, its Claude Code session id, or its thread t-NNN)")
-    osd.add_argument("to")
-    osd.add_argument("text", nargs="?", help="the order's text, or - or nothing to read it from stdin")
-    ol = orders.add_parser("list", help="orders with their sender, receiver, time sent and state (unread, read, withdrawn or expired, and when)")
-    ol.add_argument("--unread", action="store_true", help="only orders not read yet")
-    ol.add_argument("--overdue", action="store_true", help="only orders unread past settings orders.unread_minutes (default 5)")
-    ow = orders.add_parser("withdraw", help="take back an unread order: its session has the message already, or is gone")
-    ow.add_argument("id")
-    oh = orders.add_parser("hook", help="the order hook's work after a tool call (hooks/order-hook runs it; reads the event on stdin)")
-    for parser in (osd, ol, ow, oh):
-        parser.set_defaults(fn=lambda a: __import__("midway.orders", fromlist=["main"]).main(a))
+    dc = sub.add_parser("decide", help="log a decision with its source: a rule (rule:<id>, which must exist), your own within the "
+                                       "goal (goal, with --reason) or the principal's (principal, with --words)")
+    dc.add_argument("what")
+    dc.add_argument("--source", required=True, help="rule:<id>, goal or principal")
+    dc.add_argument("--reason")
+    dc.add_argument("--words", help="the principal's own words, for --source principal")
+    dc.add_argument("--record", help="the run record it belongs to")
+    dc.add_argument("--thread")
+    dc.set_defaults(fn=lambda a: print(__import__("midway.memory", fromlist=["decide"]).decide(
+        a.what, a.source, a.reason, a.words, a.record, a.thread)))
+    dl = sub.add_parser("decisions", help="the decisions logged lately, for the principal to read and correct")
+    dl.add_argument("--hours", type=float, default=24)
+    dl.set_defaults(fn=lambda a: print("\n".join(__import__("midway.memory", fromlist=["decisions"]).decisions(a.hours))
+                                       or f"No decision logged in the last {a.hours:g} hours."))
+    sub.add_parser("status", help="every open thread in two lists: being worked on now, and waiting on the principal or parked; "
+                                  "with each run record's gates").set_defaults(
+        fn=lambda a: print(__import__("midway.memory", fromlist=["status"]).status()))
 
     rec = sub.add_parser("record", help="the run record of a piece of work: its frame, a time-stamped line per stage and event, "
                                         "and the run's evaluation of itself").add_subparsers(dest="record", required=True)
@@ -721,17 +753,32 @@ def main():
     ra = rec.add_parser("add", help="add one time-stamped entry: what a stage did and proved, or a marked event")
     rv = rec.add_parser("evaluate", help="add the run's evaluation of itself, read from stdin, with its verdict against the frame")
     rs = rec.add_parser("show", help="print a record")
-    for parser in (ro, ra, rv, rs):
+    rg = rec.add_parser("gate", help="run a stage's check here and record it: the inventory (every item the request covers, "
+                                     "counted) or the contract (the check of every item, which must fail on its first run)")
+    rw = rec.add_parser("verifier", help="the orchestrator's decision whether this work needs an independent verifier")
+    rd = rec.add_parser("verdict", help="the verifier's pass or fail, criterion by criterion on stdin; only once the contract is green")
+    rb = rec.add_parser("bind", help="bind this session to the record: while its contract is red, the session cannot end its "
+                                     "turn unless it marks a question, a refusal or a stall")
+    rt = rec.add_parser("status", help="the record's gates: inventory, contract, verifier, and whether its thread may close")
+    for parser in (ro, ra, rv, rs, rg, rw, rd, rb, rt):
         parser.add_argument("name", help="the record's name, such as a ticket's key or fix-export-timeout")
         parser.set_defaults(fn=lambda a: __import__("midway.records", fromlist=["main"]).main(a))
-    for parser in (ro, ra, rv):
+    for parser in (ro, ra, rv, rg, rw, rd):
         parser.add_argument("--by", help="the session writing, where more than one writes to the record")
+    rg.add_argument("stage", choices=["inventory", "contract"])
+    rg.add_argument("command", nargs="?", help="the command, run with /bin/sh; left out, the one stored is run again")
+    rg.add_argument("--reason", help="for contract: why its stored command is replaced")
+    rw.add_argument("needed", choices=["needed", "none"])
+    rw.add_argument("--reason", help="why; required for none")
+    rd.add_argument("outcome", choices=["pass", "fail"])
     ra.add_argument("stage", help="one word, such as understand, plan, build, verify, review, ship, release or monitor")
     ra.add_argument("text", help="the line, or - to read the entry from stdin: its first line is stamped and the lines "
                                  "after it are kept beneath it")
-    ra.add_argument("--mark", choices=["question", "refused", "stalled", "lacked"],
-                    help="a question asked, a step refused, a stall, or something the ontology or Midway lacked")
+    ra.add_argument("--mark", choices=["question", "refused", "stalled", "lacked", "decision"],
+                    help="a question asked, a step refused, a stall, something the ontology or Midway lacked, or a decision "
+                         "(midway decide writes those)")
     rs.add_argument("--marks", action="store_true", help="only the marked lines: questions, refusals, stalls and gaps")
+    rs.add_argument("--frame", action="store_true", help="only the frame and the criteria added to it: what a verifier reads")
     rs.add_argument("--times", action="store_true", help="how long the run and each stage took, from the lines' times")
 
     s = sub.add_parser("secret", help="keep secrets in the keychain, and copy shared ones from the organisation's store")
@@ -752,8 +799,10 @@ def main():
                                      "with no repository, the workspace")
     rp.add_argument("repository", nargs="?", help="its id, name or code-host path")
     rp.add_argument("--to", help="for a repository this machine has no checkout of: the folder to clone into, relative to the workspace")
-    rp.set_defaults(fn=lambda a: print(__import__("midway.repos", fromlist=["where"]).where(a.repository, a.to) if a.repository
-                                       else __import__("midway.repos", fromlist=["workspace"]).workspace()))
+    rp.add_argument("--folders", action="store_true", help="every repository folder this machine has, to trust in the app at once")
+    rp.set_defaults(fn=lambda a: print("\n".join(__import__("midway.repos", fromlist=["folders"]).folders()) or "No repository folder recorded.")
+                    if a.folders else print(__import__("midway.repos", fromlist=["where"]).where(a.repository, a.to) if a.repository
+                                            else __import__("midway.repos", fromlist=["workspace"]).workspace()))
 
     t = sub.add_parser("tool", help="which tool, and which way to reach it, for a capability")
     t.add_argument("capability", nargs="+")
@@ -815,11 +864,12 @@ def main():
 
     rt = sub.add_parser("routines", help="the scheduled routines this install depends on (the check-in watchdog, the restart "
                         "task, the refresh jobs, and its own from the ontology): which exist, and which are missing or stale")
-    rt.add_argument("routines", nargs="?", choices=["list", "show", "install"], default="list",
+    rt.add_argument("routines", nargs="?", choices=["list", "show", "install", "ran"], default="list",
                     help="list (the default); show <id>: its title, schedule and exact prompt; install: schedule the refresh "
-                         "jobs, the routines the command line can make")
+                         "jobs, the routines the command line can make; ran <id>: a run's outcome, which a deadline is kept by")
     rt.add_argument("id", nargs="?")
-    rt.add_argument("--check", action="store_true", help="fail when any routine is missing or stale")
+    rt.add_argument("--outcome", help="with ran: what the run found or did, in a line")
+    rt.add_argument("--check", action="store_true", help="fail when any routine is missing, stale or late")
     rt.add_argument("--jobs", choices=["local", "cloud", "off"],
                     help="with install: where the refresh jobs run, as the principal chose (recorded, so it is not asked again)")
     rt.set_defaults(fn=lambda a: __import__("midway.routines", fromlist=["main"]).main(a))

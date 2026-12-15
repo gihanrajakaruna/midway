@@ -13,15 +13,23 @@ An install keeps three kinds:
   with its id, cron schedule and prompt. A personal one (in the principal or install graph) is this install's own; one in
   the business's graphs runs once, on the maintainer's install, as a shared refresh job does.
 
-Session start names whatever is missing or stale, so it is never left to memory, and `midway routines` lists them all."""
+A routine can also carry a deadline (mw:deadlineMinutes): the most minutes that may pass between two of its runs'
+outcomes, which each run reports with `midway routines ran <id> --outcome "..."`. One past it is late, named at session
+start, by `midway routines --check` and in each check-in's log line, so a routine that stalls is chased by a fact rather
+than by someone noticing.
+
+Session start names whatever is missing, stale or late, so it is never left to memory, and `midway routines` lists them all."""
+import json
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
+from datetime import datetime
+
 from . import jobs
-from .home import save_settings, settings
+from .home import HOME, save_settings, settings
 
 # Every routine Midway itself puts in the app's schedule starts its title with this, and its description with INSTALLED,
 # so the principal can tell them from their own tasks; a routine the principal or the organisation declares never has it.
@@ -32,10 +40,12 @@ INSTALLED = "Installed by Midway. "  # plain words: the app writes the descripti
 MISSING, STALE = "missing", "stale"
 PROBLEMS = (MISSING, STALE)
 DECLARED = """SELECT ?r ?g ?id (SAMPLE(?l) AS ?label) (SAMPLE(?s) AS ?schedule) (SAMPLE(?p) AS ?prompt) (SAMPLE(?m) AS ?model)
+  (SAMPLE(?d) AS ?deadline)
   WHERE { GRAPH ?g { ?r a mw:Routine } ?r mw:taskId ?id ; mw:prompt ?p .
   FILTER (?g NOT IN (g:schema, g:inferred)) FILTER NOT EXISTS { ?r mw:retired true }
-  OPTIONAL { ?r rdfs:label ?l } OPTIONAL { ?r mw:schedule ?s } OPTIONAL { ?r mw:model ?m } }
+  OPTIONAL { ?r rdfs:label ?l } OPTIONAL { ?r mw:schedule ?s } OPTIONAL { ?r mw:model ?m } OPTIONAL { ?r mw:deadlineMinutes ?d } }
   GROUP BY ?r ?g ?id ORDER BY ?id"""
+RUNS = HOME / "cache" / "routine-runs.json"  # each routine's last outcome, and since when a deadline has been watched
 
 
 def tasks_folder() -> Path:
@@ -157,6 +167,7 @@ def declared(o, use_desktop: bool) -> list[dict]:
         graph = row["g"].removeprefix("g:")
         r = {"id": row["id"], "title": row.get("label") or row["id"], "kind": "desktop", "schedule": row.get("schedule") or "",
              "prompt": row["prompt"], "model": row.get("model") or "", "graph": graph,
+             **({"deadline": int(row["deadline"])} if row.get("deadline") else {}),
              "how": f"Declared in the ontology ({row['r']}, graph {graph})."}
         if graph in jobs.JOBS or graph.removeprefix("held-").removeprefix("raised-") in jobs.JOBS:
             r["state"] = "refused"  # a refresh job's graph comes from pages anyone can write: never a scheduled prompt
@@ -278,6 +289,52 @@ def problems(o=None) -> list[dict]:
     return [r for r in every(o) if r["state"] in PROBLEMS]
 
 
+def _runs() -> dict:
+    try:
+        return json.loads(RUNS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def ran(task_id: str, outcome: str | None) -> str:
+    runs = _runs()
+    runs[task_id] = {"last": datetime.now().astimezone().isoformat(timespec="minutes"), **({"outcome": outcome} if outcome else {})}
+    RUNS.parent.mkdir(parents=True, exist_ok=True)
+    RUNS.write_text(json.dumps(runs, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return f"{task_id}: outcome recorded at {runs[task_id]['last']}."
+
+
+def late(o=None) -> list[str]:
+    """Each routine with a deadline whose last outcome (or, with none yet, the moment Midway first watched it) is older than
+    its deadline: one line each."""
+    from .ontology import Ontology
+    o = o or Ontology()
+    runs, changed, out, now = _runs(), False, [], datetime.now().astimezone()
+    for r in declared(o, use_desktop=True):
+        minutes = r.get("deadline")
+        if not minutes:
+            continue
+        seen = runs.get(r["id"]) or {}
+        if not seen:
+            runs[r["id"]] = {"since": now.isoformat(timespec="minutes")}
+            changed = True
+            continue
+        when = seen.get("last") or seen.get("since")
+        try:
+            gone = (now - datetime.fromisoformat(when)).total_seconds() / 60
+        except (TypeError, ValueError):
+            continue
+        if gone > minutes:
+            out.append(f"{r['id']} ({r['title']}) is late: "
+                       + (f"its last outcome was {int(gone)} minutes ago ({seen.get('outcome', 'no outcome given')[:120]})"
+                          if seen.get("last") else f"no outcome in the {int(gone)} minutes since Midway began watching it")
+                       + f", past its deadline of {minutes}. Find its latest run and chase it.")
+    if changed:
+        RUNS.parent.mkdir(parents=True, exist_ok=True)
+        RUNS.write_text(json.dumps(runs, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return out
+
+
 def jobs_unchosen() -> bool:
     """Whether the refresh jobs are off with no recorded answer to where they run: an install set up before Midway recorded
     the answer (which may have been the principal's "Not yet") is asked once, and `midway routines install --jobs <where>`
@@ -293,8 +350,11 @@ def session_note(o) -> str:
     try:
         wrong = problems(o)
         ask = jobs_unchosen()
+        behind = late(o)
     except Exception as e:  # noqa: BLE001 - never fail a session for it, never stay quiet either
         return f"\n\n## Routines\nMidway could not check this install's scheduled routines ({str(e)[:150]}): run `midway routines`.\n"
+    if behind and not wrong and not ask:
+        return "\n\n## Routines\n" + "\n".join(f"- {line}" for line in behind) + "\n"
     if not wrong and not ask:
         return ""
     desk = [r for r in wrong if r["kind"] == "desktop"]
@@ -323,6 +383,7 @@ def session_note(o) -> str:
     elif desk:
         out += (" Desktop tasks: this is not a Claude desktop app session, so say that the orchestrator's home session in the "
                 "app sets them up when it next starts.")
+    out += "".join(f"\n- {line}" for line in behind)
     return out + " A briefed session adds one line about this to its report and does its brief.\n"
 
 
@@ -354,6 +415,10 @@ def main(args):
         if args.routines != "install":
             raise SystemExit("--jobs goes with install: `midway routines install --jobs local|cloud|off`.")
         save_settings({"jobs": {"run": args.jobs, "chosen": True}})
+    if args.routines == "ran":
+        if not args.id:
+            raise SystemExit("Name the routine: midway routines ran <task id> --outcome \"...\".")
+        return print(ran(args.id, args.outcome))
     if args.routines == "install":
         print("\n".join(jobs.install()))
     try:
@@ -367,5 +432,8 @@ def main(args):
     if args.routines == "install" and any(r["kind"] == "desktop" for r in wrong):
         print("\nOnly the desktop app's home session can make these: "
               + ", ".join(r["id"] for r in wrong if r["kind"] == "desktop") + " (`midway routines show <id>`).")
-    if getattr(args, "check", False) and wrong:
-        raise SystemExit(f"{len(wrong)} routine(s) missing or stale.")
+    behind = late()
+    if behind:
+        print("\n" + "\n".join(behind))
+    if getattr(args, "check", False) and (wrong or behind):
+        raise SystemExit(f"{len(wrong)} routine(s) missing or stale, {len(behind)} late.")

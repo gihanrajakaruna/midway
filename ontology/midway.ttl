@@ -182,6 +182,7 @@ mw:taskId a owl:DatatypeProperty ; rdfs:domain mw:Routine ; rdfs:range xsd:strin
 mw:schedule a owl:DatatypeProperty ; rdfs:domain mw:Routine ; rdfs:range xsd:string ; rdfs:label "schedule" ; rdfs:comment "Five-field cron, in local time; none for a task started by hand or armed by a command." .
 mw:prompt a owl:DatatypeProperty ; rdfs:domain mw:Routine ; rdfs:range xsd:string ; rdfs:label "prompt" ; rdfs:comment "The task's whole prompt: each run starts with no other context." .
 mw:model a owl:DatatypeProperty ; rdfs:domain mw:Routine ; rdfs:range xsd:string ; rdfs:label "model" ; rdfs:comment "The model id the task runs on, where it is not the app's default." .
+mw:deadlineMinutes a owl:DatatypeProperty ; rdfs:domain mw:Routine ; rdfs:range xsd:integer ; rdfs:label "deadline in minutes" ; rdfs:comment "The most minutes that may pass between two of its runs' outcomes, which each run reports with `midway routines ran <id>`. A routine past it is named late at session start, by `midway routines --check` and at each check-in." .
 
 mw:Rule a owl:Class ; rdfs:label "Rule" ; rdfs:comment "How something is done here, or a lesson that changes what is done." .
 mw:Policy a owl:Class ; rdfs:subClassOf mw:Rule ; rdfs:label "Policy" ; rdfs:comment "Who may do what, and what must happen." .
@@ -197,7 +198,9 @@ mw:Document a owl:Class ; rdfs:subClassOf foaf:Document ; rdfs:label "Document" 
 
 mw:statement a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "statement" .
 mw:appliesTo a owl:ObjectProperty ; rdfs:domain mw:Rule ; rdfs:label "applies to" .
-mw:appliesAt a owl:DatatypeProperty ; rdfs:domain mw:Rule ; rdfs:range xsd:string ; rdfs:label "applies at" ; rdfs:comment "The stage of work it matters in." .
+mw:appliesAt a owl:DatatypeProperty ; rdfs:domain mw:Rule ; rdfs:range xsd:string ; rdfs:label "applies at" ; rdfs:comment "The stage of work it matters in. \"every-prompt\" rides with every prompt in every session (a standing rule, kept short); \"always\" is printed in full at session start, for a rule not yet given a delivery." .
+mw:trigger a owl:DatatypeProperty ; rdfs:domain mw:Rule ; rdfs:range xsd:string ; rdfs:label "trigger" ; rdfs:comment "When the rule is put beside what a session is doing: \"tool <tool name pattern>\" with an optional \" when <pattern in its input>\", \"prompt <pattern in the principal's prompt>\", or \"failure <tool name pattern>\" for a call that failed or was refused. Patterns are Python regular expressions, case ignored; a tool name pattern matches the whole name." .
+mw:enforcedBy a owl:DatatypeProperty ; rdfs:domain mw:Rule ; rdfs:range xsd:string ; rdfs:label "enforced by" ; rdfs:comment "The Midway gate that refuses what breaks the rule: folder-guard, window-guard, contract-gate, verifier-gate or decision-gate." .
 mw:permits a owl:DatatypeProperty ; rdfs:domain mw:Rule ; rdfs:range xsd:string ; rdfs:label "permits" ; rdfs:comment "One Claude Code permission rule, such as mcp__server__tool or Bash(command:*), that this rule of the principal's lets sessions use without asking. The principal adds it to Claude Code's settings with midway permissions --apply." .
 mw:area a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "area" .
 mw:documentedIn a owl:ObjectProperty ; rdfs:range mw:Document ; rdfs:label "documented in" .

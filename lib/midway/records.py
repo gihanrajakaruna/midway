@@ -3,10 +3,23 @@
 It opens with the request and the frame the work is judged against (intent, value, verification), takes one
 time-stamped entry per stage and event from every session on the work, and ends with the run's evaluation of itself.
 The frame is written once and lines are only ever added, so the verdict is given against what was set at the start.
+
+Its gates are what let work move on, and a session cannot pass one by writing that it did (state beside the record,
+in `<name>.d/state.json`, read by the rule hook without loading Midway):
+- the inventory: a command that lists every item the request covers, run here and counted; empty or failing, it does
+  not pass;
+- the contract: a command that checks them, which must fail on its first run (one that passes on today's code cannot
+  show the change), then is run again as the work goes on, its exit code and its lines starting FAIL recorded;
+- the verdict: an independent verifier's pass or fail against the frame's criteria, taken only once the contract is
+  green, and needed before the work's thread closes when the orchestrator said a verifier is needed.
+A session bound to the record (`midway record bind`) cannot end its turn while the contract is red (the rule hook).
 """
 from __future__ import annotations
 
+import json
+import os
 import re
+import subprocess
 import sys
 from datetime import datetime
 
@@ -16,7 +29,11 @@ FOLDER = HOME / "records"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
 STAGE = re.compile(r"[a-z][a-z0-9-]*")
 PARTS = ("Request", "Intent", "Value", "Verification")
-MARKS = ("question", "refused", "stalled", "lacked")  # what an evaluation must account for
+MARKS = ("question", "refused", "stalled", "lacked", "decision")  # what an evaluation must account for
+RELEASES = ("question", "refused", "stalled")  # a mark that lets a session bound to a red contract end its turn
+FAIL_LINE = re.compile(r"^\s*FAIL\b")
+TAIL = 30  # lines of a gate's output kept in the record
+GATE_TIMEOUT = 3600  # seconds a gate's command may run
 NOTE = "note"
 STAMP = "%Y-%m-%d %H:%M"
 ENTRY = re.compile(r"- (\d{4}-\d\d-\d\d \d\d:\d\d) · ([a-z][a-z0-9-]*) · ([a-z]+) · (.*)")
@@ -90,6 +107,21 @@ def add(name: str, stage: str, text: str, mark: str | None = None, by: str | Non
     return line
 
 
+def frame(name: str) -> str:
+    """The frame only, with the criteria added as frame lines: what a verifier judges against, without the implementer's
+    account of the work."""
+    lines = path(name).read_text(encoding="utf-8").splitlines()
+    head = []
+    for line in lines:
+        if ENTRY.fullmatch(line):
+            break
+        head.append(line)
+    added = [m.group(4) for m in (ENTRY.fullmatch(line) for line in lines) if m and m.group(2) == "frame"]
+    while head and (not head[-1].strip() or head[-1].strip() == "## Entries"):
+        head.pop()
+    return "\n".join(head) + ("\n\nAdded to the frame:\n" + "\n".join(f"- {a}" for a in added) if added else "")
+
+
 def entries(name: str) -> list[dict]:
     found = (ENTRY.fullmatch(line) for line in path(name).read_text(encoding="utf-8").splitlines())
     return [dict(zip(("at", "stage", "mark", "text"), m.groups()), line=m.group(0)) for m in found if m]
@@ -136,6 +168,215 @@ def evaluate(name: str, text: str, by: str | None = None) -> str:
     return f"Evaluation added to {file}."
 
 
+# ----- gates -----
+
+def folder(name: str):
+    return path(name).with_suffix(".d")
+
+
+def state(name: str) -> dict:
+    try:
+        return json.loads((folder(name) / "state.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def save_state(name: str, data: dict) -> None:
+    where = folder(name)
+    where.mkdir(parents=True, exist_ok=True)
+    tmp = where / "state.json.tmp"
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp.replace(where / "state.json")
+
+
+def _run(command: str) -> tuple[int, str]:
+    try:
+        done = subprocess.run(["/bin/sh", "-c", command], capture_output=True, text=True, timeout=GATE_TIMEOUT)
+        return done.returncode, (done.stdout or "") + (done.stderr or "")
+    except subprocess.TimeoutExpired:
+        return 124, f"The command ran past {GATE_TIMEOUT // 60} minutes and was stopped."
+
+
+def _tail(output: str) -> list[str]:
+    return [line.rstrip() for line in output.splitlines() if line.strip()][-TAIL:]
+
+
+def contract_state(data: dict) -> str:
+    """none (no contract yet), red, or green: from the last run."""
+    runs = (data.get("contract") or {}).get("runs") or []
+    if not runs:
+        return "none"
+    return "green" if runs[-1]["exit"] == 0 else "red"
+
+
+def failing(output: str) -> int:
+    return sum(1 for line in output.splitlines() if FAIL_LINE.match(line))
+
+
+def gate_inventory(name: str, command: str | None, by: str | None) -> str:
+    data = state(name)
+    command = command or (data.get("inventory") or {}).get("command")
+    if not command:
+        raise SystemExit("Give the command that lists every item the request covers, one per line: midway record gate "
+                         f"{name} inventory \"<command>\". It is run here, so anyone can run it again.")
+    code, output = _run(command)
+    items = [line for line in output.splitlines() if line.strip()]
+    (folder(name)).mkdir(parents=True, exist_ok=True)
+    (folder(name) / "inventory.txt").write_text(output, encoding="utf-8")
+    passed = code == 0 and bool(items)
+    before = (data.get("inventory") or {}).get("count")
+    data["inventory"] = {"command": command, "count": len(items), "at": now(), "passed": passed}
+    save_state(name, data)
+    change = f" (was {before})" if before is not None and before != len(items) else ""
+    if not passed:
+        add(name, "inventory", f"Inventory gate not passed: exit {code}, {len(items)} lines.\n" + "\n".join(_tail(output)),
+            mark="refused", by=by, block=True)
+        raise SystemExit(f"Not passed: the command exited {code} and listed {len(items)} items. An inventory lists at least one "
+                         "item and exits 0.")
+    add(name, "inventory", f"Inventory gate passed: {len(items)} items{change}, from `{command}`; kept in {folder(name) / 'inventory.txt'}.",
+        by=by)
+    return f"Inventory: {len(items)} items{change}. Next, the contract: a command that checks every one and prints a line starting FAIL for each that fails."
+
+
+def gate_contract(name: str, command: str | None, reason: str | None, by: str | None) -> str:
+    data = state(name)
+    if not (data.get("inventory") or {}).get("passed"):
+        raise SystemExit("The contract comes after the inventory: pass `midway record gate "
+                         f"{name} inventory \"<command>\"` first, so the contract checks a counted list.")
+    contract = data.get("contract") or {}
+    if command and contract.get("command") and command != contract["command"]:
+        if not reason:
+            raise SystemExit("This record has a contract already. To replace its command, give --reason; the reason is recorded.")
+        add(name, "contract", f"Contract command replaced: `{contract['command']}` by `{command}`, because {reason}", by=by)
+        contract = {**contract, "command": command}
+    command = command or contract.get("command")
+    if not command:
+        raise SystemExit("Give the command that checks every inventory item, printing a line starting FAIL for each that "
+                         f"fails and exiting non-zero while any does: midway record gate {name} contract \"<command>\".")
+    code, output = _run(command)
+    count = failing(output)
+    runs = contract.get("runs") or []
+    if not runs and code == 0:
+        raise SystemExit("Refused: the contract passes on its first run, so it cannot show the change. Make it check what must "
+                         "change, run it on today's code, and see it fail first.")
+    if code != 0 and count == 0:
+        count = 1  # a failing command that names no item still fails as one
+    runs.append({"at": now(), "exit": code, "failing": count, **({"by": by} if by else {})})
+    data["contract"] = {**contract, "command": command, "runs": runs}
+    data.pop("blocks", None)  # a new run answers any end of turn the rule hook held
+    save_state(name, data)
+    first = len(runs) == 1
+    label = ("Contract fails first, as it must" if first else
+             "Contract green" if code == 0 else "Contract red")
+    add(name, "contract", f"{label}: {count} failing, exit {code} (run {len(runs)}).\n" + "\n".join(_tail(output)), by=by, block=True)
+    if code == 0:
+        return f"Contract green on run {len(runs)}. " + ("Tell the orchestrator it is ready for verification." if verifier_needed(data) else "")
+    note = progress(runs)
+    return f"Contract red: {count} failing (run {len(runs)}).{note}"
+
+
+def progress(runs: list[dict]) -> str:
+    """A no-progress warning: three runs since the failing count last fell."""
+    counts = [r["failing"] for r in runs if r["exit"] != 0]
+    if len(counts) >= 4 and min(counts[-3:]) >= counts[-4]:
+        return (" The failing count has not fallen in three runs: mark it stalled (`--mark stalled`) and tell the orchestrator "
+                "what blocks it, with the record.")
+    return ""
+
+
+def verifier_needed(data: dict) -> bool:
+    return bool((data.get("verifier") or {}).get("needed"))
+
+
+def set_verifier(name: str, needed: str, reason: str | None, by: str | None) -> str:
+    if needed not in ("needed", "none"):
+        raise SystemExit("Say needed or none.")
+    if needed == "none" and not reason:
+        raise SystemExit("Say why this work needs no verifier, with --reason (a question answered, a read of code).")
+    data = state(name)
+    data["verifier"] = {"needed": needed == "needed", "at": now(), **({"reason": reason} if reason else {})}
+    save_state(name, data)
+    add(name, "verifier", f"Verifier {'needed' if needed == 'needed' else 'not needed'}" + (f": {reason}" if reason else "."), by=by)
+    return f"{name}: verifier {needed}."
+
+
+CRITERION = re.compile(r"\bV\d+\b")
+
+
+def verdict(name: str, outcome: str, text: str, by: str | None) -> str:
+    if outcome not in ("pass", "fail"):
+        raise SystemExit("A verdict is pass or fail.")
+    if not by:
+        raise SystemExit("Say which verifier gives it, with --by.")
+    data = state(name)
+    if contract_state(data) == "red":
+        raise SystemExit("The contract is red: a verdict comes once the work's own contract is green.")
+    if not CRITERION.search(text or ""):
+        raise SystemExit("A verdict goes criterion by criterion (V1, V2, ...), each with its evidence, on stdin.")
+    runs = (data.get("contract") or {}).get("runs") or []
+    data.setdefault("verdicts", []).append({"at": now(), "verdict": outcome, "by": by, "after_run": len(runs)})
+    save_state(name, data)
+    add(name, "verdict", f"Verifier's verdict: {outcome.upper()}.\n" + text, by=by, block=True)
+    return f"{name}: verdict {outcome} recorded."
+
+
+def verified(data: dict) -> bool:
+    """The last verdict given since the contract's last run (or with no contract) is a pass."""
+    runs = len((data.get("contract") or {}).get("runs") or [])
+    since = [v for v in data.get("verdicts") or [] if v["after_run"] >= runs]
+    return bool(since) and since[-1]["verdict"] == "pass"
+
+
+def close_problem(name: str) -> str:
+    """Why a thread for this work may not close yet, or "" when it may."""
+    try:
+        data = state(name)
+    except SystemExit:
+        return ""
+    if contract_state(data) == "red":
+        return f"its record {name} has a red contract"
+    if verifier_needed(data) and not verified(data):
+        return f"its record {name} needs a verifier's pass since the contract's last run, and has none"
+    return ""
+
+
+def bindings_file():
+    return HOME / "cache" / "record-bindings.json"
+
+
+def bind(name: str) -> str:
+    path(name)
+    ids = [i for i in (os.environ.get("CLAUDE_CODE_SESSION_ID"), os.environ.get("CLAUDE_CODE_HOST_SESSION_ID")) if i]
+    if not ids:
+        raise SystemExit("This shell does not say which session it is (no CLAUDE_CODE_SESSION_ID), so nothing is bound. "
+                         "Run it as a shell call of the session doing the work.")
+    file = bindings_file()
+    try:
+        current = json.loads(file.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        current = {}
+    current.update({i: name for i in ids})
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
+    return (f"This session is bound to {name}: while its contract is red, the session cannot end its turn unless it marks a "
+            "question, a refusal or a stall.")
+
+
+def status(name: str) -> str:
+    data = state(name)
+    inv = data.get("inventory") or {}
+    runs = (data.get("contract") or {}).get("runs") or []
+    lines = [f"{name}:",
+             f"- inventory: {('passed, ' if inv.get('passed') else 'not passed, ') + str(inv.get('count')) + ' items' if inv else 'none yet'}",
+             f"- contract: {contract_state(data)}" + (f", {runs[-1]['failing']} failing on run {len(runs)}" if runs else ""),
+             "- verifier: " + ("not needed" if not verifier_needed(data) else
+                               "passed" if verified(data) else
+                               ("failed" if (data.get("verdicts") or [{}])[-1].get("verdict") == "fail" else "needed, no pass yet"))]
+    problem = close_problem(name)
+    lines.append(f"- thread may close: {'no, ' + problem if problem else 'yes'}")
+    return "\n".join(lines)
+
+
 def main(args) -> None:
     if args.record == "open":
         print(open_record(args.name, sys.stdin.read(), args.by))
@@ -144,6 +385,21 @@ def main(args) -> None:
         print(add(args.name, args.stage, sys.stdin.read() if stdin else args.text, args.mark, args.by, block=stdin))
     elif args.record == "evaluate":
         print(evaluate(args.name, sys.stdin.read(), args.by))
+    elif args.record == "gate":
+        if args.stage == "inventory":
+            print(gate_inventory(args.name, args.command, args.by))
+        else:
+            print(gate_contract(args.name, args.command, args.reason, args.by))
+    elif args.record == "verifier":
+        print(set_verifier(args.name, args.needed, args.reason, args.by))
+    elif args.record == "verdict":
+        print(verdict(args.name, args.outcome, sys.stdin.read(), args.by))
+    elif args.record == "bind":
+        print(bind(args.name))
+    elif args.record == "status":
+        print(status(args.name))
+    elif args.frame:
+        print(frame(args.name))
     elif args.marks:
         print("\n".join(marked(args.name)) or "Nothing marked.")
     elif args.times:

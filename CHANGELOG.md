@@ -2,6 +2,20 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## 0.10.0
+
+Done means done: work is finished when gates in code and an independent verifier say so, not when a session reports it.
+
+- A run record has gates. `midway record gate <name> inventory "<command>"` counts everything the work covers before any of it is done, and `record gate <name> contract "<command>"` runs the check of every item; a contract that passes on its first run is refused, since it cannot show the change, and each run's failing count is kept. `midway record status <name>` shows where the gates stand, and `record show --frame` gives the frame alone.
+- A session bound to its record (`midway record bind <name>`) cannot end its turn while the contract is red, unless it asks a question, is refused or is stalled. There is no cap on rounds: when the failing count has not fallen in three contract runs, the gate says so and the session's turn may end, with the record marked stalled.
+- The orchestrator decides whether work needs a verifier (`midway record verifier <name> needed|none`) and starts it at dispatch with the frame alone. A new verify skill has it build its own inventory, wait for the go-ahead and judge the outcome only, criterion by criterion (`midway record verdict`, refused while the contract is red). `midway memory close` refuses a thread whose record has a red contract or a needed verifier without a pass, unless `--dropped "<why>"`.
+- Decisions name their source: `midway decide "<what>" --source rule:<id>|goal|principal` refuses a rule that does not exist, a goal without a reason and a principal without their words, and `midway decisions` lists them. `midway status` gives every open thread in two lists, with its record's gates.
+- Rules arrive when they apply. A rule can carry `mw:trigger` (`tool <pattern>[ when <pattern>]`, `prompt <pattern>` or `failure <pattern>`), be standing with `mw:appliesAt "every-prompt"`, or name the gate that enforces it with `mw:enforcedBy`. A new hook, `hooks/rule-hook`, says each in full beside the matching call, prompt or failed call, and session start names these in one line and prints only the other "always" rules in full, so it fits again.
+- A refusal by Claude Code's auto mode is kept, and the next check-in prints it for home to push to the principal at once.
+- Routines can carry a deadline (`mw:deadlineMinutes`); each run reports with `midway routines ran <id> --outcome`, and a late one is named at session start, by `routines --check` and at each check-in. `midway memory sweep --live <ids>` settles every thread whose session the app no longer lists, so home's status comes from the app.
+- `midway repo --folders` lists every repository folder, for the principal to trust in the app at once.
+- Removed: orders to a working session (`midway order`, `hooks/order-hook`) and the home guard (`midway home-guard`, its hooks and settings). Home no longer interrupts sessions mid-run, and the principal speaks to a session directly. `midway home mark` now reads the session's ids from its own shell. The restart task and the watchdog stay.
+
 ## 0.9.0
 
 - A review account can post its findings and decline a change that is behind its target, as itself. `midway comment <project> <iid> --as <account> --sha <head> --body-file <file>` posts one comment, and `midway decline` with the same arguments posts the comment and closes the merge request or pull request, only when it is behind its target. Each acts only on an open change the account is a reviewer of, at the head it reviewed, never on one it wrote. Before `approve`, `comment` or `decline` does anything, the code host is asked whose token the binding names, and one that signs in as anyone else, such as the principal's own, is refused with nothing posted; a comment the code host files under another name is reported for deleting. A comment that looks like it holds a secret, or holds the review account's own token, is never posted.

@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Midway's rule hook: puts the principal's rules beside what a session is doing, and holds a session whose contract is red.
+
+It runs on every tool call, prompt, failure and end of turn, so it is standard-library Python that never loads the
+ontology: session start and `midway know add` compile the rules into cache/rules.json (lib/midway/rules.py), and the
+run record keeps its gates in records/<name>.d/state.json (lib/midway/records.py).
+
+- PreToolUse: each rule whose trigger is "tool <name pattern>[ when <input pattern>]" and matches the call is put beside
+  it, at most once every settings rules.repeat_minutes (20) in a session.
+- UserPromptSubmit: the standing rules (mw:appliesAt "every-prompt"), and each rule whose trigger is "prompt <pattern>"
+  and matches the prompt, ride with the prompt.
+- PostToolUseFailure, PermissionDenied: each rule whose trigger is "failure <name pattern>" is put beside the failure.
+  A refusal by the auto mode classifier is also kept in cache/blocks.jsonl, for the next check-in, and in the run record
+  the session is bound to, marked refused.
+- Stop: a session bound to a run record (`midway record bind`) whose contract is red may not end its turn, unless an
+  entry since the contract's last run is marked question, refused or stalled. It gives way, and marks the record stalled,
+  after three runs in which the failing count did not fall, or three blocks in a row with no new contract run, so a
+  stuck session reaches the orchestrator instead of looping.
+
+It fails open: an event or file it cannot read changes nothing for the session.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+HOME = Path(os.environ.get("MIDWAY_HOME") or Path.home() / ".midway")
+CACHE = HOME / "cache"
+RULES = CACHE / "rules.json"
+SHOWN = CACHE / "rules-shown"
+BLOCKS = CACHE / "blocks.jsonl"
+BINDINGS = CACHE / "record-bindings.json"
+RECORDS = HOME / "records"
+RELEASES = ("question", "refused", "stalled")
+ENTRY = re.compile(r"- (\d{4}-\d\d-\d\d \d\d:\d\d) · ([a-z][a-z0-9-]*) · ([a-z]+) · (.*)")
+MOST_BLOCKS = 3
+LONGEST = 9000  # characters of context one call gets; Claude Code keeps about 10,000
+
+
+def read(path: Path, default):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def write(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def stamp() -> str:
+    return datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
+
+
+def matches(pattern: str | None, text: str, whole: bool = False) -> bool:
+    if not pattern:
+        return True
+    try:
+        return bool((re.fullmatch if whole else re.search)(pattern, text, re.IGNORECASE))
+    except re.error:
+        return False
+
+
+def fresh(session: str, rules: list[dict], minutes: float) -> list[dict]:
+    """The rules not put beside this session's calls in the last few minutes; noted as put now."""
+    if not session or minutes <= 0:
+        return rules
+    file = SHOWN / (re.sub(r"[^A-Za-z0-9_-]", "_", session)[:120] + ".json")
+    shown, now = read(file, {}), time.time()
+    out = [r for r in rules if now - shown.get(r["id"], 0) >= minutes * 60]
+    if out:
+        shown.update({r["id"]: now for r in out})
+        write(file, shown)
+    return out
+
+
+def said(rules: list[dict], heading: str) -> str:
+    text = heading + "\n" + "\n".join(f"- {r['label']}: {r['statement']}" for r in rules)
+    return text if len(text) <= LONGEST else text[:LONGEST - 1].rstrip() + "…"
+
+
+def context(event: str, text: str) -> None:
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}))
+
+
+def triggered(compiled: dict, kind: str, name: str = "", given: str = "") -> list[dict]:
+    out = []
+    for rule in compiled.get("triggers") or []:
+        for trigger in rule.get("on") or []:
+            if trigger.get("kind") != kind:
+                continue
+            if kind == "prompt" and matches(trigger.get("pattern"), given):
+                out.append(rule)
+                break
+            if kind in ("tool", "failure") and matches(trigger.get("pattern"), name, whole=True) \
+                    and (kind == "failure" or matches(trigger.get("when"), given)):
+                out.append(rule)
+                break
+    return out
+
+
+def record_for(session: str) -> str:
+    return str(read(BINDINGS, {}).get(session) or "") if session else ""
+
+
+def append(name: str, stage: str, mark: str, text: str) -> None:
+    file = RECORDS / f"{name}.md"
+    if file.exists():
+        with file.open("a", encoding="utf-8") as fh:
+            fh.write(f"- {stamp()} · {stage} · {mark} · [rule hook] {' '.join(text.split())}\n")
+
+
+def released(name: str) -> bool:
+    """An entry since the contract's last run is marked question, refused or stalled."""
+    try:
+        lines = (RECORDS / f"{name}.md").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return False
+    entries = [m.groups() for m in (ENTRY.fullmatch(line) for line in lines) if m]
+    last = max((i for i, e in enumerate(entries) if e[1] == "contract"), default=-1)
+    return any(e[2] in RELEASES for e in entries[last + 1:])
+
+
+def no_progress(runs: list[dict]) -> bool:
+    counts = [r.get("failing", 0) for r in runs if r.get("exit")]
+    return len(counts) >= 4 and min(counts[-3:]) >= counts[-4]
+
+
+def stop(event: dict) -> None:
+    name = record_for(str(event.get("session_id") or ""))
+    if not name:
+        return
+    file = RECORDS / f"{name}.d" / "state.json"
+    state = read(file, {})
+    runs = (state.get("contract") or {}).get("runs") or []
+    if not runs or runs[-1].get("exit") == 0 or released(name):
+        return
+    blocks = state.get("blocks") or {}
+    count = blocks.get("count", 0) if blocks.get("run") == len(runs) else 0
+    if no_progress(runs) or count >= MOST_BLOCKS:
+        why = ("the failing count has not fallen in three contract runs" if no_progress(runs)
+               else f"{MOST_BLOCKS} ends of turn were held with no new contract run")
+        append(name, "contract", "stalled", f"The rule hook let the session end its turn with the contract red: {why}. "
+               "The orchestrator takes it from here.")
+        state.pop("blocks", None)
+        write(file, state)
+        return
+    state["blocks"] = {"run": len(runs), "count": count + 1}
+    write(file, state)
+    last = runs[-1]
+    print(json.dumps({"decision": "block", "reason": (
+        f"Midway: the contract of run record {name} is red ({last.get('failing', '?')} failing on run {len(runs)}), so the work "
+        f"is not done. Keep going: fix what fails and run `midway record gate {name} contract` again. If you cannot go on "
+        f"without an answer, or a step was refused, or nothing you try moves it, say so in the record with "
+        f"`midway record add {name} <stage> \"...\" --mark question` (or refused, or stalled), then end your turn.")}))
+
+
+def refused(event: dict, compiled: dict) -> list[str]:
+    session = str(event.get("session_id") or "")
+    tool = str(event.get("tool_name") or "")
+    reason = str(event.get("reason") or "no reason given")
+    shown = json.dumps(event.get("tool_input") or {}, ensure_ascii=False)[:300]
+    BLOCKS.parent.mkdir(parents=True, exist_ok=True)
+    name = record_for(session)
+    with BLOCKS.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"at": stamp(), "session": session, "host": os.environ.get("CLAUDE_CODE_HOST_SESSION_ID", ""),
+                             "cwd": event.get("cwd", ""), "tool": tool, "reason": reason, "input": shown,
+                             **({"record": name} if name else {})}, ensure_ascii=False) + "\n")
+    if name:
+        append(name, "blocked", "refused", f"Claude Code's auto mode refused {tool}: {reason}. Input: {shown}")
+    return [f"Midway: this call was refused ({reason}). Report it to the orchestrator now with that exact text and what it "
+            "stopped; carry on with what does not need it, and never get the same effect another way."]
+
+
+def main() -> None:
+    event = json.loads(sys.stdin.read() or "{}")
+    kind = str(event.get("hook_event_name") or "")
+    if kind == "Stop":
+        return stop(event)
+    compiled = read(RULES, {})
+    session = str(event.get("session_id") or "") + (f"/{event['agent_id']}" if event.get("agent_id") else "")
+    minutes = float(compiled.get("repeat_minutes", 20))
+    if kind == "PreToolUse":
+        rules = fresh(session, triggered(compiled, "tool", str(event.get("tool_name") or ""),
+                                         json.dumps(event.get("tool_input") or {}, ensure_ascii=False)), minutes)
+        if rules:
+            context(kind, said(rules, "Midway: your principal's rules for this step."))
+    elif kind == "UserPromptSubmit":
+        prompt = str(event.get("prompt") or "")
+        standing = compiled.get("standing") or []
+        extra = [r for r in triggered(compiled, "prompt", given=prompt) if r not in standing]
+        if standing or extra:
+            context(kind, said(standing + extra, "Midway: your principal's standing rules, with this prompt."))
+    elif kind in ("PostToolUseFailure", "PermissionDenied"):
+        lines = refused(event, compiled) if kind == "PermissionDenied" else []
+        rules = fresh(session, triggered(compiled, "failure", str(event.get("tool_name") or "")), minutes)
+        if rules:
+            lines.append(said(rules, "Midway: your principal's rules for a failed or refused call."))
+        if lines:
+            context(kind, "\n".join(lines))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:  # noqa: BLE001 - never stop a session for the hook's own fault
+        pass
