@@ -2010,10 +2010,6 @@ class Midway(unittest.TestCase):
                          "only a task that runs the job through the launcher, by its path")
         self.assertIn("wiki-refresh", self.midway("routines", "show", "job-wiki"))
         self.assertNotIn("job-wiki", self.midway("context"))
-        out = self.midway("routines", "install")
-        self.assertRegex(next(x for x in out.splitlines() if x.startswith("wiki:")),
-                         "run by the desktop task wiki-refresh.*disabled on this machine.*left alone")
-        self.assertEqual(entry.read_bytes(), written)
 
         off.write_text("")  # switched on again here as well, so it would run twice
         loaded.write_text(loaded.read_text() + f"{name}\n")
@@ -2021,6 +2017,15 @@ class Midway(unittest.TestCase):
         self.assertIn("runs twice", self.midway("routines", "show", "job-wiki"))
         self.assertIn("wiki: run by the desktop task wiki-refresh, so not scheduled on this machine", self.midway("routines", "install"))
         self.assertEqual(self.states()["job-wiki"], "present (desktop task wiki-refresh)")
+        self.assertFalse(entry.exists())
+        self.assertNotIn(name, loaded.read_text().split())
+
+        # `launchctl disable` stops an agent's next start but leaves a loaded one loaded: with the task, it would run twice
+        entry.write_bytes(written)
+        off.write_text(f"{name}\n")
+        loaded.write_text(loaded.read_text() + f"{name}\n")
+        out = self.midway("routines", "install")
+        self.assertIn("wiki: run by the desktop task wiki-refresh, so not scheduled on this machine as well", out)
         self.assertFalse(entry.exists())
         self.assertNotIn(name, loaded.read_text().split())
 
