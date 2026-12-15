@@ -209,8 +209,7 @@ def caller_bound_to(name: str) -> bool:
         bound = json.loads(bindings_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    ids = [i for i in (os.environ.get("CLAUDE_CODE_SESSION_ID"), os.environ.get("CLAUDE_CODE_HOST_SESSION_ID")) if i]
-    return any(bound.get(i) == name for i in ids)
+    return any(bound.get(i) == name for i in session_ids())
 
 
 def _run(command: str) -> tuple[int, str, str]:
@@ -249,6 +248,7 @@ def gate_inventory(name: str, command: str | None, by: str | None) -> str:
     if not command:
         raise SystemExit("Give the command that lists every item the request covers, one per line: midway record gate "
                          f"{name} inventory \"<command>\". It is run here, so anyone can run it again.")
+    note_author(name)
     code, output, errors = _run(command)
     items = [line for line in output.splitlines() if line.strip()]  # standard output only: a warning is no item
     (folder(name)).mkdir(parents=True, exist_ok=True)
@@ -283,6 +283,7 @@ def gate_contract(name: str, command: str | None, reason: str | None, by: str | 
     if not command:
         raise SystemExit("Give the command that checks every inventory item, printing a line starting FAIL for each that "
                          f"fails and exiting non-zero while any does: midway record gate {name} contract \"<command>\".")
+    note_author(name)
     code, output, errors = _run(command)
     output += errors
     count = failing(output)
@@ -402,6 +403,40 @@ def bindings():
         tmp.replace(file)
 
 
+def session_ids() -> list[str]:
+    return [i for i in (os.environ.get("CLAUDE_CODE_SESSION_ID"), os.environ.get("CLAUDE_CODE_HOST_SESSION_ID")) if i]
+
+
+def author_file(session: str):
+    """Where a session that does a record's work is noted, one file each so no writer waits on another."""
+    return HOME / "cache" / "authors" / re.sub(r"[^A-Za-z0-9_-]", "_", session)[:120]
+
+
+def note_author(name: str) -> None:
+    """This shell's session does the record's work: it bound itself to it or ran its gates. Kept when the record is unbound
+    or closed, since the session still did the work."""
+    for i in session_ids():
+        author_file(i).parent.mkdir(parents=True, exist_ok=True)
+        author_file(i).write_text(f"{name}\n", encoding="utf-8")
+
+
+def authored() -> str:
+    """The run record whose work this shell's session does, or "" for none. A subagent's shell carries the ids of the
+    session that started it, so an author's subagent is an author too. Only Midway's own commands say so: a shell command's
+    text cannot be read reliably enough to tell a push from a sentence about one."""
+    try:
+        bound = json.loads(bindings_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        bound = {}
+    for i in session_ids():
+        try:
+            return author_file(i).read_text(encoding="utf-8").strip() or "unnamed"
+        except OSError:
+            if bound.get(i):
+                return str(bound[i])
+    return ""
+
+
 def unbind(name: str) -> None:
     """No session is held for this record any more: its work was dropped."""
     with bindings() as current:
@@ -411,12 +446,13 @@ def unbind(name: str) -> None:
 
 def bind(name: str) -> str:
     path(name)
-    ids = [i for i in (os.environ.get("CLAUDE_CODE_SESSION_ID"), os.environ.get("CLAUDE_CODE_HOST_SESSION_ID")) if i]
+    ids = session_ids()
     if not ids:
         raise SystemExit("This shell does not say which session it is (no CLAUDE_CODE_SESSION_ID), so nothing is bound. "
                          "Run it as a shell call of the session doing the work.")
     with bindings() as current:
         current.update({i: name for i in ids})
+    note_author(name)
     return (f"This session is bound to {name}: while its contract is red, the session cannot end its turn unless it marks a "
             "question, a refusal or a stall.")
 

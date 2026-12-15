@@ -72,8 +72,9 @@ class Midway(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def midway(self, *args, stdin: str = "", ok: bool = True) -> str:
-        done = subprocess.run([str(MIDWAY), *args], input=stdin, capture_output=True, text=True, env=self.env, timeout=300)
+    def midway(self, *args, stdin: str = "", ok: bool = True, env: dict | None = None) -> str:
+        done = subprocess.run([str(MIDWAY), *args], input=stdin, capture_output=True, text=True, env={**self.env, **(env or {})},
+                              timeout=300)
         out = done.stdout + done.stderr
         if ok:
             self.assertEqual(done.returncode, 0, out)
@@ -1310,9 +1311,13 @@ id:account-group-a a mw:TestAccount ; mw:forEnvironment id:environment-test ; mw
 import json, os, sys
 d, args = {str(d)!r}, sys.argv[1:]
 who = "review-bot" if os.environ.get("GITLAB_TOKEN") == "bot-token" else "principal"
+if args[:2] == ["mr", "approve"]:
+    open(d + "/posted", "a").write(json.dumps({{"by": who, "approved": args[2]}}) + "\\n")
+    sys.exit()
 fields = dict(a.split("=", 1) for a in args if "=" in a and not a.startswith("projects/"))
 path = next(a for a in args if a.startswith(("projects/", "user")))
 if path == "user":
+    open(d + "/asked", "a").write(who + "\\n")
     print(json.dumps({{"username": who}}))
 elif path.endswith("/notes"):
     open(d + "/posted", "a").write(json.dumps({{"by": who, "body": fields["body"]}}) + "\\n")
@@ -1366,6 +1371,33 @@ else:
             self.assertEqual(self.posted(d), [])
         (Path(self.tmp.name) / "findings.md").write_text("  \n")
         self.assertIn("the comment is empty", self.review("comment", ok=False))
+
+    def test_a_session_that_does_a_records_work_approves_nothing(self):
+        """Every merge request is raised under the principal's login, so only the session tells its author from a reviewer."""
+        d = self.merge_request_host({})
+        ids = lambda session, host="": {"CLAUDE_CODE_SESSION_ID": session, "CLAUDE_CODE_HOST_SESSION_ID": host}  # noqa: E731
+        approve = lambda session, host="", ok=True: self.midway(  # noqa: E731
+            "approve", "example/app", "7", "--as", "review-bot", "--sha", "a" * 40, ok=ok, env=ids(session, host))
+        self.gated()
+        self.midway("record", "bind", "fix-export", env=ids("cc-work", "local_work"))
+        self.assertIn("does the work of run record fix-export", approve("cc-work", ok=False))
+        self.assertIn("Not approved", approve("cc-after-a-clear", "local_work", ok=False))  # cleared, it is the same session in the app
+        self.midway("memory", "open", "--title", "Fix the export", "--record", "fix-export")
+        self.midway("memory", "close", "t-001", "--dropped", "no longer wanted")
+        self.assertIn("Not approved", approve("cc-work", ok=False))  # dropping the record does not undo the work
+        self.midway("record", "gate", "fix-export", "inventory", "echo a", env=ids("cc-inventory"))
+        self.assertIn("Not approved", approve("cc-inventory", ok=False))  # never bound, it ran the work's gates
+        self.midway("record", "gate", "fix-export", "contract", "echo 'FAIL a'; exit 1", env=ids("cc-contract"))
+        self.assertIn("Not approved", approve("cc-contract", ok=False))
+        (Path(self.env["MIDWAY_HOME"]) / "cache" / "record-bindings.json").write_text(json.dumps({"cc-earlier": "fix-export"}))
+        self.assertIn("Not approved", approve("cc-earlier", ok=False))  # bound by a version that kept only the binding
+        self.assertFalse((d / "asked").exists(), "refused before the code host is asked whose token it is")
+        self.midway("record", "show", "fix-export", "--frame", env=ids("cc-review", "local_review"))
+        self.midway("record", "add", "fix-export", "review", "Looked at the head.", env=ids("cc-review", "local_review"))
+        self.midway("record", "open", "handed-out", stdin=self.FRAME, env=ids("cc-home", "local_home"))
+        for session, host in (("cc-review", "local_review"), ("cc-home", "local_home"), ("", "")):  # a reviewer, a home that
+            self.assertIn("Approved as review-bot", approve(session, host))  # opens records for others, the principal's terminal
+        self.assertEqual(self.posted(d), [{"by": "review-bot", "approved": "7"}] * 3)
 
     def test_a_review_account_never_posts_a_secret(self):
         """A permission rule on `midway comment` lets it read a file and publish it: a token in that file is never posted."""
