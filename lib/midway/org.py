@@ -248,6 +248,11 @@ def publish_to(url: str) -> str:
     return f"Published to {url}. A colleague joins with `midway org join {url}`."
 
 
+def head() -> str:
+    """The commit the shared checkout is at, or nothing."""
+    return git("rev-parse", "HEAD", check=False).stdout.strip() if (ORG / ".git").exists() else ""
+
+
 def remote() -> str:
     return git("remote", "get-url", "origin", check=False).stdout.strip() if (ORG / ".git").exists() else ""
 
@@ -337,21 +342,24 @@ def few(names: list[str]) -> str:
 def caught_up(o) -> list[str]:
     """Take out this install's links to what the main branch deleted since they were last checked, whichever command's
     pull brought that in, save it, and note how far they are checked. The things whose links went."""
-    cut = unlink(o, settings().get("org", {}).get("unlinked", ""))
+    head = getattr(o, "org_head", "")  # the commit this store was loaded from: another process may have pulled since
+    since = settings().get("org", {}).get("unlinked", "")
+    if since and head and git("merge-base", "--is-ancestor", since, head, check=False).returncode != 0:
+        return []  # another process checked past this store already: a reversed diff would read additions as deletions
+    cut = unlink(o, since, head)
     if cut:
         o.save(f"Links to what the organisation deleted: {few(cut)}")
-    head = git("rev-parse", "HEAD", check=False).stdout.strip()
     if head:
         save_settings({"org": {"unlinked": head}})
     return cut
 
 
-def unlink(o, since: str) -> list[str]:
+def unlink(o, since: str, until: str = "HEAD") -> list[str]:
     """Take out this install's own links to things the main branch has deleted since this commit: nothing is kept retired,
     so a link to one would leave every later write failing the shapes. The things whose links went."""
     import pyoxigraph as ox
     from .ontology import NS, SHAPES, TURTLE_PREFIXES, short
-    paths = git("diff", "--name-only", "--no-renames", "--diff-filter=DM", since, "HEAD", "--", "graphs",
+    paths = git("diff", "--name-only", "--no-renames", "--diff-filter=DM", since, until or "HEAD", "--", "graphs",
                 check=False).stdout.split() if since else []  # every file shares its prefixes, so git would pair a deleted one with any new one
     had = set()
     for path in (p for p in paths if p.endswith(".ttl")):
