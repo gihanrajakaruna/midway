@@ -68,6 +68,21 @@ def short(term) -> str:
     return text
 
 
+def expand(name: str) -> str:
+    """A prefixed name, such as mw:Tracker or id:lesson-x, as its full IRI; anything else as it is."""
+    return next((uri + name[len(p) + 1:] for p, uri in NS.items() if name.startswith(p + ":")), name)
+
+
+def iri(word: str) -> str:
+    """A thing's IRI from `id:<name>`, `<name>`, a prefixed name such as `mw:Tracker`, a full urn or any other full IRI
+    (one written under another namespace): how every command reads the thing it is given."""
+    word = word.strip().removeprefix("<").removesuffix(">")
+    if word.startswith("urn:") or "://" in word:
+        return word
+    full = expand(word)
+    return full if full != word else NS["id"] + word
+
+
 def literal(text: str) -> str:
     return '"' + str(text).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
 
@@ -86,6 +101,7 @@ class Ontology:
         self.shared = set() if scope == "personal" else org.load(self.store, TURTLE_PREFIXES, graph)
         if DATA.exists():
             self.store.load(path=str(DATA), format=ox.RdfFormat.TRIG)
+        org.fence(self.store, self.shared, graph)
         if scope:
             for name in self.graph_names():
                 if org.personal(name) != (scope == "personal"):

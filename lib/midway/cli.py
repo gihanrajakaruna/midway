@@ -22,36 +22,172 @@ def table(rows: list[dict]):
 
 
 def iri(word: str) -> str:
-    """A thing's IRI from `id:<name>`, `<name>` or a full urn."""
-    from .ontology import NS
-    return word if word.startswith("urn:") else NS["id"] + word.removeprefix("id:")
+    from .ontology import iri as full  # loaded only when a command reads a thing, as the ontology is
+    return full(word)
 
 
-def reword(o, thing: str, statement: str):
+def reword(o, thing: str, statement: str, fresh: bool = False):
     """Replace one rule's statement where it is held, keeping everything else said about it, and save only if the
-    whole ontology still fits the shapes."""
+    whole ontology still fits the shapes. A rule in the organisation's shared knowledge changes there in place: a commit
+    on the main branch on a maintainer's install, a merge request on any other."""
+    import pyoxigraph as ox
     from . import org
-    from .ontology import graph, literal
+    from .jobs import JOBS
+    from .ontology import NS, graph, short
     rule, statement = iri(thing), statement.strip()
     if not statement:
         sys.exit("Give the new statement, after the id or on stdin.")
-    names = sorted({r["g"].removeprefix("g:") for r in o.select(
-        f"SELECT ?g WHERE {{ GRAPH ?g {{ <{rule}> mw:statement ?s }} FILTER(?g NOT IN (g:schema, g:inferred)) }}")})
+    if org.SECRET.search(statement):
+        sys.exit("Refused: the new statement looks like a secret. Keep it in the keychain, not in a rule.")
+    node, said = ox.NamedNode(rule), ox.NamedNode(NS["mw"] + "statement")
+    name = short(node)
+    held = [q for q in o.store.quads_for_pattern(node, said, None) if isinstance(q.graph_name, ox.NamedNode)
+            and q.graph_name.value.startswith(NS["g"]) and q.graph_name not in (o.SCHEMA_G, o.INFERRED_G)]
+    names = sorted({q.graph_name.value[len(NS["g"]):] for q in held})
     if not names:
-        sys.exit(f"The ontology holds no statement for {thing}: check the id with `midway know find`.")
-    if len(names) > 1 or graph(names[0]) in o.shared or names[0].startswith(org.RAISED):
-        sys.exit(f"{thing} is stated in {', '.join(names)}: the organisation's shared knowledge, a merge request in review, or "
-                 "more than one graph. Add the new wording as a new rule, then `midway know retire <old> --by <new>`.")
-    name = names[0]
-    o.update(f"DELETE {{ GRAPH g:{name} {{ <{rule}> mw:statement ?s }} }} INSERT {{ GRAPH g:{name} {{ <{rule}> mw:statement "
-             f"{literal(statement)} }} }} WHERE {{ GRAPH g:{name} {{ <{rule}> mw:statement ?s }} }}", graphs={name})
+        sys.exit(f"The ontology holds no statement for {name}: check the id with `midway know find`.")
+    if not fresh and org.remote() and any(graph(n) in o.shared for n in names):  # decide on the main branch as it is now
+        return reword(org.current(), thing, statement, fresh=True)
+    why = org.reviewing(o, rule)
+    if why:
+        sys.exit("Refused: " + why)
+    if len(names) > 1:
+        sys.exit(f"{name} is stated in {', '.join(names)}: more than one graph. Add the new wording as a new rule, then "
+                 f"`midway know delete {name}`.")
+    if len(held) > 1:
+        sys.exit(f"Refused: {name} has {len(held)} statements in the {names[0]} graph, so which one to reword is not clear. Add "
+                 f"the new wording as a new rule, then `midway know delete {name}`.")
+    where, g = names[0], graph(names[0])
+    if where in JOBS:
+        sys.exit(f"Refused: {name} is in the {where} graph, which the {where} refresh job rewrites from its sources, so the "
+                 f"wording would come back at its next run. {org.refreshed(where)}")
+    shared = g in o.shared  # the organisation's: changed in its repository, then read from there
+    old = held[0].object
+    new = ox.Literal(statement, language=old.language) if old.language else ox.Literal(statement, datatype=old.datatype)
+    o.store.remove(held[0])
+    o.store.add(ox.Quad(node, said, new, g))
+    if not shared:
+        o.changed.add(g)
+    o.reason()
     ok, report = o.validate()
     if not ok:
         sys.exit("Refused, the rule would not fit the shapes:\n" + report)
-    o.save(f"Reword {thing} in {name}")
-    print(f"Reworded {thing} in the {name} graph.")
+    if shared:
+        found = []
+
+        def edit(had):
+            found.extend(t for t in had if t.subject == node and t.predicate == said)
+            return [ox.Triple(node, said, new) if t.subject == node and t.predicate == said else t for t in had]
+        link = org.rewrite(edit, f"Reword {name}", {"things": [rule], "change": "reword", "statement": statement, "was": old.value})
+        if not found:
+            sys.exit(f"{name} is no longer in the organisation's {where} graph on its main branch, so nothing was changed: "
+                     "`midway org sync`, then look for it with `midway know find`.")
+        print(f"The organisation's {where} graph already says that." if not link else f"Reworded {name} in the {where} graph, "
+              + (f"on the main branch: {link}" if org.maintainer() else f"for review: {link}. It changes here once that is merged."))
+    else:
+        o.save(f"Reword {name} in {where}")
+        print(f"Reworded {name} in the {where} graph.")
     if o.query(f'ASK {{ <{rule}> mw:appliesAt "always" }}'):
         session_start_room()
+
+
+def delete(o, things: list[str], fresh: bool = False):
+    """Delete things: everything said about each, the nameless parts only it had and every link to it, in each graph that
+    holds it. The ontology keeps only what is current; git keeps the history. The organisation's shared knowledge changes
+    by a commit on the main branch on a maintainer's install, and by a merge request on any other, decided on the main
+    branch as it is now. A delete that would bring back what a thing kept retired or out of use is refused until that
+    goes too."""
+    import os
+    import pyoxigraph as ox
+    from . import org
+    from .ontology import NS, graph, short
+    if os.environ.get("MIDWAY_JOB"):
+        sys.exit("Refused: a refresh job reads pages anyone can write, so it never deletes. It replaces its own graph "
+                 "(`midway know add --replace`), which leaves out what its sources no longer say.")
+    targets = {iri(t) for t in things}
+    quads = org.about(o, targets)
+    if not fresh and org.remote() and any(q.graph_name in o.shared for q in quads):  # decide on the main branch as it is now
+        return delete(org.current(), things, fresh=True)
+    refused = org.undeletable(o, targets)
+    if refused:
+        sys.exit("Refused: " + "\n".join(refused))
+    unknown = [t for t in sorted(targets) if not any(t in (q.subject.value, q.object.value) for q in quads)]
+    if unknown:
+        sys.exit(f"The ontology knows nothing about {', '.join(short(ox.NamedNode(t)) for t in unknown)}: check the id with "
+                 "`midway know find`.")
+    stands = {r["x"].value for r in o.query("SELECT ?x WHERE { ?i a mw:Installation ; mw:organisation ?x }")} | org.own_things(o)
+    if targets & stands:
+        sys.exit(f"Refused: {', '.join(short(ox.NamedNode(t)) for t in sorted(targets & stands))} can be changed, but not "
+                 "deleted: this install stands on it.")
+    names = sorted({q.graph_name.value[len(NS["g"]):] for q in quads})
+    shared = [n for n in names if graph(n) in o.shared]
+    named = ", ".join(short(ox.NamedNode(t)) for t in sorted(targets))
+    theirs = {t for t in targets for q in quads if q.graph_name in o.shared and t in (q.subject.value, q.object.value)}
+    told = ", ".join(short(ox.NamedNode(t)) for t in sorted(theirs))  # the organisation hears only of its own
+    before = org.kept(o)
+    org.remove(o, targets)
+    o.reason()
+    back = sorted(before - org.kept(o) - targets)
+    if back:
+        both = " ".join(short(ox.NamedNode(t)) for t in sorted(targets | set(back)))
+        sys.exit(f"Refused: deleting {named} alone would put {', '.join(short(ox.NamedNode(t)) for t in back)} back in use, "
+                 "since it kept that retired, or was the only tool that reached it. Delete them together: "
+                 f"`midway know delete {both}`.")
+    ok, report = o.validate()
+    if not ok:
+        sys.exit("Refused, the ontology would not fit the shapes without it:\n" + report)
+    link = org.forget(theirs, f"Delete {told}") if shared else ""  # first, so a failure leaves this install as it was
+    local = [n for n in names if n not in shared]
+    if local:
+        o.save(f"Delete {named}")
+        print(f"Deleted {named} from the {', '.join(local)} graph{'s' * (len(local) > 1)}.")
+    if shared:
+        print(f"The organisation's {', '.join(shared)} graph no longer has {told}." if not link else
+              f"Deleted {told} from the organisation's {', '.join(shared)} graph, " + (
+                  f"on the main branch: {link}" if org.maintainer() else f"for review: {link}. It stays here until that is merged."))
+
+
+CLAIMS = ("statement", "appliesTo", "appliesAt", "retired")
+OVERREACH = ("Refused: a refresh job reads pages anyone can write, so it never retires, replaces or rewords what another graph "
+             "holds, nor makes a rule apply to a person, an orchestrator or an install. Only its own graph's facts change with "
+             "its sources.")
+# the terms the reasoner works more facts out from (ontology.RULES): a job writes facts, never the terms they are read by
+AXIOMS = ("rdfs:subPropertyOf", "rdfs:subClassOf", "owl:inverseOf")
+AXIOM_KINDS = ("owl:SymmetricProperty", "owl:TransitiveProperty")
+
+
+def claims(o) -> set:
+    """What each rule states, whom it applies to and when, and what is retired: written down or worked out."""
+    import pyoxigraph as ox
+    from .ontology import NS
+    return {(q.subject, q.predicate, q.object) for p in CLAIMS for q in o.store.quads_for_pattern(None, ox.NamedNode(NS["mw"] + p), None)}
+
+
+def overreach(o, job: str, before: set, written) -> bool:
+    """Whether a job's write reaches past its own graph: a statement, scope or retirement for a rule another graph states (or
+    a thing another graph holds, to retire), written in so many words or worked out by the reasoner since; or a rule made
+    to apply to a person, an orchestrator or an install, whose sessions would take it as their own. A rule of the job's own
+    graph is otherwise its own to change, even where another graph says more about it."""
+    import pyoxigraph as ox
+    from .ontology import NS, graph
+    mine = {graph(job), o.SCHEMA_G, o.INFERRED_G, graph("meta")}
+    mw, kind = NS["mw"], ox.NamedNode(NS["rdf"] + "type")
+    statement, retired, supersedes, applies = (ox.NamedNode(mw + p) for p in ("statement", "retired", "supersedes", "appliesTo"))
+    people = {ox.NamedNode(mw + k) for k in ("Person", "Orchestrator", "Installation")}
+
+    def elsewhere(s, *ps) -> bool:  # another graph says what it is (or, for a rule, what it states)
+        return isinstance(s, (ox.NamedNode, ox.BlankNode)) and any(
+            q.graph_name not in mine for p in ps for q in o.store.quads_for_pattern(s, p, None))
+
+    def claimed(s, p, v) -> bool:
+        if p == retired:
+            return elsewhere(s, kind, statement)
+        if p == supersedes:
+            return elsewhere(v, kind, statement)
+        if p == applies and any(o.store.quads_for_pattern(v, kind, k) for k in people):
+            return True
+        return p.value.startswith(mw) and p.value[len(mw):] in CLAIMS and elsewhere(s, statement)
+    return any(claimed(s, p, v) for s, p, v in claims(o) - before) or any(claimed(t.subject, t.predicate, t.object) for t in written)
 
 
 def know(args):
@@ -82,34 +218,31 @@ def know(args):
     elif args.action == "stats":
         table(o.stats())
     elif args.action == "share":
+        import os
         from . import org
+        if os.environ.get("MIDWAY_JOB"):
+            sys.exit("Refused: a refresh job reads pages anyone can write, so it never shares facts with the organisation.")
         print(org.share([args.graph] if args.graph_given else None, args.title))
     elif args.action == "reword":
+        import os
+        if os.environ.get("MIDWAY_JOB"):
+            sys.exit("Refused: a refresh job reads pages anyone can write, so it never rewords a rule. Its own graph's rules "
+                     "change with their sources, at its next run.")
         if not args.words:
             sys.exit('Name the rule and give its new statement, such as `midway know reword id:lesson-x "The new wording."`.')
         reword(o, args.words[0], " ".join(args.words[1:]) or sys.stdin.read())
-    elif args.action == "retire":
-        if len(args.words) != 1:
-            sys.exit("Name the one thing to retire, such as `midway know retire id:lesson-old --by id:lesson-new`.")
-        old, new = iri(args.words[0]), iri(args.by) if args.by else None
-        for thing in filter(None, (old, new)):
-            if not o.graph_of(thing):
-                sys.exit(f"The ontology knows nothing about {thing}: check the id with `midway know find`.")
-        # the fact goes to the graph that holds the thing (a held copy counts as its shared graph); a supersedes link to
-        # the new thing's, and the reasoner retires the old one from it
-        about = new or old
-        held = [g.removeprefix("held-").removeprefix("raised-") for g in o.graph_of(about)]
-        target = next((g for g in held if g != "install"), held[0])
-        text = f"<{new}> mw:supersedes <{old}> ." if new else f"<{old}> mw:retired true ."
-        return know(argparse.Namespace(**{**vars(args), "action": "add", "graph": args.graph if args.graph_given else target,
-                                          "words": [], "text": text, "replace": False, "propose": False}))
+    elif args.action in ("delete", "retire"):  # retire is the old name: nothing is kept retired
+        if not args.words:
+            sys.exit("Name what to delete, such as `midway know delete id:lesson-old`.")
+        if args.by and not o.graph_of(iri(args.by)):
+            sys.exit(f"The ontology knows nothing about {args.by}, the replacement: add it first.")
+        delete(o, args.words)
     elif args.action in ("add", "accept"):
         from . import org
         proposal = HOME / "proposed" / f"{args.graph}.ttl"
         if args.action == "accept" and not proposal.exists():
             sys.exit(f"Nothing is proposed for the {args.graph} graph: {proposal} does not exist.")
-        text = (proposal.read_text() if args.action == "accept" else getattr(args, "text", None)
-                or (sys.stdin.read() if words in ("", "-") else open(words).read()))
+        text = proposal.read_text() if args.action == "accept" else sys.stdin.read() if words in ("", "-") else open(words).read()
         import pyoxigraph as ox
         import os
         from .ontology import NS, TURTLE_PREFIXES, short
@@ -132,6 +265,21 @@ def know(args):
                                                               or short(t.object) in guarded for t in triples)):
             sys.exit("Refused: a refresh job reads pages anyone can write, so it never writes a routine (mw:Routine), whose prompt "
                      "would run unattended on a schedule. Only the principal or the organisation's approvers declare one.")
+        job = os.environ.get("MIDWAY_JOB")
+        if job and any(short(t.predicate) in AXIOMS or (t.predicate.value == NS["rdf"] + "type" and short(t.object) in AXIOM_KINDS)
+                       for t in triples):
+            sys.exit("Refused: a refresh job reads pages anyone can write, so it writes facts, never the terms they are read by "
+                     "(a sub-property, sub-class, inverse or kind of property), which would change what every other fact says.")
+        if job and (args.action == "accept" or args.graph != job):
+            sys.exit(f"Refused: a refresh job reads pages anyone can write, so it writes only its own graph ({job}), and never "
+                     "accepts what was proposed for the principal.")
+        if job and not args.replace and (graph(args.graph) in o.shared or (org.joined() and org.business(args.graph))):
+            sys.exit("Refused: a refresh job reads pages anyone can write, so it never shares facts with the organisation. It "
+                     f"writes its own graph whole: `midway know add --graph {job} --replace`.")
+        why = org.being_deleted(triples)
+        if why:
+            sys.exit("Refused: " + why)
+        said = claims(o) if job else set()  # what rules say before a job writes: it may change that only for its own
         unread = o.unread(triples)
         if unread["lookalike"]:
             sys.exit("Refused: these use Midway's term names under another namespace, so no query would ever read them. Write "
@@ -142,15 +290,22 @@ def know(args):
         if args.replace and (graph(args.graph) in o.shared or mine):  # a refresh of a shared graph: only a maintainer's install does it
             if not text.strip():
                 sys.exit(f"Refused: no facts were given, and an empty {args.graph} graph would replace the shared one.")
-            o.store.clear_graph(graph(args.graph))
-            import pyoxigraph as ox
-            from .ontology import TURTLE_PREFIXES
+            # checked in a copy of the store, the new graph in place of the old: a proposal waits for the principal, and a
+            # replacement goes live through the shared repository, so neither changes this process's live store
+            live, o.store = o.store, ox.Store()
+            o.store.extend(q for q in live if q.graph_name != graph(args.graph))
             o.store.load(input=TURTLE_PREFIXES + text, format=ox.RdfFormat.TURTLE, to_graph=graph(args.graph))
             o.reason()
+            if job and overreach(o, job, said, triples):
+                sys.exit(OVERREACH)
             ok, report = o.validate()
+            o.store = live
             if not ok:
                 sys.exit("Refused, the facts do not fit the shapes:\n" + report)
-            if args.propose:  # checked, and held for the principal: nothing reaches the shared repository yet
+            if args.propose:  # checked as accept checks it, and held for the principal: nothing reaches the shared repository yet
+                refused = org.problems(triples, set())
+                if refused:
+                    sys.exit("Not proposed, because some facts are personal or secret:\n- " + "\n- ".join(refused))
                 proposal.parent.mkdir(parents=True, exist_ok=True)
                 proposal.write_text(text)
                 print(f"Proposed in {proposal}. `midway know accept --graph {args.graph} --replace` shares it.")
@@ -168,8 +323,15 @@ def know(args):
             if refused:
                 sys.exit(f"Refused: the {args.graph} graph is the business's, and these are personal or secret. Add a personal fact "
                          "to the principal graph (--graph principal), and keep a secret in the keychain:\n- " + "\n- ".join(refused))
+        if args.propose:  # checked in a copy of the store, so the live one is as it was until the principal accepts
+            live, o.store = o.store, ox.Store()
+            o.store.extend(live)
         written = o.add(text, args.graph, replace=args.replace)
+        if job and overreach(o, job, said, triples):
+            sys.exit(OVERREACH)
         ok, report = o.validate()
+        if args.propose:
+            o.store = live
         if not ok:
             sys.exit("Refused, the facts do not fit the shapes:\n" + report)
         if args.propose:  # held outside the live ontology until the principal confirms it
@@ -202,7 +364,8 @@ def know(args):
         unread = o.unread()
         if unread["lookalike"]:
             print("\nWritten under a namespace Midway does not read, so no query or session start sees them; write them again "
-                  "under a new id with mw: and id:, then delete the old entries on the setup page's Knowledge step (`midway setup`):\n- " + "\n- ".join(unread["lookalike"]))
+                  "under a new id with mw: and id:, then `midway know delete` each old entry that uses them (the entries, not these "
+                  "terms):\n- " + "\n- ".join(unread["lookalike"]))
         if unread["unknown"]:
             print("\nNot defined in Midway's schema, so its own queries do not read them:\n- " + "\n- ".join(unread["unknown"]))
 
@@ -405,8 +568,8 @@ def main():
     sub = p.add_subparsers(dest="command", required=True)
 
     k = sub.add_parser("know", help="query and change the ontology")
-    k.add_argument("action", choices=["sparql", "run", "find", "show", "queries", "stats", "add", "accept", "retire", "reword", "share",
-                                      "validate"])
+    k.add_argument("action", choices=["sparql", "run", "find", "show", "queries", "stats", "add", "accept", "delete", "retire",
+                                      "reword", "share", "validate"])
     k.add_argument("words", nargs="*")
     k.add_argument("--graph", help="the source graph to add to (default interview, the business's; principal is personal); "
                                    "for share, only its held facts")
@@ -415,7 +578,7 @@ def main():
     k.add_argument("--propose", action="store_true", help="check the facts and hold them for the principal to accept")
     k.add_argument("--hold", action="store_true", help="for a shared graph: hold the facts here and share them later")
     k.add_argument("--title", help="the merge request's title when sharing")
-    k.add_argument("--by", help="for retire: the id of the thing that replaces it (it then supersedes the old one)")
+    k.add_argument("--by", help="for delete: the id of the thing that replaces it, which must be there already")
     k.set_defaults(fn=lambda a: know(argparse.Namespace(**{**vars(a), "graph_given": a.graph is not None,
                                                           "graph": a.graph or "interview"})))
 
@@ -437,7 +600,9 @@ def main():
         fn=lambda a: print(__import__("midway.org", fromlist=["status"]).status()))
     od = og.add_parser("drop", help="drop what is held about a thing, so it is not shared")
     od.add_argument("thing", help="its id, such as id:lesson-...")
-    od.set_defaults(fn=lambda a: print(__import__("midway.org", fromlist=["drop"]).drop(a.thing)))
+    od.add_argument("--closed", action="store_true",
+                    help="also forget a delete or reword of it this install proposed, whose merge request was closed unmerged")
+    od.set_defaults(fn=lambda a: print(__import__("midway.org", fromlist=["drop"]).drop(a.thing, a.closed)))
     oe = og.add_parser("export", help="write this install's graphs as the shared repository's files (for its maintainers)")
     oe.add_argument("graphs", nargs="+")
     oe.add_argument("--to", required=True, help="the repository's checkout")
