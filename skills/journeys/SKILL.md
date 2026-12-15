@@ -12,6 +12,7 @@ A journey is what a user is trying to get done, across whatever screens it takes
 - `midway know run environments`: each environment, its tier and address.
 - `midway know run journeys-for-repo repo=<name>`: the journeys a change to that repository touches, and the personas that run them. `midway know show <journey code>` gives a journey's tag and suite.
 - A persona `mw:mayRun` the journeys it should complete and `mw:mustBeRefused` the ones it must be stopped from.
+- A journey that also signs in as a second persona (one user makes a record, another must not open it) names it with `mw:needsPersona`, on the journey or on its suite. The runner gives that persona's account on the same environment to the journeys command, for that run only, as `<STEM>_USERNAME` and `<STEM>_PASSWORD` (its label in capitals, other characters as `_`).
 
 ## Run
 ```
@@ -35,6 +36,6 @@ The result is a grid: a row per persona, a column per journey. Read each cell as
 - **Passed**: the persona completed a journey it may run, or was stopped from one it must be refused.
 - **Failed**: the step, what was expected and what was seen, with the screenshot and trace. Failing for one persona points at access; failing for every persona points at the journey, the build or the environment.
 - **Not refused**: a persona completed a journey it must be refused. That is a security finding and a blocker.
-- **Not run**: no account, no secret, not approved for production, or the environment down. Not run is never a pass: say what is missing and who can fix it.
+- **Not run**: no account, no secret (the persona's own, or a second persona's the journey needs), not approved for production, or the environment down. Not run is never a pass: say what is missing and who can fix it.
 
 Before blaming the change, compare with the last nightly run (refresh skill) or a run on the default branch's build: a failure there too is not this change. Report the grid, every failure with its evidence, and every cell not run.
