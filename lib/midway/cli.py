@@ -437,6 +437,11 @@ def context(_):
         rules.compile(o)
     except Exception:
         pass
+    try:  # git notes the commits this session makes, so it does not approve a change it made
+        from . import commits
+        commits.watch()
+    except Exception:
+        pass
     from . import updates  # a newer Midway waiting in its marketplace; never fails or slows the session
     print(session_context(o, synced, updates.session_note(), folder=folder_note(o))[0])
 
