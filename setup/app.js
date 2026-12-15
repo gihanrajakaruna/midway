@@ -552,7 +552,7 @@ function showEnd() {
   if (completed) {
     $("#finished-when").textContent = `Finished ${new Date(completed).toLocaleString("en-AU", { dateStyle: "long", timeStyle: "short" })}`;
     $("#finished strong").textContent = loose.length ? "Complete, with something new to save." : "Everything is saved.";
-    const failed = (state.settings.setup.jobs || []).filter(j => j.includes("not scheduled"));
+    const failed = (state.settings.setup.jobs || []).filter(j => /: not scheduled[:,]/.test(j)); // not "so not scheduled on this machine as well"
     $("#finished-list").replaceChildren(...loose,
       check("done", "Personal knowledge", `${state.facts.personal} things, on this machine only`),
       check("done", "Business knowledge", `${state.facts.business} things, ${state.org.remote ? `shared at ${state.org.remote}` : "on this machine until you publish it"}`),
