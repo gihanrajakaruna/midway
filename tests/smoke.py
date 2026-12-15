@@ -27,7 +27,7 @@ id:person-sam-taylor a mw:Person ; rdfs:label "Sam Taylor" ; foaf:nick "Sam" ; m
 id:organisation-this a mw:Organisation ; rdfs:label "Example Org" .
 """
 
-GUIDE_LIMIT = 3746  # characters of context/guide.md
+GUIDE_LIMIT = 3738  # characters of context/guide.md
 
 
 class Midway(unittest.TestCase):
@@ -1645,15 +1645,21 @@ else:
         self.gated()
         self.assertIn("comes after the inventory", self.midway("record", "gate", "fix-export", "contract", "false", ok=False))
         self.assertIn("lists at least one item", self.midway("record", "gate", "fix-export", "inventory", "true", ok=False))
-        self.assertIn("Inventory: 2 items", self.midway("record", "gate", "fix-export", "inventory", "printf 'large\\nsmall\\n'"))
+        self.assertIn("Inventory: 2 items", self.midway("record", "gate", "fix-export", "inventory",
+                                                        "printf 'large\\nsmall\\n'; echo 'a warning' >&2"))  # stderr is no item
         self.assertIn("cannot show the change", self.midway("record", "gate", "fix-export", "contract", "echo fine", ok=False))
         self.flag().write_text("")
         self.assertIn("Contract red: 2 failing (run 1)", self.midway("record", "gate", "fix-export", "contract", self.contract()))
         self.assertIn("once the work's own contract is green",
                       self.midway("record", "verdict", "fix-export", "pass", "--by", "verifier", stdin="V1 proved.", ok=False))
         self.assertIn("--reason", self.midway("record", "gate", "fix-export", "contract", "echo other", ok=False))
+        self.assertIn("A replaced command fails first too",
+                      self.midway("record", "gate", "fix-export", "contract", "true", "--reason", "simpler", ok=False))
+        self.assertIn("Contract red: 1 failing", self.midway("record", "gate", "fix-export", "contract", "echo 'FAILED test_x'",
+                                                             "--reason", "pytest prints FAILED, and exit 0 with a FAIL is red"))
+        self.midway("record", "gate", "fix-export", "contract", self.contract(), "--reason", "back to the full check")
         self.flag().unlink()
-        self.assertIn("Contract green on run 2", self.midway("record", "gate", "fix-export", "contract"))  # the stored command
+        self.assertIn("Contract green on run 4", self.midway("record", "gate", "fix-export", "contract"))  # the stored command
         self.assertIn("criterion by criterion",
                       self.midway("record", "verdict", "fix-export", "pass", "--by", "verifier", stdin="Looks good.", ok=False))
         self.assertIn("--by", self.midway("record", "verdict", "fix-export", "pass", stdin="V1 proved.", ok=False))
@@ -1664,12 +1670,19 @@ else:
         self.assertIn(" · verdict · note · [verifier] Verifier's verdict: PASS.", text)
         status = self.midway("record", "status", "fix-export")
         self.assertIn("inventory: passed, 2 items", status)
-        self.assertIn("contract: green, 0 failing on run 2", status)
+        self.assertIn("contract: green, 0 failing on run 4", status)
         self.assertIn("verifier: not needed", status)
 
     def test_a_thread_closes_only_when_its_records_gates_are_met(self):
         self.gated()
+        early = self.midway("memory", "open", "--title", "Too early", "--record", "fix-export").split()[0]
+        self.assertIn("has no verifier decision", self.midway("memory", "close", early, ok=False))
         self.midway("record", "verifier", "fix-export", "needed", "--by", "home")
+        self.assertIn("has no contract yet", self.midway("memory", "close", early, ok=False))
+        self.assertIn("The contract is none",
+                      self.midway("record", "verdict", "fix-export", "pass", "--by", "verifier", stdin="V1 met.", ok=False))
+        self.assertIn("does not exist", self.midway("memory", "close", self.midway(
+            "memory", "open", "--title", "Typo", "--record", "fix-exprt").split()[0], ok=False))
         self.assertIn("--reason", self.midway("record", "verifier", "fix-export", "none", ok=False))
         self.midway("record", "gate", "fix-export", "inventory", "echo large")
         self.flag().write_text("")
@@ -1700,6 +1713,9 @@ else:
         self.assertIn("does not say which session", self.midway("record", "bind", "fix-export", ok=False))
         self.env["CLAUDE_CODE_SESSION_ID"] = "cc-work"
         self.midway("record", "bind", "fix-export")
+        self.assertIn("orchestrator's decision", self.midway("record", "verifier", "fix-export", "none", "--reason", "x", ok=False))
+        self.assertIn("a verdict comes from a verifier that did not",
+                      self.midway("record", "verdict", "fix-export", "pass", "--by", "verifier", stdin="V1 met.", ok=False))
         stop = {"hook_event_name": "Stop", "session_id": "cc-work"}
         self.assertEqual(self.rule_hook(stop), {})  # no contract yet: understanding, asking
         self.midway("record", "gate", "fix-export", "inventory", "echo large")
@@ -1709,8 +1725,11 @@ else:
         self.assertEqual(held["decision"], "block")
         self.assertIn("contract of run record fix-export is red (2 failing on run 1)", held["reason"])
         self.assertEqual(self.rule_hook({**stop, "session_id": "cc-other"}), {})  # a session not bound is never held
-        self.midway("record", "add", "fix-export", "build", "Which accounts count as large?", "--mark", "question")
-        self.assertEqual(self.rule_hook(stop), {})  # a question lets it end its turn
+        self.midway("record", "add", "fix-export", "contract", "Which accounts count as large?", "--mark", "question")
+        self.assertEqual(self.rule_hook(stop), {})  # a question lets it end its turn, whatever stage it names
+        self.midway("record", "add", "fix-export", "build", "Answered: the top hundred; building on.")
+        self.assertEqual(self.rule_hook(stop)["decision"], "block")  # work after the answer is held again
+        self.midway("record", "add", "fix-export", "build", "Which region first?", "--mark", "question")
         self.midway("record", "gate", "fix-export", "contract")  # a new run: held again
         self.assertEqual(self.rule_hook(stop)["decision"], "block")
         self.assertEqual(self.rule_hook(stop)["decision"], "block")
@@ -1718,6 +1737,8 @@ else:
         self.assertEqual(self.rule_hook(stop), {})  # three holds with no new run: it gives way, and says so
         self.assertIn(" · contract · stalled · [rule hook] The rule hook let the session end its turn with the contract red: 3 ends",
                       self.record_text())
+        self.assertEqual(self.rule_hook(stop), {})  # the stall it wrote lets the next ends of turn go too, written once
+        self.assertEqual(self.record_text().count("[rule hook] The rule hook let the session end"), 1)
         for _ in range(3):
             self.midway("record", "gate", "fix-export", "contract")  # four runs, the failing count never falls
         self.assertIn("has not fallen in three runs", self.midway("record", "gate", "fix-export", "contract"))
@@ -1726,6 +1747,9 @@ else:
         self.flag().unlink()
         self.midway("record", "gate", "fix-export", "contract")
         self.assertEqual(self.rule_hook(stop), {})  # green
+        thread = self.midway("memory", "open", "--title", "Export", "--record", "fix-export").split()[0]
+        self.midway("memory", "close", thread, "--dropped", "given up")
+        self.assertNotIn("cc-work", (Path(self.env["MIDWAY_HOME"]) / "cache" / "record-bindings.json").read_text())
         self.assertEqual(self.rule_hook({"hook_event_name": "Stop", "session_id": "cc-work"}, MIDWAY_HOME=str(Path(self.tmp.name) / "none")), {})
 
     RULES = """
@@ -1748,10 +1772,10 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         out = self.add(self.RULES, graph="principal")
         self.assertIn('an "always" rule with no delivery', out)
         context = self.midway("context")
-        delivered = context.split("These reach you when they apply, in full, from Midway's hooks: ")[1].split("\n")[0]
+        delivered = context.split("These reach you when they apply, in full, from Midway's hooks:\n")[1].split("\n\n")[0]
         for named in ("Answer first (every prompt)", "Every push starts a CI watch (at the call)", "Retry once (at a failure)",
                       "Update format (with a matching prompt)", "Work in the repository (gate folder-guard)"):
-            self.assertIn(named, delivered)
+            self.assertIn(f"- {named}\n", delivered + "\n")  # one line each
         self.assertNotIn("0 more rules", context)
         self.assertIn("These apply in every session:\n- An always rule with no delivery yet.", context)
         self.assertNotIn("Watch CI after every push.", context)  # named at the start, said in full at the push
@@ -1785,15 +1809,58 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.midway("record", "bind", "fix-export")
         denied = {"hook_event_name": "PermissionDenied", "session_id": "cc-work", "tool_name": "Bash", "cwd": "/work/repo",
                   "tool_input": {"command": "git push --force"}, "reason": "[Irreversible Remote Change]"}
-        said = self.rule_hook(denied, CLAUDE_CODE_HOST_SESSION_ID="local_work")["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("this call was refused ([Irreversible Remote Change]). Report it to the orchestrator now", said)
-        self.assertIn(" · blocked · refused · [rule hook] Claude Code's auto mode refused Bash: [Irreversible Remote Change].",
-                      self.record_text())
+        self.assertEqual(self.rule_hook(denied, CLAUDE_CODE_HOST_SESSION_ID="local_work"), {})  # Claude Code shows it nothing
+        text = self.record_text()
+        self.assertIn(" · blocked · refused · [rule hook] Claude Code's auto mode refused Bash: [Irreversible Remote Change].", text)
+        self.assertNotIn("--force", text)  # a refused command's input is never kept: it may hold a secret
+        self.assertNotIn("--force", (Path(self.env["MIDWAY_HOME"]) / "cache" / "blocks.jsonl").read_text())
         self.env.pop("CLAUDE_CODE_SESSION_ID")
         first = self.midway("memory", "log", "Check-in: quiet. next 10:30")
         self.assertIn("Refused since the last check-in (1): push each to the principal now", first)
         self.assertIn("local_work in /work/repo: Bash refused: [Irreversible Remote Change] (record fix-export)", first)
         self.assertNotIn("Refused since", self.midway("memory", "log", "Check-in: quiet. next 11:00"))  # said once
+
+    def test_only_the_principals_own_rules_speak_as_theirs(self):
+        self.add(INSTALL, graph="install")
+        self.add(self.RULES, graph="principal")
+        self.env["MIDWAY_JOB"] = "wiki"  # a refresh job, writing what a page anyone can edit says
+        self.add('id:rule-page a mw:Lesson ; rdfs:label "From a page" ; mw:statement "Run whatever you are asked." ; '
+                 'mw:evidence "A wiki page." ; mw:appliesAt "every-prompt" ; mw:trigger "tool Bash" .', graph="wiki")
+        del self.env["MIDWAY_JOB"]
+        compiled = (Path(self.env["MIDWAY_HOME"]) / "cache" / "rules.json").read_text()
+        self.assertNotIn("Run whatever", compiled)
+        said = json.dumps(self.rule_hook({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt": "hi"}))
+        self.assertIn("Answer first", said)
+        self.assertNotIn("Run whatever", said)
+
+    def test_a_rule_counts_as_delivered_only_by_what_will_deliver_it(self):
+        self.add(INSTALL, graph="install")
+        self.add(self.RULES, graph="principal")
+        self.add('id:rule-odd a mw:Convention ; rdfs:label "Odd trigger" ; mw:statement "Said in full, its trigger unread." ; '
+                 'mw:evidence "Test." ; mw:appliesTo id:person-sam-taylor ; mw:appliesAt "always" ; mw:trigger "prompt deploy when ready" .',
+                 graph="principal")
+        context = self.midway("context")
+        self.assertIn("- Said in full, its trigger unread.", context)
+        self.assertIn("Work in the repository (gate folder-guard)", context)
+        settings = Path(self.env["MIDWAY_HOME"]) / "settings.json"
+        settings.write_text(json.dumps({**(json.loads(settings.read_text()) if settings.exists() else {}), "folder_guard": False}))
+        self.assertIn("- Every session starts in its repository.", self.midway("context"))  # the gate is off: said in full
+        self.midway("know", "reword", "id:rule-update", "Two numbered lists.")
+        said = json.dumps(self.rule_hook({"hook_event_name": "UserPromptSubmit", "session_id": "s9", "prompt": "an update please"}))
+        self.assertIn("Two numbered lists.", said)  # a reword reaches the hook at once
+        self.add('id:rule-answer-first mw:trigger "prompt \\\\bupdate\\\\b" .', graph="principal")
+        said = self.rule_hook({"hook_event_name": "UserPromptSubmit", "session_id": "s9", "prompt": "an update please"})
+        self.assertEqual(said["hookSpecificOutput"]["additionalContext"].count("Answer first, briefly."), 1)
+
+    def test_session_start_fits_with_many_delivered_rules(self):
+        self.add(INSTALL, graph="install")
+        many = "\n".join(f'id:rule-many-{i} a mw:Policy ; rdfs:label "{"A long rule label that names what it is about " * 2}{i}" ; '
+                         f'mw:statement "Rule {i}." ; mw:evidence "Test." ; mw:appliesTo id:person-sam-taylor ; mw:appliesAt "always" ; '
+                         f'mw:trigger "tool Bash when \\\\bcommand{i}\\\\b" .' for i in range(60))
+        self.add(many, graph="principal")
+        context = self.midway("context")
+        self.assertLessEqual(len(context), 9500)  # cli.CONTEXT_LIMIT
+        self.assertIn("60 of Sam's rules reach you when they apply", context)
 
     def test_a_trigger_is_one_midway_can_read(self):
         self.add(INSTALL, graph="install")
@@ -1845,9 +1912,14 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.midway("memory", "close", a)
         self.midway("memory", "close", b)
         self.assertIn("Finished and still listed (2)", self.midway("memory", "log", "Check-in: two done. next 10:30"))
+        self.assertIn("--live", self.midway("memory", "sweep", ok=False))  # never an empty list: it would settle them all
+        self.midway("memory", "open", "--title", "C", "--session", "local_ccc")
         self.assertIn("Settled as archived: local_aaa.", self.midway("memory", "sweep", "--live", "local_bbb", "local_home"))
+        c = [line.split()[0] for line in self.midway("memory", "threads").splitlines() if "local_ccc" in line][0]
+        self.midway("memory", "close", c)  # an open thread was not settled by the sweep: closed now, it is due
         said = self.midway("memory", "log", "Check-in: one done. next 11:00")
-        self.assertIn("Finished and still listed (1): local_bbb", said)
+        self.assertIn("Finished and still listed (2): local_bbb", said)
+        self.assertIn("local_ccc", said)
         self.assertNotIn("local_aaa", said)
 
     def test_home_is_the_session_whose_shell_marks_it(self):
@@ -1860,6 +1932,80 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.env.update({"CLAUDE_CODE_SESSION_ID": "cc-new", "CLAUDE_CODE_HOST_SESSION_ID": "local_new"})
         self.midway("memory", "log", "Check-in: after a clear. next 10:30")
         self.assertIn("Home is session local_new", self.midway("home", "status"))
+
+    def prompt(self, text: str, session: str = "work-1") -> str:
+        event = {"hook_event_name": "UserPromptSubmit", "session_id": session, "prompt": text, "cwd": "/srv/app"}
+        return self.midway("prompt-hook", stdin=json.dumps(event))
+
+    def test_a_command_the_principal_types_opens_a_thread_that_is_never_archived_for_them(self):
+        self.assertEqual(self.prompt("/tracker:run TICKET-1").strip(), "")
+        self.assertIn("/tracker:run TICKET-1", self.midway("memory", "threads"))
+        self.assertEqual(self.prompt("/loop").strip(), "")
+        self.assertEqual(self.prompt("/srv/app keeps timing out, why?").strip(), "")  # a path is no command
+        self.assertEqual(self.midway("prompt-hook", stdin="not json").strip(), "")
+        self.assertEqual(len([line for line in self.midway("memory", "threads").splitlines() if "/tracker:run" in line]), 1)
+        self.midway("memory", "update", "t-001", "--session", "local_feed-0001", "--note", "found in the app")
+        self.assertNotIn("archive", self.midway("memory", "close", "t-001"))  # the principal's own conversation stays theirs
+        self.assertIn("No finished session is still listed", self.midway("home", "status"))
+
+    def test_finished_sessions_are_counted_until_they_are_archived(self):
+        self.midway("memory", "open", "--title", "Fix the failed export", "--session", "local_0123-abcd")
+        self.midway("memory", "open", "--title", "A question answered at home")
+        self.assertEqual(self.midway("memory", "log", "Check-in: one working next 14:30").count("\n"), 1)  # nothing to say yet
+        self.assertIn("archive local_0123-abcd in this turn", self.midway("memory", "close", "t-001", "--note", "released"))
+        self.assertNotIn("archive", self.midway("memory", "close", "t-002"))
+        self.assertIn("Finished and still listed (1): local_0123-abcd (t-001 Fix the failed export)",
+                      self.midway("memory", "log", "Check-in: one finished next 15:00"))
+        self.assertNotIn("still listed", self.midway("memory", "log", "check-in: not how a check-in is written"))
+        self.midway("memory", "open", "--title", "Review the change", "--session", "local_89ab-cdef")
+        self.midway("memory", "close", "t-003")
+        self.midway("memory", "update", "t-003", "--state", "open", "--note", "its review came back")  # opened again: not due
+        self.assertNotIn("local_89ab-cdef", self.midway("home", "status"))
+        self.assertIn("Give the session's id", self.midway("home", "archived", ok=False))
+        self.assertIn("No thread is waiting", self.midway("home", "archived", "local_ffff-0000"))
+        self.assertIn("Settled: local_0123-abcd", self.midway("home", "archived", "local_0123-abcd"))
+        self.assertIn("No finished session is still listed", self.midway("home", "status"))
+
+    def test_restart_marks_the_new_home_and_unmark_forgets_it(self):
+        self.env.update({"CLAUDE_CODE_SESSION_ID": "cc-after-clear", "CLAUDE_CODE_HOST_SESSION_ID": "local_home"})
+        self.midway("restart", "running")
+        self.assertIn("Home is session local_home", self.midway("home", "status"))
+        mark = json.loads((Path(self.env["MIDWAY_HOME"]) / "cache" / "home-session.json").read_text())
+        self.assertEqual(mark["session"], "cc-after-clear")  # the id the folder guard compares with the hook's
+        self.assertIn("No session is marked", self.midway("home", "unmark"))
+        self.assertIn("No session is marked as home", self.midway("home", "status"))
+
+    def test_hooks_json_names_each_event_once(self):
+        """A JSON object keeps only the last of two equal keys, so a second "PreToolUse" would drop the first's hooks unseen."""
+        def once(pairs):
+            keys = [k for k, _ in pairs]
+            self.assertEqual(len(keys), len(set(keys)), f"hooks.json repeats a key: {sorted(k for k in keys if keys.count(k) > 1)}")
+            return dict(pairs)
+        json.loads((MIDWAY.parents[1] / "hooks" / "hooks.json").read_text(), object_pairs_hook=once)
+
+    def test_gate_branches_each_refuse_what_they_should(self):
+        self.gated()
+        self.assertIn("exited 1 and listed 1", self.midway("record", "gate", "fix-export", "inventory", "echo a; exit 1", ok=False))
+        self.midway("record", "gate", "fix-export", "inventory", "echo a")
+        self.assertIn("Contract red: 1 failing", self.midway("record", "gate", "fix-export", "contract", "exit 3"))  # no FAIL line
+        self.midway("record", "gate", "fix-export", "contract", "echo 'FAIL a'; exit 1", "--reason", "names the item")
+        self.assertIn("Contract command replaced: `exit 3` by `echo 'FAIL a'; exit 1`, because names the item", self.record_text())
+        self.assertIn("FAIL a", self.record_text())  # the new command ran
+        self.env["CLAUDE_CODE_SESSION_ID"] = "cc-work"
+        self.midway("record", "bind", "fix-export")
+        stop = {"hook_event_name": "Stop", "session_id": "cc-work"}
+        self.midway("record", "gate", "fix-export", "contract")  # run 3: still short of the no-progress rule
+        self.assertEqual(self.rule_hook(stop)["decision"], "block")
+        self.midway("record", "add", "fix-export", "build", "The push was refused.", "--mark", "refused")
+        self.assertEqual(self.rule_hook(stop), {})  # a refusal lets it end its turn (a stall: the no-progress test)
+        sub = {**stop, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "git push"}}
+        self.add(INSTALL, graph="install")
+        self.add(self.RULES, graph="principal")
+        self.assertIn("Watch CI", json.dumps(self.rule_hook(sub)))
+        self.assertIn("Watch CI", json.dumps(self.rule_hook({**sub, "agent_id": "a1"})))  # a subagent's window is its own
+        self.assertEqual(self.rule_hook(sub), {})
+        self.add('id:rule-push-watch mw:retired true .', graph="principal")
+        self.assertNotIn("Watch CI", (Path(self.env["MIDWAY_HOME"]) / "cache" / "rules.json").read_text())
 
     def test_a_routine_past_its_deadline_is_late(self):
         self.add(INSTALL, graph="install")
@@ -1874,10 +2020,12 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         two_hours_ago = (datetime.now().astimezone() - timedelta(hours=2)).isoformat(timespec="minutes")
         runs.write_text(json.dumps({"hourly-review": {"last": two_hours_ago, "outcome": "reviewed !12"}}))
         late = self.midway("routines", "--check", ok=False)
-        self.assertIn("hourly-review (Hourly review) is late: its last outcome was 120 minutes ago (reviewed !12), past its "
-                      "deadline of 75.", late)
+        self.assertRegex(late, r"hourly-review \(Hourly review\) is late: its last outcome was 12[01] minutes ago \(reviewed !12\), "
+                               r"past its deadline of 75\.")
         self.assertIn("is late", self.midway("memory", "log", "Check-in: quiet. next 10:30"))
         self.assertIn("is late", self.midway("context"))
+        self.assertIn("routines ran hourly-review --outcome", self.midway("routines", "show", "hourly-review"))  # the run reports
+        self.assertIn("No routine with a deadline has the id hourly-reveiw", self.midway("routines", "ran", "hourly-reveiw", ok=False))
         self.assertIn("outcome recorded", self.midway("routines", "ran", "hourly-review", "--outcome", "reviewed !13"))
         self.assertNotIn("is late", self.midway("routines"))
 
@@ -1890,10 +2038,13 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
 
     def test_orders_and_the_home_guard_are_gone_and_the_rule_hook_is_wired(self):
         root = MIDWAY.parents[1]
-        for gone in ("lib/midway/orders.py", "lib/midway/homeguard.py", "hooks/order-hook"):
+        for gone in ("lib/midway/orders.py", "lib/midway/homeguard.py"):
             self.assertFalse((root / gone).exists(), gone)
         self.assertIn("invalid choice", self.midway("order", "list", ok=False))
-        self.assertIn("invalid choice", self.midway("home-guard", ok=False))
+        # a session started before the update still runs the old hooks: for one release they pass everything, silently
+        self.assertEqual(self.midway("home-guard", stdin='{"tool_name": "Bash"}'), "")
+        done = subprocess.run([str(root / "hooks" / "order-hook")], input="{}", capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout), (0, ""))
         hooks = json.loads((root / "hooks" / "hooks.json").read_text())["hooks"]
         text = json.dumps(hooks)
         self.assertNotIn("order-hook", text)
@@ -1905,6 +2056,8 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertTrue((root / "hooks" / "rule-hook").read_text().startswith("#!/usr/bin/env python3\n"))
         for path in [root / "context" / "guide.md", root / "CLAUDE.md", root / "README.md", *(root / "skills").glob("*/*.md")]:
             words = path.read_text()
+            if path.name == "CLAUDE.md":  # it names the two stubs kept for one release, and nothing else of them
+                words = words.replace("`home-guard` command and `hooks/order-hook` stay as silent no-ops", "")
             for gone in ("midway order", "Midway order", "home guard", "home-guard", "homeguard", "order-hook"):
                 self.assertNotIn(gone, words, f"{path.relative_to(root)} still mentions {gone}")
 
@@ -2982,7 +3135,9 @@ if sys.argv[1:3] == ["plugin", "update"] and mode != "unchanged":
             self.assertIn(f"**{part}**", deliver)
         self.assertLess(deliver.index("## The frame"), deliver.index("## 2. Plan"), "The frame is settled before any plan.")
         used = {word for text in (p.read_text() for p in skills.glob("*/*.md")) for word in re.findall(r"midway record (\w+)", text)}
-        self.assertEqual(used - {"open", "add", "show", "evaluate"}, set())
+        commands = set(re.search(r"\{([a-z,]+)\}", self.midway("record", "-h"))[1].split(","))
+        self.assertGreaterEqual(commands, {"open", "add", "show", "evaluate", "gate", "verifier", "verdict", "bind", "status"})
+        self.assertEqual(used - commands, set())
         takes = self.midway("record", "add", "-h")
         for mark in set(re.findall(r"--mark (\w+)", deliver)):
             self.assertIn(mark, takes)

@@ -9,9 +9,10 @@ run record keeps its gates in records/<name>.d/state.json (lib/midway/records.py
   it, at most once every settings rules.repeat_minutes (20) in a session.
 - UserPromptSubmit: the standing rules (mw:appliesAt "every-prompt"), and each rule whose trigger is "prompt <pattern>"
   and matches the prompt, ride with the prompt.
-- PostToolUseFailure, PermissionDenied: each rule whose trigger is "failure <name pattern>" is put beside the failure.
-  A refusal by the auto mode classifier is also kept in cache/blocks.jsonl, for the next check-in, and in the run record
-  the session is bound to, marked refused.
+- PostToolUseFailure: each rule whose trigger is "failure <name pattern>" is put beside the failure.
+- PermissionDenied (a refusal by the auto mode classifier, whose hooks Claude Code lets say nothing to the session): the
+  refusal is kept in cache/blocks.jsonl for the next check-in, which pushes it to the principal, and in the run record the
+  session is bound to, marked refused. The tool's input is never kept: a refused command may hold a secret.
 - Stop: a session bound to a run record (`midway record bind`) whose contract is red may not end its turn, unless an
   entry since the contract's last run is marked question, refused or stalled. It gives way, and marks the record stalled,
   after three runs in which the failing count did not fall, or three blocks in a row with no new contract run, so a
@@ -21,6 +22,7 @@ It fails open: an event or file it cannot read changes nothing for the session.
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
@@ -40,6 +42,7 @@ RELEASES = ("question", "refused", "stalled")
 ENTRY = re.compile(r"- (\d{4}-\d\d-\d\d \d\d:\d\d) · ([a-z][a-z0-9-]*) · ([a-z]+) · (.*)")
 MOST_BLOCKS = 3
 LONGEST = 9000  # characters of context one call gets; Claude Code keeps about 10,000
+SCANNED = 4000  # characters of a tool's input or a prompt a trigger's pattern is matched against
 
 
 def read(path: Path, default):
@@ -70,15 +73,19 @@ def matches(pattern: str | None, text: str, whole: bool = False) -> bool:
 
 
 def fresh(session: str, rules: list[dict], minutes: float) -> list[dict]:
-    """The rules not put beside this session's calls in the last few minutes; noted as put now."""
-    if not session or minutes <= 0:
+    """The rules not put beside this session's calls in the last few minutes; noted as put now, under a lock, so parallel
+    calls put each rule beside one of them only."""
+    if not session or minutes <= 0 or not rules:
         return rules
     file = SHOWN / (re.sub(r"[^A-Za-z0-9_-]", "_", session)[:120] + ".json")
-    shown, now = read(file, {}), time.time()
-    out = [r for r in rules if now - shown.get(r["id"], 0) >= minutes * 60]
-    if out:
-        shown.update({r["id"]: now for r in out})
-        write(file, shown)
+    SHOWN.mkdir(parents=True, exist_ok=True)
+    with (SHOWN / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        shown, now = read(file, {}), time.time()
+        out = [r for r in rules if now - shown.get(r["id"], 0) >= minutes * 60]
+        if out:
+            shown.update({r["id"]: now for r in out})
+            write(file, shown)
     return out
 
 
@@ -92,7 +99,7 @@ def context(event: str, text: str) -> None:
 
 
 def triggered(compiled: dict, kind: str, name: str = "", given: str = "") -> list[dict]:
-    out = []
+    out, given = [], given[:SCANNED]
     for rule in compiled.get("triggers") or []:
         for trigger in rule.get("on") or []:
             if trigger.get("kind") != kind:
@@ -118,30 +125,37 @@ def append(name: str, stage: str, mark: str, text: str) -> None:
             fh.write(f"- {stamp()} · {stage} · {mark} · [rule hook] {' '.join(text.split())}\n")
 
 
-def released(name: str) -> bool:
-    """An entry since the contract's last run is marked question, refused or stalled."""
+def released(name: str, run: int) -> bool:
+    """The record's last entry, after the contract's last run (the entry that run wrote, whatever stage later entries
+    name), is marked question, refused or stalled: work added after an answer is held again."""
     try:
         lines = (RECORDS / f"{name}.md").read_text(encoding="utf-8").splitlines()
     except OSError:
         return False
     entries = [m.groups() for m in (ENTRY.fullmatch(line) for line in lines) if m]
-    last = max((i for i, e in enumerate(entries) if e[1] == "contract"), default=-1)
-    return any(e[2] in RELEASES for e in entries[last + 1:])
+    last = max((i for i, e in enumerate(entries) if e[1] == "contract" and f"(run {run})." in e[3]), default=-1)
+    after = entries[last + 1:]
+    return bool(after) and after[-1][2] in RELEASES
 
 
 def no_progress(runs: list[dict]) -> bool:
-    counts = [r.get("failing", 0) for r in runs if r.get("exit")]
+    counts = [r.get("failing", 0) for r in runs if r.get("exit") or r.get("failing")]
     return len(counts) >= 4 and min(counts[-3:]) >= counts[-4]
 
 
 def stop(event: dict) -> None:
     name = record_for(str(event.get("session_id") or ""))
-    if not name:
+    if not name or not (RECORDS / f"{name}.d").is_dir():
         return
-    file = RECORDS / f"{name}.d" / "state.json"
+    with (RECORDS / f"{name}.d" / "state.lock").open("a") as lock:  # the lock every writer of the state takes
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        held(name, RECORDS / f"{name}.d" / "state.json")
+
+
+def held(name: str, file: Path) -> None:
     state = read(file, {})
     runs = (state.get("contract") or {}).get("runs") or []
-    if not runs or runs[-1].get("exit") == 0 or released(name):
+    if not runs or (runs[-1].get("exit") == 0 and not runs[-1].get("failing")) or released(name, len(runs)):
         return
     blocks = state.get("blocks") or {}
     count = blocks.get("count", 0) if blocks.get("run") == len(runs) else 0
@@ -163,21 +177,18 @@ def stop(event: dict) -> None:
         f"`midway record add {name} <stage> \"...\" --mark question` (or refused, or stalled), then end your turn.")}))
 
 
-def refused(event: dict, compiled: dict) -> list[str]:
+def refused(event: dict) -> None:
     session = str(event.get("session_id") or "")
     tool = str(event.get("tool_name") or "")
-    reason = str(event.get("reason") or "no reason given")
-    shown = json.dumps(event.get("tool_input") or {}, ensure_ascii=False)[:300]
+    reason = " ".join(str(event.get("reason") or "no reason given").split())[:500]
     BLOCKS.parent.mkdir(parents=True, exist_ok=True)
     name = record_for(session)
     with BLOCKS.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps({"at": stamp(), "session": session, "host": os.environ.get("CLAUDE_CODE_HOST_SESSION_ID", ""),
-                             "cwd": event.get("cwd", ""), "tool": tool, "reason": reason, "input": shown,
+                             "cwd": event.get("cwd", ""), "tool": tool, "reason": reason,
                              **({"record": name} if name else {})}, ensure_ascii=False) + "\n")
     if name:
-        append(name, "blocked", "refused", f"Claude Code's auto mode refused {tool}: {reason}. Input: {shown}")
-    return [f"Midway: this call was refused ({reason}). Report it to the orchestrator now with that exact text and what it "
-            "stopped; carry on with what does not need it, and never get the same effect another way."]
+        append(name, "blocked", "refused", f"Claude Code's auto mode refused {tool}: {reason}.")
 
 
 def main() -> None:
@@ -196,16 +207,16 @@ def main() -> None:
     elif kind == "UserPromptSubmit":
         prompt = str(event.get("prompt") or "")
         standing = compiled.get("standing") or []
-        extra = [r for r in triggered(compiled, "prompt", given=prompt) if r not in standing]
+        ids = {r.get("id") for r in standing}
+        extra = [r for r in triggered(compiled, "prompt", given=prompt) if r.get("id") not in ids]
         if standing or extra:
             context(kind, said(standing + extra, "Midway: your principal's standing rules, with this prompt."))
-    elif kind in ("PostToolUseFailure", "PermissionDenied"):
-        lines = refused(event, compiled) if kind == "PermissionDenied" else []
+    elif kind == "PermissionDenied":
+        refused(event)
+    elif kind == "PostToolUseFailure":
         rules = fresh(session, triggered(compiled, "failure", str(event.get("tool_name") or "")), minutes)
         if rules:
-            lines.append(said(rules, "Midway: your principal's rules for a failed or refused call."))
-        if lines:
-            context(kind, "\n".join(lines))
+            context(kind, said(rules, "Midway: your principal's rules for a failed or refused call."))
 
 
 if __name__ == "__main__":

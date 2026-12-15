@@ -21,8 +21,8 @@ mw:RuleShape a sh:NodeShape ;
                   sh:message "prov:wasDerivedFrom links to a source, such as a page's address; say where something was heard or seen in mw:evidence." ] ;
     sh:property [ sh:path mw:trigger ; sh:datatype xsd:string ; sh:pattern "^(tool \\S.*|prompt \\S.*|failure \\S.*)$" ;
                   sh:message "A rule's mw:trigger is \"tool <tool name pattern>\" (optionally followed by \" when <pattern in its input>\"), \"prompt <pattern>\" or \"failure <tool name pattern>\", on one line." ] ;
-    sh:property [ sh:path mw:enforcedBy ; sh:in ( "folder-guard" "window-guard" "contract-gate" "verifier-gate" "decision-gate" ) ;
-                  sh:message "A rule's mw:enforcedBy names one of Midway's gates: folder-guard, window-guard, contract-gate, verifier-gate or decision-gate." ] ;
+    sh:property [ sh:path mw:enforcedBy ; sh:in ( "folder-guard" "window-guard" "contract-gate" "verifier-gate" ) ;
+                  sh:message "A rule's mw:enforcedBy names one of Midway's gates: folder-guard, window-guard, contract-gate or verifier-gate." ] ;
     sh:or ( [ sh:path mw:evidence ; sh:minCount 1 ] [ sh:path prov:wasDerivedFrom ; sh:minCount 1 ] ) ;
     sh:message "A rule says where it came from: evidence or a source." .
 

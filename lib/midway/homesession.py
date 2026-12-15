@@ -22,6 +22,7 @@ CACHE = HOME / "cache"
 MARK = CACHE / "home-session.json"  # {"session": Claude Code's id, "host": the desktop app's local_ id, "at"}
 BLOCKS = CACHE / "blocks.jsonl"  # written by hooks/rule-hook
 BLOCKS_TOLD = CACHE / "blocks-told.json"  # how many of them a check-in has printed
+BLOCKS_KEPT = 500  # lines past which a check-in keeps only the newest hundred
 
 
 def _read(path) -> dict:
@@ -54,7 +55,8 @@ def home_session() -> str:
 
 
 def is_check_in(text) -> bool:
-    return str(text or "").lstrip().lower().startswith("check-in:")
+    """A log line the watchdog counts as a check-in (restart.CHECK_IN): one starting "Check-in"."""
+    return str(text or "").lstrip().startswith("Check-in")
 
 
 def listed() -> str:
@@ -72,8 +74,15 @@ def new_blocks() -> list[dict]:
     except (OSError, ValueError):
         return []
     told = int(_read(BLOCKS_TOLD).get("count") or 0)
+    new = lines[told:] if told <= len(lines) else lines
+    if len(lines) > BLOCKS_KEPT:  # keep the newest only, so the file never grows for good
+        kept = lines[-BLOCKS_KEPT // 5:]
+        tmp = BLOCKS.with_suffix(".tmp")
+        tmp.write_text("".join(json.dumps(b, ensure_ascii=False) + "\n" for b in kept), encoding="utf-8")
+        tmp.replace(BLOCKS)
+        lines = kept
     _write(BLOCKS_TOLD, {"count": len(lines)})
-    return lines[told:] if told <= len(lines) else lines
+    return new
 
 
 def check_in() -> str:
@@ -90,7 +99,7 @@ def check_in() -> str:
         out.append(listed())
     try:
         from . import routines
-        out += routines.late()
+        out += routines.late(cached=True)
     except Exception:  # noqa: BLE001 - the line is logged whatever the routines can say
         pass
     return "\n".join(out)

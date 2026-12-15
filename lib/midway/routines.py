@@ -165,8 +165,13 @@ def declared(o, use_desktop: bool) -> list[dict]:
     found = []
     for row in o.select(DECLARED):
         graph = row["g"].removeprefix("g:")
+        prompt = row["prompt"]
+        if row.get("deadline"):  # the run reports its outcome, which its deadline is kept by
+            from .launcher import LAUNCHER
+            prompt += (f"\n\nWhen the run is done, report it: `{LAUNCHER} routines ran {row['id']} --outcome \"<one line: what "
+                       "it found or did>\"`.")
         r = {"id": row["id"], "title": row.get("label") or row["id"], "kind": "desktop", "schedule": row.get("schedule") or "",
-             "prompt": row["prompt"], "model": row.get("model") or "", "graph": graph,
+             "prompt": prompt, "model": row.get("model") or "", "graph": graph,
              **({"deadline": int(row["deadline"])} if row.get("deadline") else {}),
              "how": f"Declared in the ontology ({row['r']}, graph {graph})."}
         if graph in jobs.JOBS or graph.removeprefix("held-").removeprefix("raised-") in jobs.JOBS:
@@ -297,26 +302,44 @@ def _runs() -> dict:
 
 
 def ran(task_id: str, outcome: str | None) -> str:
+    from .ontology import Ontology
+    known = {r["id"] for r in declared(Ontology(), use_desktop=True) if r.get("deadline")}
+    if task_id not in known:
+        raise SystemExit(f"No routine with a deadline has the id {task_id}" + (f": {', '.join(sorted(known))} do." if known else "."))
     runs = _runs()
-    runs[task_id] = {"last": datetime.now().astimezone().isoformat(timespec="minutes"), **({"outcome": outcome} if outcome else {})}
+    runs[task_id] = {**{k: v for k, v in (runs.get(task_id) or {}).items() if k in ("deadline", "title")},
+                     "last": datetime.now().astimezone().isoformat(timespec="minutes"), **({"outcome": outcome} if outcome else {})}
     RUNS.parent.mkdir(parents=True, exist_ok=True)
     RUNS.write_text(json.dumps(runs, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return f"{task_id}: outcome recorded at {runs[task_id]['last']}."
 
 
-def late(o=None) -> list[str]:
-    """Each routine with a deadline whose last outcome (or, with none yet, the moment Midway first watched it) is older than
-    its deadline: one line each."""
-    from .ontology import Ontology
-    o = o or Ontology()
+def late(o=None, cached: bool = False) -> list[str]:
+    """Each routine with a deadline that runs on this install, whose last outcome (or, with none yet, the moment Midway
+    first watched it) is older than its deadline: one line each. `cached` reads the deadlines the last full check noted,
+    so a check-in does not load the ontology."""
     runs, changed, out, now = _runs(), False, [], datetime.now().astimezone()
-    for r in declared(o, use_desktop=True):
-        minutes = r.get("deadline")
-        if not minutes:
-            continue
+    if cached:
+        watched = [{"id": k, "title": v.get("title", k), "deadline": v["deadline"]} for k, v in runs.items() if v.get("deadline")]
+    else:
+        from .ontology import Ontology
+        watched = [r for r in declared(o or Ontology(), use_desktop=True)
+                   if r.get("deadline") and r["state"] not in ("refused", "maintainer's install")]
+        ids = {r["id"] for r in watched}
+        for k, v in runs.items():  # note each deadline, and forget one no longer declared, for the cached check
+            if v.get("deadline") and k not in ids:
+                v.pop("deadline", None)
+                changed = True
+        for r in watched:
+            entry = runs.setdefault(r["id"], {})
+            if entry.get("deadline") != r["deadline"] or entry.get("title") != r["title"]:
+                entry.update({"deadline": r["deadline"], "title": r["title"]})
+                changed = True
+    for r in watched:
+        minutes = r["deadline"]
         seen = runs.get(r["id"]) or {}
-        if not seen:
-            runs[r["id"]] = {"since": now.isoformat(timespec="minutes")}
+        if not seen.get("last") and not seen.get("since"):
+            runs.setdefault(r["id"], {})["since"] = now.isoformat(timespec="minutes")
             changed = True
             continue
         when = seen.get("last") or seen.get("since")

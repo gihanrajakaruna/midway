@@ -490,14 +490,18 @@ def session_context(o, synced: str = "", update: list[str] | None = None, folder
     delivered = [r for r in rules if r["r"] in ways]
     always = [r for r in rules if r["always"] == "true" and r["r"] not in ways]
     full, named_only = list(always), []  # printed in full; named only, when the full text would not fit
+    brief = []  # set when the delivered rules are counted rather than named, to fit
 
     def how() -> str:  # the rules that arrive when they apply, named; the rest of "always", in full; the rest by topic
         if not rules:
             return ""
         out = f"\n## How {name} works\n"
-        if delivered:
-            out += ("These reach you when they apply, in full, from Midway's hooks: "
-                    + "; ".join(f"{r.get('label') or r['r']} ({ways[r['r']]})" for r in delivered) + ".\n")
+        if delivered and brief:
+            out += (f"{len(delivered)} of {name}'s rules reach you when they apply, in full, from Midway's hooks "
+                    "(`midway know run principal-rules` lists them).\n")
+        elif delivered:
+            out += ("These reach you when they apply, in full, from Midway's hooks:\n"
+                    + "".join(f"- {r.get('label') or r['r']} ({ways[r['r']]})\n" for r in delivered))
         if full:
             out += "These apply in every session:\n" + "\n".join(f"- {r['statement']}" for r in full) + "\n"
         if named_only:
@@ -574,6 +578,8 @@ def session_context(o, synced: str = "", update: list[str] | None = None, folder
                     ("update", None)):
         while len(text()) > CONTEXT_LIMIT and pick[k] < (len(parts[k]) - 1 if last is None else last):
             pick[k] += 1
+    if len(text()) > CONTEXT_LIMIT and delivered:
+        brief.append(True)  # the delivered rules arrive by themselves: counted before any "always" rule is cut to its name
     while len(text()) > CONTEXT_LIMIT and full:
         longest = max(full, key=lambda r: len(r["statement"]))
         full.remove(longest)
@@ -682,6 +688,8 @@ def main():
         fn=lambda a: sys.exit(__import__("midway.org", fromlist=["check"]).check()))
 
     sub.add_parser("context", help="the orchestrator's session-start context").set_defaults(fn=context)
+    sub.add_parser("home-guard", help=argparse.SUPPRESS).set_defaults(  # removed in 0.10.0: a session started before
+        fn=lambda a: sys.stdin.read() and None)  # the update still runs it before its calls, so it passes them all; next release removes it
     sub.add_parser("prompt-hook", help="note a plugin command the principal typed, so a thread follows it (the hook; reads the "
                                        "event on stdin)").set_defaults(
         fn=lambda a: __import__("midway.memory", fromlist=["prompt_hook"]).prompt_hook(sys.stdin.read()))
@@ -718,7 +726,7 @@ def main():
     c.add_argument("--note")
     c.add_argument("--dropped", help="the work was given up, and why: closes it whatever its record says, logged")
     sw = mem.add_parser("sweep", help="settle every thread whose session the app no longer lists: give the app's own list")
-    sw.add_argument("--live", nargs="*", default=[], help="the local_ ids of every session the app still lists (list_sessions)")
+    sw.add_argument("--live", nargs="+", required=True, help="the local_ ids of every session the app still lists (list_sessions)")
     lg = mem.add_parser("log", help="add a line to today's log")
     lg.add_argument("text")
     lg.add_argument("--thread")

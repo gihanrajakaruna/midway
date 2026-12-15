@@ -1,0 +1,4 @@
+#!/bin/sh
+# Orders were removed in Midway 0.10.0. A session that started before the update still runs this hook after every tool
+# call, so it stays for one release and does nothing. Remove it in the next release.
+exit 0

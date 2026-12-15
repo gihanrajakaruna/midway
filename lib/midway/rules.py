@@ -5,12 +5,15 @@ delivered, and hooks/rule-hook (standard-library Python, never loading the ontol
 cache/rules.json, which this module writes at session start and after every change to the ontology:
 
 - mw:enforcedBy names a Midway gate that refuses what breaks the rule (folder-guard, window-guard, contract-gate,
-  verifier-gate, decision-gate);
+  verifier-gate), counted only while that gate is switched on;
 - mw:trigger "tool <tool name pattern>[ when <pattern in its input>]" puts the rule beside a matching call,
   "prompt <pattern>" beside a matching prompt, and "failure <tool name pattern>" beside a failed or refused call;
 - mw:appliesAt "every-prompt" makes it a standing rule, beside every prompt in every session.
 
 A rule with none of these but mw:appliesAt "always" is still printed in full at session start.
+
+Only the install's own graphs (principal and install) are read: a refresh job's graph comes from pages anyone can write,
+and the organisation's graphs from every colleague, so neither may speak as the principal beside every call.
 """
 from __future__ import annotations
 
@@ -20,15 +23,18 @@ import re
 from .home import HOME, settings
 
 CACHE = HOME / "cache" / "rules.json"
-GATES = ("folder-guard", "window-guard", "contract-gate", "verifier-gate", "decision-gate")
+GATES = ("folder-guard", "window-guard", "contract-gate", "verifier-gate")  # as shapes.ttl lists them
 STANDING_ROOM = 2000  # characters of standing rules beside every prompt before Midway warns
 TRIGGER = re.compile(r"(tool|prompt|failure) (.+?)(?: when (.+))?")
 
 QUERY = """SELECT ?r (SAMPLE(?l) AS ?label) (SAMPLE(?s) AS ?statement) (GROUP_CONCAT(DISTINCT ?t; SEPARATOR="\\u001f") AS ?triggers)
     (GROUP_CONCAT(DISTINCT ?g; SEPARATOR=" ") AS ?gates) (MAX(?every) AS ?standing) (MAX(?al) AS ?always) (MAX(?mine) AS ?principals)
-    WHERE { ?r mw:statement ?s . FILTER NOT EXISTS { ?r mw:retired true }
-      OPTIONAL { ?r rdfs:label ?l } OPTIONAL { ?r mw:trigger ?t } OPTIONAL { ?r mw:enforcedBy ?g }
-      BIND(EXISTS { ?r mw:appliesAt "every-prompt" } AS ?every) BIND(EXISTS { ?r mw:appliesAt "always" } AS ?al)
+    WHERE { GRAPH ?sg { ?r mw:statement ?s } FILTER (?sg IN (g:principal, g:install)) FILTER NOT EXISTS { ?r mw:retired true }
+      OPTIONAL { ?r rdfs:label ?l }
+      OPTIONAL { GRAPH ?tg { ?r mw:trigger ?t } FILTER (?tg IN (g:principal, g:install)) }
+      OPTIONAL { GRAPH ?eg { ?r mw:enforcedBy ?g } FILTER (?eg IN (g:principal, g:install)) }
+      BIND(EXISTS { GRAPH ?ag { ?r mw:appliesAt "every-prompt" } FILTER (?ag IN (g:principal, g:install)) } AS ?every)
+      BIND(EXISTS { ?r mw:appliesAt "always" } AS ?al)
       BIND(EXISTS { ?i a mw:Installation ; mw:principal ?p . ?r mw:appliesTo ?p } AS ?mine)
       FILTER(BOUND(?t) || BOUND(?g) || ?every || ?al) }
     GROUP BY ?r ORDER BY ?r"""
@@ -42,6 +48,9 @@ def parse(trigger: str) -> dict:
     kind, pattern, when = m.groups()
     if when and kind != "tool":
         raise ValueError(f'"{trigger}": only a tool trigger takes " when <pattern>"')
+    if when or kind == "prompt":  # searched, not matched whole: a leading .* adds nothing but time over a long input
+        when = re.sub(r"^(?:\.\*\??)+", "", when) if when else when
+        pattern = re.sub(r"^(?:\.\*\??)+", "", pattern) if kind == "prompt" else pattern
     for p in (pattern, when):
         if p:
             try:
@@ -51,13 +60,30 @@ def parse(trigger: str) -> dict:
     return {"kind": kind, "pattern": pattern, **({"when": when} if when else {})}
 
 
+def gate_on(gate: str) -> bool:
+    if gate == "folder-guard":
+        return settings().get("folder_guard", True) is not False
+    return gate in GATES
+
+
+def readable(trigger: str) -> bool:
+    try:
+        parse(trigger)
+        return True
+    except ValueError:
+        return False
+
+
 def rows(o) -> list[dict]:
+    """The rules in the install's own graphs that say how they are delivered, with only the triggers Midway can read and
+    the gates that are switched on: a rule counts as delivered only by what will deliver it."""
     out = []
     for r in o.select(QUERY):
         rid = r["r"]
+        raw = [t for t in (r.get("triggers") or "").split("\u001f") if t]
         out.append({"id": rid, "label": r.get("label") or rid, "statement": r["statement"],
-                    "triggers": [t for t in (r.get("triggers") or "").split("\u001f") if t],
-                    "gates": [g for g in (r.get("gates") or "").split() if g],
+                    "raw_triggers": raw, "triggers": [t for t in raw if readable(t)],
+                    "gates": [g for g in (r.get("gates") or "").split() if gate_on(g)],
                     "standing": r.get("standing") == "true", "always": r.get("always") == "true",
                     "principals": r.get("principals") == "true"})
     return out
@@ -84,7 +110,7 @@ def compile(o) -> list[str]:
     for rule in rows(o):
         entry = {"id": rule["id"], "label": rule["label"], "statement": rule["statement"]}
         on = []
-        for t in rule["triggers"]:
+        for t in rule["raw_triggers"]:
             try:
                 on.append(parse(t))
             except ValueError as e:

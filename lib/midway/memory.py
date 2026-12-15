@@ -85,6 +85,9 @@ def update(thread_id: str, dropped: str | None = None, **fields: str | None) -> 
                                      "Work given up closes with --dropped \"<why>\".")
             if dropped:
                 changes["note"] = f"Dropped: {dropped}"
+                if thread.get("record"):  # no session is held for work that was given up
+                    from . import records
+                    records.unbind(thread["record"])
             if started_by_principal(thread):
                 thread["principal"] = True  # kept when a new note replaces the one the prompt hook wrote
             thread.update(changes, updated=now().isoformat(timespec="minutes"))
@@ -108,10 +111,12 @@ def started_by_principal(thread: dict) -> bool:
 
 
 def sweep(live: set[str]) -> list[str]:
-    """The app's own list of the sessions still there (not archived): every thread's session that is not in it was archived,
-    by home, by the principal or by the app, and is settled. Gives the sessions settled."""
-    gone = {t["session"] for t in threads() if str(t.get("session", "")).startswith("local_") and t.get("archive") != "done"
-            and t["session"] not in live}
+    """The app's own list of the sessions still there (not archived): every closed thread's session that is not in it was
+    archived, by home, by the principal or by the app, and is settled. Gives the sessions settled."""
+    if not live:
+        raise SystemExit("Give every session the app lists (--live <local_ id> ...): an empty list would settle them all.")
+    gone = {t["session"] for t in threads() if not is_open(t) and str(t.get("session", "")).startswith("local_")
+            and t.get("archive") != "done" and t["session"] not in live}
     return settle(gone) if gone else []
 
 
