@@ -305,7 +305,10 @@ def caught_up(o) -> list[str]:
     """Take out this install's links to what the main branch deleted since they were last checked, whichever command's
     pull brought that in, save it, and note how far they are checked. The things whose links went."""
     head = getattr(o, "org_head", "")  # the commit this store was loaded from: another process may have pulled since
-    cut = unlink(o, settings().get("org", {}).get("unlinked", ""), head)
+    since = settings().get("org", {}).get("unlinked", "")
+    if since and head and git("merge-base", "--is-ancestor", since, head, check=False).returncode != 0:
+        return []  # another process checked past this store already: a reversed diff would read additions as deletions
+    cut = unlink(o, since, head)
     if cut:
         o.save(f"Links to what the organisation deleted: {few(cut)}")
     if head:

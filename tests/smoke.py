@@ -516,6 +516,13 @@ class Midway(unittest.TestCase):
                           "org.git('commit', '--quiet', '-m', 'Delete id:lesson-x')  # another process pulls it in\n"
                           "first = org.caught_up(o)\nprint(json.dumps([first, org.caught_up(Ontology())]))")
         self.assertEqual(cut, [[], ["id:lesson-x"]])
+        # a process that loaded earlier never moves the bookmark back, where a reversed diff would read additions as deletions
+        self.add('id:lesson-y a mw:Lesson ; rdfs:label "y" ; mw:statement "The y way." ; mw:evidence "e" .')
+        marks = self.python("import json\nfrom midway import org, home\nfrom midway.ontology import Ontology\no = Ontology()\n"
+                            "org.git('rm', '--quiet', 'graphs/lessons/lesson-y.ttl')\norg.git('commit', '--quiet', '-m', 'Delete y')\n"
+                            "org.caught_up(Ontology())\nlater = home.settings()['org']['unlinked']\norg.caught_up(o)\n"
+                            "print(json.dumps([later, home.settings()['org']['unlinked']]))")
+        self.assertEqual(marks[0], marks[1])
 
     def test_a_sync_takes_out_links_to_what_was_deleted_however_its_file_changed(self):
         """Every file starts with the same prefixes, so git would pair a deleted file with any new one as a rename; a thing
