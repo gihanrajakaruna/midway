@@ -157,6 +157,8 @@ mw:knownFailing a owl:DatatypeProperty ; rdfs:domain mw:Journey ; rdfs:range xsd
     rdfs:comment "Why the journey already fails, where and since when, for reasons outside any change in flight; such a failure is reported but not counted against a change." .
 mw:checksRefusal a owl:DatatypeProperty ; rdfs:domain mw:JourneySuite ; rdfs:range xsd:boolean ; rdfs:label "checks refusal" ;
     rdfs:comment "The suite proves a refusal: the journeys named in MIDWAY_REFUSED pass only when the persona is refused." .
+mw:needsPersona a owl:ObjectProperty ; rdfs:range mw:Persona ; rdfs:label "needs persona" ;
+    rdfs:comment "A journey, or every journey of a suite, also signs in as this persona beside the one running it. For that run only, the runner gives the journeys command this persona's account on the same environment as <STEM>_USERNAME and <STEM>_PASSWORD, the stem being its label in capitals with each run of other characters as an underscore (Group A Head Office: GROUP_A_HEAD_OFFICE_USERNAME). A journey whose companion has no password, or no production approval on production, is skipped and says so." .
 
 # ---------- Access ----------
 
