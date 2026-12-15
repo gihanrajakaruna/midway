@@ -157,7 +157,8 @@ def run(job: str):
 def install() -> list[str]:
     """Schedule every job: launchd agents or systemd timers on this machine, or the routine prompts for the cloud. Jobs
     the install turned off (settings.json jobs.run "off", or jobs.off), or runs from a desktop task instead, are taken off
-    this machine's schedule; one whose agent or timer someone disabled here by hand is left alone, and said so."""
+    this machine's schedule, even where disabled by hand; any other whose agent or timer someone disabled here by hand is
+    left alone, and said so."""
     run = settings()["jobs"].get("run", "local")
     if run == "off":
         uninstall()
@@ -182,13 +183,10 @@ def install() -> list[str]:
             done.append(f"{name}: off on this install (settings.json jobs.off)")
         elif shared(name):
             done.append(f"{name}: refreshed by the maintainer's install, as shared knowledge")
-        elif by_task.get(name):  # the desktop app runs it: this machine's scheduler never runs it as well
-            tasks = ", ".join(by_task[name])
-            if name in held:
-                done.append(f"{name}: run by the desktop task {tasks}; {left}")
-            else:
-                uninstall([name])
-                done.append(f"{name}: run by the desktop task {tasks}, so not scheduled on this machine as well")
+        elif by_task.get(name):  # the desktop app runs it: this machine's scheduler never runs it as well, and an agent
+            # disabled by hand is taken off too, since `launchctl disable` leaves a loaded one loaded
+            uninstall([name])
+            done.append(f"{name}: run by the desktop task {', '.join(by_task[name])}, so not scheduled on this machine as well")
         elif not schedule:
             done.append(f"{name}: not scheduled, as Midway schedules jobs on macOS and Linux only. Run `midway jobs run {name}` yourself.")
         elif name in held:

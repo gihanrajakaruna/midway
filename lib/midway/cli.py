@@ -105,7 +105,8 @@ def delete(o, things: list[str], fresh: bool = False):
         sys.exit("Refused: a refresh job reads pages anyone can write, so it never deletes. It replaces its own graph "
                  "(`midway know add --replace`), which leaves out what its sources no longer say.")
     targets = {iri(t) for t in things}
-    quads = org.about(o, targets)
+    quads = org.about(o, targets)  # a rule of this install's own goes from this install alone
+    own = targets & set(org.clashes(o))  # the organisation's of the same id, which the fence hid, comes back into use
     if not fresh and org.remote() and any(q.graph_name in o.shared for q in quads):  # decide on the main branch as it is now
         return delete(org.current(), things, fresh=True)
     refused = org.undeletable(o, targets)
@@ -141,6 +142,8 @@ def delete(o, things: list[str], fresh: bool = False):
     if local:
         o.save(f"Delete {named}")
         print(f"Deleted {named} from the {', '.join(local)} graph{'s' * (len(local) > 1)}.")
+    if own:
+        print(f"The organisation's {', '.join(short(ox.NamedNode(t)) for t in sorted(own))}, of the same id, is in use here again.")
     if shared:
         print(f"The organisation's {', '.join(shared)} graph no longer has {told}." if not link else
               f"Deleted {told} from the organisation's {', '.join(shared)} graph, " + (
@@ -165,7 +168,7 @@ def claims(o) -> set:
 
 def overreach(o, job: str, before: set, written) -> bool:
     """Whether a job's write reaches past its own graph: a statement, scope or retirement for a rule another graph states (or
-    a thing another graph holds, to retire), written in so many words or worked out by the reasoner since; or a rule made
+    a thing another graph holds anything about, to retire), written in so many words or worked out by the reasoner since; or a rule made
     to apply to a person, an orchestrator or an install, whose sessions would take it as their own. A rule of the job's own
     graph is otherwise its own to change, even where another graph says more about it."""
     import pyoxigraph as ox
@@ -175,20 +178,23 @@ def overreach(o, job: str, before: set, written) -> bool:
     statement, retired, supersedes, applies = (ox.NamedNode(mw + p) for p in ("statement", "retired", "supersedes", "appliesTo"))
     people = {ox.NamedNode(mw + k) for k in ("Person", "Orchestrator", "Installation")}
 
-    def elsewhere(s, *ps) -> bool:  # another graph says what it is (or, for a rule, what it states)
+    def elsewhere(s, *ps) -> bool:  # another graph says this of it (with none named, anything at all)
         return isinstance(s, (ox.NamedNode, ox.BlankNode)) and any(
-            q.graph_name not in mine for p in ps for q in o.store.quads_for_pattern(s, p, None))
+            q.graph_name not in mine for p in ps or (None,) for q in o.store.quads_for_pattern(s, p, None))
 
     def claimed(s, p, v) -> bool:
-        if p == retired:
-            return elsewhere(s, kind, statement)
+        if p == retired:  # a thing another graph holds, even one it only describes
+            return elsewhere(s)
         if p == supersedes:
-            return elsewhere(v, kind, statement)
+            return elsewhere(v)
         if p == applies and isinstance(v, (ox.NamedNode, ox.BlankNode)) and any(
                 next(iter(o.store.quads_for_pattern(v, kind, k)), None) for k in people):
             return True
         return p.value.startswith(mw) and p.value[len(mw):] in CLAIMS and elsewhere(s, statement)
-    return any(claimed(s, p, v) for s, p, v in claims(o) - before) or any(claimed(t.subject, t.predicate, t.object) for t in written)
+    # a retirement the job's graph already held is written again at each run: refused once, never every run since
+    return any(claimed(s, p, v) for s, p, v in claims(o) - before) or any(
+        claimed(t.subject, t.predicate, t.object) for t in written
+        if t.predicate not in (retired, supersedes) or (t.subject, t.predicate, t.object) not in before)
 
 
 def know(args):
@@ -326,6 +332,14 @@ def know(args):
             if refused:
                 sys.exit(f"Refused: the {args.graph} graph is the business's, and these are personal or secret. Add a personal fact "
                          "to the principal graph (--graph principal), and keep a secret in the keychain:\n- " + "\n- ".join(refused))
+        if args.graph in org.PERSONAL_GRAPHS:  # the fence would hide the organisation's rule here, and a delete reach it
+            from .jobs import JOBS
+            rules = {t.subject for t in triples if t.predicate.value == NS["mw"] + "statement"}
+            pages = {graph(j) for j in JOBS}  # a page anyone can write never takes an id from the principal
+            for q in [*o.store, *o.fenced]:
+                if q.subject in rules and q.graph_name in o.shared - pages:
+                    sys.exit(f"Refused: the organisation's {q.graph_name.value[len(NS['g']):]} graph already has {short(q.subject)}, "
+                             "and a rule of this install's own under the same id would hide it here. Give yours another id.")
         live = o.store
         if args.propose:  # checked in a copy of the store, so the live one is as it was until the principal accepts
             o.store = ox.Store()
@@ -366,6 +380,13 @@ def know(args):
             sys.exit("Personal facts refer to the business's, so validate both together, or the business's alone.")
         ok, report = o.validate()
         print("Valid." if ok else report)
+        import pyoxigraph as ox
+        from . import org
+        from .ontology import short
+        for rule, graphs in sorted(org.clashes(o).items()):
+            print(f"\n{short(ox.NamedNode(rule))} is both one of this install's own rules and the organisation's "
+                  f"({', '.join(sorted(graphs))} graph), so the organisation's is hidden here. Add yours again under another id, "
+                  "then `midway know delete` this one: the organisation's stays.")
         unread = o.unread()
         if unread["lookalike"]:
             print("\nWritten under a namespace Midway does not read, so no query or session start sees them; write them again "
