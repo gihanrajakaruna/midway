@@ -6,7 +6,8 @@ only on a merge request it is a reviewer of, only on the head it reviewed, and n
 the code host is asked whose token it is, so a token that signs in as anyone else (the principal's own, say) is refused
 before anything is posted. It can approve, post one comment (its review's findings), or decline: close a merge request
 that is behind its target, with a comment saying why. A merge runs as the principal's own login, and only when the
-merge request is clean at that moment.
+merge request is clean at that moment. An approval is refused from a session that does a run record's work: one that
+bound itself to it or ran its gates (`records.authored`), whichever account it would approve as.
 """
 import json
 import os
@@ -75,6 +76,11 @@ def body_of(path: str) -> str:
 
 
 def approve(project: str, iid: str, account: str, sha: str):
+    from .records import authored
+    work = authored()  # the code host sees one login for everyone's work, so only the session tells author from reviewer
+    if work:
+        sys.exit(f"Not approved: this session does the work of run record {work}, so it is no independent reviewer, and "
+                 "neither is a subagent it starts. A fresh session with no part in a change reviews the head and approves it.")
     token = signed_in(account)
     (approve_github if provider() == "github" else approve_gitlab)(project, iid, account, sha, token)
 

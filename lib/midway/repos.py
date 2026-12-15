@@ -61,6 +61,17 @@ def find(o, name: str) -> tuple[dict, list[dict]]:
     return matched[0], [r for r in rows if r is not matched[0]]
 
 
+def folders() -> list[str]:
+    """Every repository folder this machine has: each recorded checkout that exists, for the principal to trust in the app
+    at once rather than one refusal at a time."""
+    from .ontology import Ontology
+    out = []
+    for r in Ontology().select(ALL):
+        if r.get("checkout") and (folder(r["checkout"]) / ".git").exists():
+            out.append(f"{folder(r['checkout'])}  ({r['name']})")
+    return sorted(set(out))
+
+
 def where(name: str, to: str | None = None) -> Path:
     """A repository's folder: its recorded checkout, else a clone of it found anywhere in the workspace by its remote.
     When this machine has neither, it is cloned first: to `to`, to the recorded checkout, or to the default folder.

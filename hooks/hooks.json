@@ -1,5 +1,5 @@
 {
-  "description": "Midway: every session starts with the orchestrator's guide, the ontology's summary and its open threads; a compaction is told what a hand-over keeps, and is followed by the sessions working on open threads; a plugin command the principal types opens a thread in its memory; in the orchestrator's home session each prompt carries the reminder to answer first, a turn that makes many calls outside home's own tools is told so and never refused, and an archived session is settled on its thread; an order sent to a session is put beside its next tool result, as a signal to stop and take the sender's message; an observability or time-series read wider than the install allows is refused; a session started at the workspace root, or in a repository's shared checkout, is told so at its start, and switching a shared checkout off its default branch is refused.",
+  "description": "Midway: every session starts with the orchestrator's guide, the ontology's summary and its open threads; a compaction is told what a hand-over keeps, and is followed by the sessions working on open threads; a plugin command the principal types opens a thread in its memory; the principal's rules are put beside what a session does when they apply (a standing rule with every prompt, a triggered one beside the matching call, prompt or failure), a refusal by auto mode is kept for the next check-in, and a session bound to a run record cannot end its turn while its contract is red; an observability or time-series read wider than the install allows is refused; a session started at the workspace root, or in a repository's shared checkout, is told so at its start, and switching a shared checkout off its default branch is refused.",
   "hooks": {
     "SessionStart": [
       {
@@ -29,6 +29,11 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/midway\" prompt-hook",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/rule-hook\"",
+            "timeout": 5
           }
         ]
       }
@@ -55,33 +60,11 @@
         ]
       },
       {
-        "matcher": "^(Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob|LS|WebFetch|WebSearch|Agent|Task|mcp__.*)$",
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/midway\" home-guard",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/rule-hook\"",
             "timeout": 5
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "mcp__.*__archive_session$",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/midway\" home-guard",
-            "timeout": 5
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/order-hook\"",
-            "timeout": 15
           }
         ]
       }
@@ -93,6 +76,39 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/midway\" compact-hook before || true",
             "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/rule-hook\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/rule-hook\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/rule-hook\"",
+            "timeout": 5
           }
         ]
       }

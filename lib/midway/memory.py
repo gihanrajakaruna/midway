@@ -55,23 +55,40 @@ def log(text: str, thread: str | None = None) -> str:
     return line.strip()
 
 
-def open_thread(title: str, session: str | None = None, note: str | None = None, principal: bool = False) -> dict:
-    """A new thread. `principal`: it follows a conversation the principal started themselves, which is never archived for them."""
+def open_thread(title: str, session: str | None = None, note: str | None = None, principal: bool = False,
+                record: str | None = None) -> dict:
+    """A new thread. `principal`: it follows a conversation the principal started themselves, which is never archived for them.
+    `record`: the run record of its work, whose gates its close waits on."""
     items = threads()
     number = max((int(t["id"].split("-")[1]) for t in items), default=0) + 1
     when = now().isoformat(timespec="minutes")
     thread = {"id": f"t-{number:03d}", "title": title, "state": "open",
-              **{k: v for k, v in (("session", session), ("note", note), ("principal", principal)) if v}, "opened": when, "updated": when}
+              **{k: v for k, v in (("session", session), ("note", note), ("principal", principal), ("record", record)) if v},
+              "opened": when, "updated": when}
     _save(items + [thread])
     log(f"Opened: {title}{f' ({session})' if session else ''}", thread["id"])
     return thread
 
 
-def update(thread_id: str, **fields: str | None) -> dict:
+def update(thread_id: str, dropped: str | None = None, **fields: str | None) -> dict:
+    """Change a thread. Closing one whose run record's gates are not met (a red contract, a verifier needed and not passed)
+    is refused, unless `dropped` says why the work was given up, which is logged."""
     items = threads()
     for thread in items:
         if thread["id"] == thread_id:
             changes = {k: v for k, v in fields.items() if v}
+            record = changes.get("record") or thread.get("record")  # a record named in the same update counts
+            if changes.get("state") == CLOSED and record and not dropped:
+                from . import records
+                problem = records.close_problem(record)
+                if problem:
+                    raise SystemExit(f"Not closed: {problem}. `midway record status {record}` says what is missing. "
+                                     "Work given up closes with --dropped \"<why>\".")
+            if dropped:
+                changes["note"] = f"Dropped: {dropped}"
+                if record:  # no session is held for work that was given up
+                    from . import records
+                    records.unbind(record)
             if started_by_principal(thread):
                 thread["principal"] = True  # kept when a new note replaces the one the prompt hook wrote
             thread.update(changes, updated=now().isoformat(timespec="minutes"))
@@ -92,6 +109,77 @@ def update(thread_id: str, **fields: str | None) -> dict:
 def started_by_principal(thread: dict) -> bool:
     """A thread that follows a conversation the principal started themselves (the prompt hook opened it)."""
     return bool(thread.get("principal")) or str(thread.get("note") or "").startswith(TYPED)
+
+
+def sweep(live: set[str]) -> list[str]:
+    """The app's own list of the sessions still there (not archived): every closed thread's session that is not in it was
+    archived, by home, by the principal or by the app, and is settled. Gives the sessions settled."""
+    if not live:
+        raise SystemExit("Give every session the app lists (--live <local_ id> ...): an empty list would settle them all.")
+    gone = {t["session"] for t in threads() if not is_open(t) and str(t.get("session", "")).startswith("local_")
+            and t.get("archive") != "done" and t["session"] not in live}
+    return settle(gone) if gone else []
+
+
+def decide(what: str, source: str, reason: str | None = None, words: str | None = None, record: str | None = None,
+           thread: str | None = None) -> str:
+    """One decision, with where it came from: a rule the ontology holds (rule:<id>), the orchestrator's own judgement within
+    the goal (goal, with its reason), or the principal's (principal, with their words). Logged, and added to the run record."""
+    if source.startswith("rule:"):
+        rule = source[5:].strip()
+        rule = rule if ":" in rule or not rule else f"id:{rule}"  # a bare id names the rule as id:<it> does
+        from .ontology import Ontology, expand
+        iri = expand(rule) if rule else ""
+        if not re.fullmatch(r"[a-z][a-z0-9+.-]*:[^\s<>\"{}|^`\\]+", iri) or not Ontology(scope=None).query(
+                f"ASK {{ <{iri}> mw:statement ?s }}"):
+            raise SystemExit(f"No rule {rule or '(none given)'} in the ontology: a decision cites a rule that exists "
+                             "(`midway know run rules-for text=<topic>`), or is the orchestrator's own (--source goal --reason).")
+        said = f"under {rule}" + (f": {reason}" if reason else "")
+    elif source == "goal":
+        if not reason:
+            raise SystemExit("The orchestrator's own decision says why, with --reason: within the goal, and reversible.")
+        said = f"own decision, within the goal: {reason}"
+    elif source == "principal":
+        if not words:
+            raise SystemExit("The principal's decision is given in their words, with --words.")
+        said = f'the principal\'s, in their words: "{words}"'
+    else:
+        raise SystemExit("--source is rule:<id>, goal or principal.")
+    line = log(f"Decided: {what} ({said})", thread)
+    if record:
+        from . import records
+        records.add(record, "decide", f"{what} ({said})", mark="decision")
+    return line
+
+
+def decisions(hours: float = 24) -> list[str]:
+    return [line for line in recent(hours) if " Decided: " in line]
+
+
+def status() -> str:
+    """Every open thread, in two lists: what is being worked on now, and what waits on the principal or is parked; each with
+    its run record's gates where it has one."""
+    from . import records
+    working, waiting = [], []
+    for t in threads():
+        if not is_open(t):
+            continue
+        line = f"{t['title']}: {t.get('note') or t['state']}"
+        if t.get("record"):
+            try:
+                data = records.state(t["record"])
+                gates = [f"contract {records.contract_state(data)}"]
+                if records.verifier_needed(data):
+                    gates.append("verifier passed" if records.verified(data) else "verifier not passed yet")
+                line += f" [{', '.join(gates)}]"
+            except SystemExit:
+                pass
+        if t.get("session"):
+            line += f" ({t['session']})"
+        (waiting if t.get("state") in ("waiting", "parked", "blocked") else working).append(line)
+    out = ["Being worked on now"] + ([f"{i}. {line}" for i, line in enumerate(working, 1)] or ["None."])
+    out += ["", "Waiting on you or parked"] + ([f"{i}. {line}" for i, line in enumerate(waiting, 1)] or ["None."])
+    return "\n".join(out)
 
 
 def due() -> list[dict]:

@@ -236,10 +236,17 @@ class Ontology:
             ox.serialize(quads, output=str(DATA), format=ox.RdfFormat.TRIG, prefixes={k: v for k, v in NS.items() if k != "g"})
             if not (HOME / ".git").exists():
                 subprocess.run(["git", "init", "-q"], cwd=HOME)
-                (HOME / ".gitignore").write_text(".lock\ncache/\nwork/\norg/\nbin/\norders/\n")
+                (HOME / ".gitignore").write_text(".lock\ncache/\nwork/\norg/\nbin/\n")
             subprocess.run(["git", "add", "-A"], cwd=HOME)
             subprocess.run(["git", "commit", "-qm", message], cwd=HOME, capture_output=True)
+        personal = self.changed is None or bool(self.changed & {graph("principal"), graph("install")})
         self.changed = set()
+        if personal:  # the rule hook reads the principal's rules from a cache: bring it up to date with every write
+            try:
+                from . import rules
+                rules.compile(self)
+            except Exception:  # noqa: BLE001 - the write is saved; session start compiles again
+                pass
 
     # ----- checking -----
 
