@@ -726,6 +726,10 @@ class Midway(unittest.TestCase):
         self.assertIn("never shares", self.midway("know", "share", ok=False))
         self.add('id:page-x mw:retired true .', graph="wiki")  # its own graph's fact
         del self.env["MIDWAY_JOB"]
+        self.add('id:page-x rdfs:comment "Described elsewhere too." .', graph="interview")
+        self.env["MIDWAY_JOB"] = "wiki"
+        self.add('id:page-x mw:retired true .', graph="wiki")  # held already, so written again at the next run
+        del self.env["MIDWAY_JOB"]
         self.assertIn("My way.", self.midway("know", "run", "rules-for", "text=way"))
         self.shared()
         self.env["MIDWAY_JOB"] = "wiki"

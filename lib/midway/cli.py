@@ -188,7 +188,10 @@ def overreach(o, job: str, before: set, written) -> bool:
                 next(iter(o.store.quads_for_pattern(v, kind, k)), None) for k in people):
             return True
         return p.value.startswith(mw) and p.value[len(mw):] in CLAIMS and elsewhere(s, statement)
-    return any(claimed(s, p, v) for s, p, v in claims(o) - before) or any(claimed(t.subject, t.predicate, t.object) for t in written)
+    # a retirement the job's graph already held is written again at each run: refused once, never every run since
+    return any(claimed(s, p, v) for s, p, v in claims(o) - before) or any(
+        claimed(t.subject, t.predicate, t.object) for t in written
+        if t.predicate not in (retired, supersedes) or (t.subject, t.predicate, t.object) not in before)
 
 
 def know(args):
