@@ -505,6 +505,25 @@ class Midway(unittest.TestCase):
         self.assertEqual(self.midway("know", "sparql", "ASK { id:note-mine mw:appliesTo id:lesson-stays }").strip(), "False")
         self.assertIn("valid", self.midway("org", "check"))
 
+    def test_a_pull_after_the_store_was_loaded_never_skips_a_deletions_links(self):
+        """The bookmark is the commit the store was loaded from: another process's pull in between leaves the deletion it
+        brought for the next check, not marked as checked."""
+        self.shared("x")
+        self.add('id:note-mine rdfs:label "Mine" ; mw:appliesTo id:lesson-x .', graph="install")
+        self.midway("org", "sync")
+        cut = self.python("import json\nfrom midway import org\nfrom midway.ontology import Ontology\no = Ontology()\n"
+                          "org.git('rm', '--quiet', 'graphs/lessons/lesson-x.ttl')\n"
+                          "org.git('commit', '--quiet', '-m', 'Delete id:lesson-x')  # another process pulls it in\n"
+                          "first = org.caught_up(o)\nprint(json.dumps([first, org.caught_up(Ontology())]))")
+        self.assertEqual(cut, [[], ["id:lesson-x"]])
+        # a process that loaded earlier never moves the bookmark back, where a reversed diff would read additions as deletions
+        self.add('id:lesson-y a mw:Lesson ; rdfs:label "y" ; mw:statement "The y way." ; mw:evidence "e" .')
+        marks = self.python("import json\nfrom midway import org, home\nfrom midway.ontology import Ontology\no = Ontology()\n"
+                            "org.git('rm', '--quiet', 'graphs/lessons/lesson-y.ttl')\norg.git('commit', '--quiet', '-m', 'Delete y')\n"
+                            "org.caught_up(Ontology())\nlater = home.settings()['org']['unlinked']\norg.caught_up(o)\n"
+                            "print(json.dumps([later, home.settings()['org']['unlinked']]))")
+        self.assertEqual(marks[0], marks[1])
+
     def test_a_sync_takes_out_a_link_made_through_a_sub_property_of_a_checked_one(self):
         """mw:leads is a sub-property of mw:memberOf, which the shapes check: the reasoner works the one out from the other,
         so a link by mw:leads to a team main deleted would leave every later write refused."""
@@ -1062,6 +1081,21 @@ class Midway(unittest.TestCase):
         self.assertNotEqual(head(), before)
         self.assertIn("Ben Ito", (org / "graphs" / "people.ttl").read_text())
         self.assertEqual(people(), {"Ana Lee", "Ben Ito"})
+        self.assertFalse(proposal.exists())
+
+    def test_a_proposed_addition_waits_for_accept_and_a_refused_one_leaves_the_store_as_it_was(self):
+        """--propose without --replace checks the facts in a copy of the store: the live one, and the earlier proposal, stay
+        as they were until accept, and one the shapes refuse is never held."""
+        self.add(INSTALL, graph="install")
+        proposal = Path(self.env["MIDWAY_HOME"]) / "proposed" / "lessons.ttl"
+        rule = 'id:lesson-p a mw:Lesson ; rdfs:label "P" ; mw:statement "The proposed way." ; mw:evidence "e" .'
+        self.assertIn("Proposed in", self.midway("know", "add", "--graph", "lessons", "--propose", stdin=rule))
+        self.assertNotIn("The proposed way.", self.midway("know", "find", "way"), "not live until accepted")
+        self.assertIn("do not fit the shapes", self.midway("know", "add", "--graph", "lessons", "--propose",
+                                                           stdin='id:lesson-q mw:appliesTo id:nothing-known .', ok=False))
+        self.assertEqual(proposal.read_text(), rule, "the earlier proposal stays as it was")
+        self.midway("know", "accept", "--graph", "lessons")
+        self.assertIn("The proposed way.", self.midway("know", "find", "way"))
         self.assertFalse(proposal.exists())
 
     # ----- operations: any store or system, named by the ontology -----

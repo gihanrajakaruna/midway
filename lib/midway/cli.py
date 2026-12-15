@@ -300,13 +300,15 @@ def know(args):
             # checked in a copy of the store, the new graph in place of the old: a proposal waits for the principal, and a
             # replacement goes live through the shared repository, so neither changes this process's live store
             live, o.store = o.store, ox.Store()
-            o.store.extend(q for q in live if q.graph_name != graph(args.graph))
-            o.store.load(input=TURTLE_PREFIXES + text, format=ox.RdfFormat.TURTLE, to_graph=graph(args.graph))
-            o.reason()
-            if job and overreach(o, job, said, triples):
-                sys.exit(OVERREACH)
-            ok, report = o.validate()
-            o.store = live
+            try:  # the live store comes back however this ends
+                o.store.extend(q for q in live if q.graph_name != graph(args.graph))
+                o.store.load(input=TURTLE_PREFIXES + text, format=ox.RdfFormat.TURTLE, to_graph=graph(args.graph))
+                o.reason()
+                if job and overreach(o, job, said, triples):
+                    sys.exit(OVERREACH)
+                ok, report = o.validate()
+            finally:
+                o.store = live
             if not ok:
                 sys.exit("Refused, the facts do not fit the shapes:\n" + report)
             if args.propose:  # checked as accept checks it, and held for the principal: nothing reaches the shared repository yet
@@ -341,15 +343,17 @@ def know(args):
                 if q.subject in rules and q.graph_name in o.shared - pages:
                     sys.exit(f"Refused: the organisation's {q.graph_name.value[len(NS['g']):]} graph already has {short(q.subject)}, "
                              "and a rule of this install's own under the same id would hide it here. Give yours another id.")
+        live = o.store
         if args.propose:  # checked in a copy of the store, so the live one is as it was until the principal accepts
-            live, o.store = o.store, ox.Store()
+            o.store = ox.Store()
             o.store.extend(live)
-        written = o.add(text, args.graph, replace=args.replace)
-        if job and overreach(o, job, said, triples):
-            sys.exit(OVERREACH)
-        ok, report = o.validate()
-        if args.propose:
-            o.store = live
+        try:
+            written = o.add(text, args.graph, replace=args.replace)
+            if job and overreach(o, job, said, triples):
+                sys.exit(OVERREACH)
+            ok, report = o.validate()
+        finally:
+            o.store = live  # the copy goes, however this ends
         if not ok:
             sys.exit("Refused, the facts do not fit the shapes:\n" + report)
         if args.propose:  # held outside the live ontology until the principal confirms it
