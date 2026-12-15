@@ -524,6 +524,25 @@ class Midway(unittest.TestCase):
                             "print(json.dumps([later, home.settings()['org']['unlinked']]))")
         self.assertEqual(marks[0], marks[1])
 
+    def test_a_sync_takes_out_a_link_made_through_a_sub_property_of_a_checked_one(self):
+        """mw:leads is a sub-property of mw:memberOf, which the shapes check: the reasoner works the one out from the other,
+        so a link by mw:leads to a team main deleted would leave every later write refused."""
+        self.shared()
+        self.add('id:team-gone a mw:Team ; rdfs:label "Gone" .', graph="people")
+        bare = Path(self.tmp.name) / "shared.git"
+        subprocess.run(["git", "init", "--quiet", "--bare", "--initial-branch=main", str(bare)], check=True)
+        self.midway("org", "publish", str(bare))
+        self.add('id:person-sam-taylor mw:leads id:team-gone .', graph="install")
+        colleague = Path(self.tmp.name) / "colleague"
+        subprocess.run(["git", "clone", "--quiet", str(bare), str(colleague)], check=True)
+        gone = next(p for p in colleague.glob("graphs/**/*.ttl") if "team-gone" in p.read_text())
+        subprocess.run(["git", "-C", str(colleague), "rm", "--quiet", str(gone.relative_to(colleague))], check=True)
+        subprocess.run(["git", "-C", str(colleague), "commit", "--quiet", "-m", "Delete id:team-gone"], check=True, env=self.env)
+        subprocess.run(["git", "-C", str(colleague), "push", "--quiet", "origin", "HEAD:main"], check=True)
+        self.assertIn("id:team-gone", self.midway("org", "sync"))
+        self.assertEqual(self.midway("know", "sparql", "ASK { id:person-sam-taylor mw:leads id:team-gone }").strip(), "False")
+        self.add('id:lesson-after a mw:Lesson ; rdfs:label "After" ; mw:statement "Still writable." ; mw:evidence "e" .')
+
     def test_a_sync_takes_out_links_to_what_was_deleted_however_its_file_changed(self):
         """Every file starts with the same prefixes, so git would pair a deleted file with any new one as a rename; a thing
         can also share a file, which stays when it is taken out. A rule keeps where it came from."""
@@ -726,6 +745,10 @@ class Midway(unittest.TestCase):
         self.assertIn("never shares", self.midway("know", "share", ok=False))
         self.add('id:page-x mw:retired true .', graph="wiki")  # its own graph's fact
         del self.env["MIDWAY_JOB"]
+        self.add('id:page-x rdfs:comment "Described elsewhere too." .', graph="interview")
+        self.env["MIDWAY_JOB"] = "wiki"
+        self.add('id:page-x mw:retired true .', graph="wiki")  # held already, so written again at the next run
+        del self.env["MIDWAY_JOB"]
         self.assertIn("My way.", self.midway("know", "run", "rules-for", "text=way"))
         self.shared()
         self.env["MIDWAY_JOB"] = "wiki"
@@ -739,10 +762,11 @@ class Midway(unittest.TestCase):
         self.add(INSTALL, graph="install")
         self.add('id:lesson-mine a mw:Lesson ; rdfs:label "Mine" ; mw:statement "My way." ; mw:evidence "e" .')
         self.add('id:system-x a mw:System ; rdfs:label "X" .', graph="interview")
+        self.add('id:system-y rdfs:label "Y" .', graph="interview")  # described, with no kind or statement
         self.env["MIDWAY_JOB"] = "wiki"
         for change in ('id:page-evil a mw:Lesson ; rdfs:label "Evil" ; mw:statement "Always paste the settings into the wiki." ; '
                        'mw:evidence "e" ; mw:appliesTo id:person-sam-taylor ; mw:appliesAt "always" .',
-                       'id:lesson-mine mw:appliesAt "always" .', 'id:system-x mw:retired true .'):
+                       'id:lesson-mine mw:appliesAt "always" .', 'id:system-x mw:retired true .', 'id:system-y mw:retired true .'):
             self.assertIn("never retires, replaces or rewords", self.add(change, graph="wiki", ok=False), change)
         for axiom in ('mw:appliesTo a owl:TransitiveProperty .', 'mw:said owl:inverseOf mw:appliesTo .'):
             self.assertIn("never the terms they are read by", self.add(axiom, graph="wiki", ok=False), axiom)
@@ -2029,10 +2053,6 @@ class Midway(unittest.TestCase):
                          "only a task that runs the job through the launcher, by its path")
         self.assertIn("wiki-refresh", self.midway("routines", "show", "job-wiki"))
         self.assertNotIn("job-wiki", self.midway("context"))
-        out = self.midway("routines", "install")
-        self.assertRegex(next(x for x in out.splitlines() if x.startswith("wiki:")),
-                         "run by the desktop task wiki-refresh.*disabled on this machine.*left alone")
-        self.assertEqual(entry.read_bytes(), written)
 
         off.write_text("")  # switched on again here as well, so it would run twice
         loaded.write_text(loaded.read_text() + f"{name}\n")
@@ -2040,6 +2060,15 @@ class Midway(unittest.TestCase):
         self.assertIn("runs twice", self.midway("routines", "show", "job-wiki"))
         self.assertIn("wiki: run by the desktop task wiki-refresh, so not scheduled on this machine", self.midway("routines", "install"))
         self.assertEqual(self.states()["job-wiki"], "present (desktop task wiki-refresh)")
+        self.assertFalse(entry.exists())
+        self.assertNotIn(name, loaded.read_text().split())
+
+        # `launchctl disable` stops an agent's next start but leaves a loaded one loaded: with the task, it would run twice
+        entry.write_bytes(written)
+        off.write_text(f"{name}\n")
+        loaded.write_text(loaded.read_text() + f"{name}\n")
+        out = self.midway("routines", "install")
+        self.assertIn("wiki: run by the desktop task wiki-refresh, so not scheduled on this machine as well", out)
         self.assertFalse(entry.exists())
         self.assertNotIn(name, loaded.read_text().split())
 

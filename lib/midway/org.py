@@ -335,6 +335,12 @@ def unlink(o, since: str, until: str = "HEAD") -> list[str]:
     shapes.load(path=str(SHAPES), format=ox.RdfFormat.TURTLE)
     checked = {q.object for q in shapes.quads_for_pattern(ox.NamedNode(NS["mw"] + "LinkShape"),
                                                           ox.NamedNode("http://www.w3.org/ns/shacl#targetSubjectsOf"), None)}
+    sub = ox.NamedNode(NS["rdfs"] + "subPropertyOf")
+    while True:  # and their sub-properties (mw:leads of mw:memberOf): the reasoner works the checked link out from one
+        more = {q.subject for q in o.store.quads_for_pattern(None, sub, None) if q.object in checked} - checked
+        if not more:
+            break
+        checked |= more
     # a thing gone has nothing said about it, only links; only those the shapes refuse go, so a rule keeps where it came from
     links = [q for q in about(o, gone) if q.graph_name not in o.shared and q.predicate in checked]
     for q in links:
