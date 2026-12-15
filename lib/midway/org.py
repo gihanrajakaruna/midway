@@ -446,27 +446,43 @@ def replace(name: str, text: str) -> str:
     return f"Replaced the shared {name} graph on the main branch: {url}"
 
 
-def rewrite(edit, message: str) -> bool:
-    """A maintainer changes the facts in the business's files, each file's triples at a time; whether any changed."""
+def rewrite(edit, message: str, review: bool = False) -> str:
+    """Change the facts in the business's files, each file's triples at a time. A maintainer's install commits the change
+    to the main branch; with review, any other install proposes it as a merge request, as a share does. The commit's or
+    the merge request's link (or the branch pushed, when the code host gives none); empty when the main branch already
+    has the change, and then this checkout is brought up to date."""
     import pyoxigraph as ox
-    if not maintainer():
+    if not maintainer() and not review:
         raise SystemExit("Only a maintainer's install changes a fact in the organisation's knowledge.")
+    if not maintainer() and not remote():
+        raise SystemExit("This install does not maintain the organisation's knowledge and its checkout has no remote, so "
+                         "the change cannot be proposed.")
+    url = ""
     with worktree("rewrite") as (work, start):
         for path in sorted((work / "graphs").rglob("*.ttl")):
             had = [ox.Triple(q.subject, q.predicate, q.object) for q in ox.parse(path.read_text(), format=ox.RdfFormat.TURTLE)]
             new = edit(had)
             if new != had:
                 path.write_bytes(turtle(set(new))) if new else path.unlink()
-        if not git("status", "--porcelain", cwd=work).stdout.strip():
-            return False
-        git("add", "-A", cwd=work)
-        git("commit", "--quiet", "-m", message, cwd=work)
-        publish(work, start.split("/", 1)[-1])
+        if git("status", "--porcelain", cwd=work).stdout.strip():
+            git("add", "-A", cwd=work)
+            git("commit", "--quiet", "-m", message, cwd=work)
+            target = start.split("/", 1)[-1]
+            if maintainer():
+                url = publish(work, target)
+            else:
+                branch = f"knowledge/{slug(getpass.getuser(), 20)}/{datetime.now():%Y%m%d-%H%M%S}-{slug(message, 40)}"
+                body = f"Proposed with Midway by {getpass.getuser()}."
+                url = push(work, branch, target, message, body) or f"pushed {branch}; open a merge request for it"
+                record = json.loads(PROPOSALS.read_text()) if PROPOSALS.exists() else []
+                record.append({"at": now(), "title": message, "branch": branch, "url": url, "graphs": [], "things": []})
+                PROPOSALS.write_text(json.dumps(record, indent=2) + "\n")
+                return url
     pull()
-    return True
+    return url
 
 
-def rename(iri: str, name: str) -> bool:
+def rename(iri: str, name: str) -> str:
     """Give a thing in the business's knowledge a new name. Its id stays, so everything said about it does."""
     import pyoxigraph as ox
     from .ontology import NS
@@ -475,7 +491,7 @@ def rename(iri: str, name: str) -> bool:
                                 for t in had], f"Rename to {name}")
 
 
-def retract(triples, message: str) -> bool:
+def retract(triples, message: str) -> str:
     """Take facts that are no longer true out of the business's knowledge; git keeps the history."""
     gone = set(triples)
     return rewrite(lambda had: [t for t in had if t not in gone], message)
@@ -493,9 +509,9 @@ def without(triples, iris: set[str]) -> list:
     return [t for t in triples if t.subject not in gone and t.object not in gone]
 
 
-def forget(iris: set[str], message: str) -> bool:
+def forget(iris: set[str], message: str, review: bool = False) -> str:
     """Take things out of the business's knowledge altogether; git keeps the history."""
-    return rewrite(lambda had: without(had, iris), message)
+    return rewrite(lambda had: without(had, iris), message, review)
 
 
 def push(work: Path, branch: str, target: str, title: str, body: str) -> str:

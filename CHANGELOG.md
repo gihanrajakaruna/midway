@@ -2,6 +2,13 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## 0.7.1
+
+- The ontology keeps only what is current, and git keeps the history. `midway know delete id:<thing>` deletes a thing, everything said about it, the nameless parts only it had and every link to it, from every graph that holds it. A thing in the organisation's shared knowledge goes as the setup page's delete takes it: a commit on the main branch on a maintainer's install, and now a merge request on any other. It refuses what the install stands on (its principal, orchestrator and organisation), a term of Midway's schema, a thing in a merge request still in review, and a fact in a refresh job's graph, which would come back at the job's next run; a refresh job never deletes. A colleague's install whose checkout has no remote is refused before anything changes.
+- `midway know retire` is the old name for delete: nothing is kept retired, and `--by` only checks that the replacement is there. `mw:retired` stays in the schema, and every query still leaves out a thing marked so.
+- `midway know reword` changes a rule in the organisation's shared knowledge in place, the same way (a commit on a maintainer's install, a merge request on any other), instead of asking for a new rule and a retirement. A new statement that looks like a secret is refused, as is a reword in a refresh job's graph, and a refresh job never rewords a shared rule.
+- The knowledge skill's Correct or retire section is now Correct or delete: reword in place, or add the new rule and delete the old one.
+
 ## 0.7.0
 
 - A retired binding is never used: `midway mcp-run`, `midway connect`, the programs `discover` looks for and the review account's token (`midway approve`) leave out a binding marked `mw:retired`, or one only retired tools reach. Before, correcting a local connector by adding a new binding and retiring the old one ran it with both bindings' environment merged.

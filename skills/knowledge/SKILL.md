@@ -1,6 +1,6 @@
 ---
 name: knowledge
-description: Query the organisation's ontology before acting, and add, correct or retire a fact in it; use whenever work needs a fact about the organisation, a fact is missing or wrong, or a lesson is worth keeping.
+description: Query the organisation's ontology before acting, and add, correct or delete a fact in it; use whenever work needs a fact about the organisation, a fact is missing or wrong, or a lesson is worth keeping.
 ---
 
 # Knowledge
@@ -46,7 +46,7 @@ midway know add --graph lessons fact.ttl
 - A rule the principal wants in every session gets `mw:appliesAt "always"`: session start prints it in full. Every other rule is read when work reaches its topic.
 - Provenance on every rule: `mw:evidence` (in words, where and when it was observed or said) or `prov:wasDerivedFrom` (a link to the page or record it came from, never text). `know add` dates a new rule with `dcterms:created`.
 - A rule of the principal's that lets sessions do something Claude Code asks about or auto mode refuses (archive a finished session, say) names the permission it needs: `mw:permits "<the permission rule the refusal names>"`, one per entry, in the principal graph and only on the principal's word. `midway permissions` then shows what the settings lack, and the principal adds it with `midway permissions --apply` in a terminal of their own: give them the command and what it adds, and never run `--apply` or edit their settings yourself.
-- The shapes check every write and a refusal names the fact that does not fit: fix it and add again. `midway know validate` checks the whole ontology, and names any fact written under another namespace or with a term the schema does not define, since no query reads those: write it again under a new id with `mw:` and `id:`, then delete the old entry on the setup page's Knowledge step (`midway setup`), which deletes a whole entry.
+- The shapes check every write and a refusal names the fact that does not fit: fix it and add again. `midway know validate` checks the whole ontology, and names any fact written under another namespace or with a term the schema does not define, since no query reads those: write it again under a new id with `mw:` and `id:`, then `midway know delete` the old entry.
 
 ```turtle
 id:lesson-test-sign-in-expires a mw:Lesson ;
@@ -65,10 +65,11 @@ The business's knowledge is a git repository of its own. The organisation's firs
 - `midway org sync` brings in what was merged; it also runs at session start, at most hourly. Held facts that are now shared drop away.
 - Only a maintainer's install replaces a shared graph, and the refresh jobs for shared graphs run there alone. On a maintainer's install a share goes straight to the main branch, with no merge request.
 
-## Correct or retire
-- Retire: `midway know retire id:<thing>`. It finds the thing's graph itself; the thing stays in the history and drops out of queries.
-- Correct: add the new fact, then `midway know retire id:<old> --by id:<new>`, which records that the new one supersedes the old.
-- Reword a rule held on this install: `midway know reword id:<rule> "<new statement>"` (or the statement on stdin). It keeps the rule's id, date and links, and saves only if the shapes still pass. A shared rule is corrected by a new one and `retire --by`.
+## Correct or delete
+The ontology holds only what is true now. A correction replaces the old entry, and the old one is deleted, never kept retired: git keeps the history, the ontology keeps none.
+- Reword: `midway know reword id:<rule> "<new statement>"` (or the statement on stdin) changes the rule in place. It keeps the rule's id, date and links, and saves only if the shapes still pass. A rule in the organisation's shared knowledge changes there too: on the main branch on a maintainer's install, by a merge request on any other.
+- Replace: when more than the wording is wrong, add the new rule, then `midway know delete id:<old>`.
+- Delete: `midway know delete id:<thing>` takes it out of every graph that holds it, with everything said about it and every link to it; shared knowledge goes the same way as a reword. It refuses what this install stands on (the principal, the orchestrator, the organisation), a thing in a merge request still in review, and a refresh job's fact, which is fixed at its source.
 - `midway know run gaps` lists what is missing: repositories with no system, tools with no way to reach them, capabilities with no tool, and kinds of thing not recorded at all. Fill a gap when work needs it, not all at once.
 - A wrong fact in a job's graph is fixed at its source (the page, the code, the directory), then by the job's next run (refresh skill).
 
@@ -79,4 +80,4 @@ Add a fact only when all four hold:
 3. Changes what is done: it changes what you or an agent does.
 4. Not tied to one piece of work: current state, such as a flag's value today or an open review, goes in the report or the ticket.
 
-Tell the principal in one line when you add or retire a fact.
+Tell the principal in one line when you add, reword or delete a fact.
