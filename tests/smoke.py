@@ -1065,6 +1065,21 @@ class Midway(unittest.TestCase):
         self.assertEqual(people(), {"Ana Lee", "Ben Ito"})
         self.assertFalse(proposal.exists())
 
+    def test_a_proposed_addition_waits_for_accept_and_a_refused_one_leaves_the_store_as_it_was(self):
+        """--propose without --replace checks the facts in a copy of the store: the live one, and the earlier proposal, stay
+        as they were until accept, and one the shapes refuse is never held."""
+        self.add(INSTALL, graph="install")
+        proposal = Path(self.env["MIDWAY_HOME"]) / "proposed" / "lessons.ttl"
+        rule = 'id:lesson-p a mw:Lesson ; rdfs:label "P" ; mw:statement "The proposed way." ; mw:evidence "e" .'
+        self.assertIn("Proposed in", self.midway("know", "add", "--graph", "lessons", "--propose", stdin=rule))
+        self.assertNotIn("The proposed way.", self.midway("know", "find", "way"), "not live until accepted")
+        self.assertIn("do not fit the shapes", self.midway("know", "add", "--graph", "lessons", "--propose",
+                                                           stdin='id:lesson-q mw:appliesTo id:nothing-known .', ok=False))
+        self.assertEqual(proposal.read_text(), rule, "the earlier proposal stays as it was")
+        self.midway("know", "accept", "--graph", "lessons")
+        self.assertIn("The proposed way.", self.midway("know", "find", "way"))
+        self.assertFalse(proposal.exists())
+
     # ----- operations: any store or system, named by the ontology -----
 
     def test_shared_secrets_come_from_the_operations_the_ontology_names(self):
