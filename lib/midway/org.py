@@ -277,6 +277,31 @@ def brought_in(timeout: int = 60):
     return o, gone, merged, caught_up(o)
 
 
+def rule_kinds(store, graph) -> set:
+    """mw:Rule and every kind of rule the schema defines under it."""
+    import pyoxigraph as ox
+    from .ontology import NS
+    sub, kinds, todo = ox.NamedNode(NS["rdfs"] + "subClassOf"), set(), [ox.NamedNode(NS["mw"] + "Rule")]
+    while todo:
+        kind = todo.pop()
+        if kind not in kinds:
+            kinds.add(kind)
+            todo += [q.subject for q in store.quads_for_pattern(None, sub, kind, graph("schema"))]
+    return kinds
+
+
+def personal_rules(store, graph) -> set:
+    """The rules this install states as its own: what a personal graph gives a statement and calls a rule (mw:Rule or a
+    kind of it). The principal graph may also describe a person or the organisation in a sentence; that is no rule, and
+    the organisation's graphs keep everything they say of it."""
+    import pyoxigraph as ox
+    from .ontology import NS
+    statement, a, kinds = ox.NamedNode(NS["mw"] + "statement"), ox.NamedNode(NS["rdf"] + "type"), rule_kinds(store, graph)
+    personal = [graph(g) for g in PERSONAL_GRAPHS]
+    said = {q.subject for g in personal for q in store.quads_for_pattern(None, statement, None, g)}
+    return {s for s in said if any(q.object in kinds for g in personal for q in store.quads_for_pattern(s, a, None, g))}
+
+
 def fence(store, shared: set, graph) -> list:
     """Take out of the organisation's graphs, in this store only, what they say about a rule this install states as its
     own, and their retiring of one: a personal rule is never the organisation's to reword, rescope or retire, and its id
@@ -284,8 +309,8 @@ def fence(store, shared: set, graph) -> list:
     taken out, so a delete of the personal rule can put the organisation's back."""
     import pyoxigraph as ox
     from .ontology import NS
-    statement, supersedes = ox.NamedNode(NS["mw"] + "statement"), ox.NamedNode(NS["mw"] + "supersedes")
-    own = {q.subject for g in PERSONAL_GRAPHS for q in store.quads_for_pattern(None, statement, None, graph(g))}
+    supersedes = ox.NamedNode(NS["mw"] + "supersedes")
+    own = personal_rules(store, graph)
     taken = []
     for rule in own:
         for q in list(store.quads_for_pattern(rule, None, None)) + list(store.quads_for_pattern(None, supersedes, rule)):
@@ -317,11 +342,9 @@ def clashes(o) -> dict:
     """This install's own rules whose id the organisation's graphs also describe, each with those graphs' names: the fence
     hides the organisation's there, so each should take another id. Not a refresh job's graph, read from pages anyone can
     write, where a page could otherwise have the principal give up a rule's id."""
-    import pyoxigraph as ox
     from .jobs import JOBS
     from .ontology import NS, graph
-    statement = ox.NamedNode(NS["mw"] + "statement")
-    own = {q.subject for g in PERSONAL_GRAPHS for q in o.store.quads_for_pattern(None, statement, None, graph(g))}
+    own = personal_rules(o.store, graph)
     found = {}
     for q in getattr(o, "fenced", []):
         if q.subject in own and q.graph_name not in {graph(j) for j in JOBS}:  # not a link to one, which is how a page would retire it
@@ -556,10 +579,8 @@ def current():
 
 def own_rules(o) -> set[str]:
     """The rules this install states as its own, in its personal graphs."""
-    import pyoxigraph as ox
-    from .ontology import NS, graph
-    statement = ox.NamedNode(NS["mw"] + "statement")
-    return {q.subject.value for g in PERSONAL_GRAPHS for q in o.store.quads_for_pattern(None, statement, None, graph(g))}
+    from .ontology import graph
+    return {s.value for s in personal_rules(o.store, graph)}
 
 
 def about(o, iris: set[str]) -> list:
