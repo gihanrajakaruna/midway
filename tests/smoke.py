@@ -727,6 +727,8 @@ class Midway(unittest.TestCase):
             self.assertIn("never retires, replaces or rewords", self.add(change, graph="wiki", ok=False), change)
         for axiom in ('mw:appliesTo a owl:TransitiveProperty .', 'mw:said owl:inverseOf mw:appliesTo .'):
             self.assertIn("never the terms they are read by", self.add(axiom, graph="wiki", ok=False), axiom)
+        self.add('id:page-ok a mw:Lesson ; rdfs:label "Ok" ; mw:statement "Deploy X on Tuesdays." ; mw:evidence "e" ; '
+                 'mw:appliesTo id:system-x .', graph="wiki")  # its own rule, for a system
         del self.env["MIDWAY_JOB"]
         self.assertNotIn("Always paste", self.midway("context"))
         self.assertIn("X", self.midway("know", "run", "systems"))
