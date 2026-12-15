@@ -1539,6 +1539,88 @@ else:
     def test_a_broken_event_lets_the_call_through(self):
         self.assertEqual(self.midway("window-guard", stdin="not json").strip(), "")
 
+    # ----- the folder guard: a session works in its repository, a change in its own worktree -----
+
+    def folders(self) -> dict:
+        """A workspace with clones in team/, one repository there with a main and a feature branch, a linked worktree
+        of it, and a repository outside the workspace."""
+        base = Path(self.tmp.name).resolve()
+        ws, outside = base / "ws", base / "elsewhere"
+        (Path(self.env["MIDWAY_HOME"])).mkdir(parents=True, exist_ok=True)
+        (Path(self.env["MIDWAY_HOME"]) / "settings.json").write_text(json.dumps({"workspace": str(ws), "clone_into": "team"}))
+        for repo in (ws / "team" / "svc", outside):
+            repo.mkdir(parents=True)
+            for cmd in (["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "start"], ["branch", "feature"]):
+                subprocess.run(["git", "-C", str(repo), *cmd], check=True, env=self.env, capture_output=True)
+            (repo / "README").write_text("x\n")
+        tree = base / "work" / "svc-change"
+        subprocess.run(["git", "-C", str(ws / "team" / "svc"), "worktree", "add", "-q", "-b", "change", str(tree)],
+                       check=True, env=self.env, capture_output=True)
+        return {"ws": ws, "team": ws / "team", "svc": ws / "team" / "svc", "tree": tree, "outside": outside}
+
+    def folder_guard(self, command: str, cwd: Path) -> str:
+        """What the folder guard hook says about a shell call: a refusal's reason, or "" to let it through."""
+        out = self.midway("folder-guard", stdin=json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd)}))
+        return json.loads(out)["hookSpecificOutput"]["permissionDecisionReason"] if out.strip() else ""
+
+    def test_a_shared_checkout_keeps_its_default_branch(self):
+        f = self.folders()
+        svc = f["svc"]
+        for command in ("git checkout feature", "git checkout -b mine", "git switch -c mine", "git switch feature",
+                        "git checkout --detach", "git checkout -", "gh pr checkout 12", "git checkout -q feature && ls"):
+            self.assertIn("shared checkout", self.folder_guard(command, svc), command)
+        self.assertIn(f"git -C {svc} worktree add", self.folder_guard("git checkout feature", svc), "it says what to do instead")
+        self.assertIn("Refused", self.folder_guard(f"cd {svc} && git checkout feature", f["ws"]))
+        self.assertIn("Refused", self.folder_guard("git -C team/svc checkout feature", f["ws"]))
+        for command in ("git checkout main", "git switch main", "git checkout -- README", "git checkout README",
+                        "git checkout feature -- README", "git status", "git worktree add ../x -b x",
+                        "cat <<'EOF'\ngit checkout feature\nEOF", "echo 'git checkout feature'"):
+            self.assertEqual(self.folder_guard(command, svc), "", command)
+        self.assertEqual(self.folder_guard("git checkout feature", f["tree"]), "", "a linked worktree's branch is its own")
+        self.assertEqual(self.folder_guard("git checkout -b mine", f["outside"]), "", "outside the workspace")
+        self.assertEqual(self.midway("folder-guard", stdin="not json").strip(), "")
+        (Path(self.env["MIDWAY_HOME"]) / "settings.json").write_text(json.dumps({"workspace": str(f["ws"]), "folder_guard": False}))
+        self.assertEqual(self.folder_guard("git checkout feature", svc), "")
+
+    def test_session_start_says_when_a_session_is_at_the_root_or_in_a_shared_checkout(self):
+        self.add(INSTALL, graph="install")
+        f = self.folders()
+
+        def start(cwd: Path, session: str = "s-1") -> str:
+            return self.midway("context", stdin=json.dumps({"session_id": session, "cwd": str(cwd), "source": "startup"}))
+        for root in (f["ws"], f["team"], f["ws"].parent):
+            out = start(root)
+            self.assertTrue(out.startswith(f"**Wrong folder: {root} holds repositories"), out[:200])
+            self.assertIn("only Alex's home session sits here", out)
+        self.assertTrue(start(f["svc"]).startswith(f"**Shared checkout: {f['svc']}.**"))
+        for fine in (f["tree"], f["outside"]):
+            self.assertNotIn("**", start(fine).split("\n", 1)[0])
+        self.assertNotIn("Wrong folder", self.midway("context"), "run by hand, with no event, it says nothing")
+        cache = Path(self.env["MIDWAY_HOME"]) / "cache"
+        cache.mkdir(parents=True, exist_ok=True)
+        (cache / "home-session.json").write_text(json.dumps({"session": "home-1"}))
+        self.assertNotIn("Wrong folder", start(f["ws"], "home-1"), "home sits at the root")
+
+    def test_the_folder_hook_starts_midway_only_for_a_checkout_or_switch(self):
+        root = Path(self.tmp.name) / "plugin"
+        (root / "hooks").mkdir(parents=True)
+        (root / "bin").mkdir()
+        hook = root / "hooks" / "folder-hook"
+        hook.write_text((MIDWAY.parents[1] / "hooks" / "folder-hook").read_text())
+        hook.chmod(0o755)
+        started = Path(self.tmp.name) / "started"
+        (root / "bin" / "midway").write_text(f'#!/bin/sh\ncat > /dev/null\necho x >> "{started}"\n')
+        (root / "bin" / "midway").chmod(0o755)
+        for command, runs in (("ls -la", 0), ("git status", 0), ("git checkout feature", 1), ("git switch main", 2)):
+            done = subprocess.run([str(hook)], input=json.dumps({"tool_name": "Bash", "tool_input": {"command": command}}),
+                                  capture_output=True, text=True, timeout=30)
+            self.assertEqual((done.returncode, done.stdout), (0, ""))
+            self.assertEqual(len(started.read_text().split()) if started.exists() else 0, runs, command)
+        hooks = json.loads((MIDWAY.parents[1] / "hooks" / "hooks.json").read_text())["hooks"]
+        self.assertIn('"${CLAUDE_PLUGIN_ROOT}/hooks/folder-hook"',
+                      [h["command"] for e in hooks["PreToolUse"] if e.get("matcher") == "^Bash$" for h in e["hooks"]])
+        self.assertTrue(os.access(MIDWAY.parents[1] / "hooks" / "folder-hook", os.X_OK))
+
     # ----- the home guard: home answers the principal and sends work to its own sessions -----
 
     def home_guard(self, tool: str = "Bash", session: str = "home-1", prompt: str = "prompt-1", event: str = "PreToolUse",
@@ -2111,6 +2193,21 @@ else:
             out = self.midway("compact-hook", "after", stdin="{}")  # a broken file never fails the session
             self.assertIn("could not be read", out)
             self.assertIn(reminder, out, "the reminder never depends on the threads")
+
+    def test_a_local_connector_installs_in_its_own_temp_folder(self):
+        """bunx and npx install under TMPDIR and reuse that folder, and macOS empties the system's; a ${...} copied from a
+        plugin's .mcp.json would name a folder in the session's own."""
+        self.add("""
+            id:binding-tmp a mw:Binding ; rdfs:label "Tmp" ; mw:mode "mcp" ; mw:mcpServer "tmp" ; mw:command 'sh -c "echo TMP=$TMPDIR"' .
+            id:binding-plugin-copy a mw:Binding ; rdfs:label "Plugin copy" ; mw:mode "mcp" ; mw:mcpServer "copied" ;
+                mw:command 'sh -c "echo ran"' ; mw:env "TMPDIR=${CLAUDE_PLUGIN_DATA}" .
+        """, graph="tools")
+        tmp = Path(self.env["MIDWAY_HOME"]) / "cache" / "tmp"
+        self.assertIn(f"TMP={tmp}", self.midway("mcp-run", "tmp"), "its own temp folder, not the system's, which macOS empties")
+        self.assertTrue(tmp.is_dir())
+        refused = self.midway("mcp-run", "copied", ok=False)
+        self.assertIn("nothing fills in here", refused)
+        self.assertNotIn("ran", refused)
 
     def test_a_retired_binding_is_never_used(self):
         """Correcting a connector by adding a new binding and retiring the old one leaves only the new one in use."""

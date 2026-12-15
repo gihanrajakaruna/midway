@@ -134,12 +134,16 @@ def mcp_run(server: str):
     rows = Ontology().select(LOCAL.replace("$server", json.dumps(server)))
     if not rows:
         sys.exit(f"The ontology names no local connector called {server}.")
-    r, env = rows[0], dict(os.environ)
-    env.setdefault("TMPDIR", str(HOME / "cache" / server))
-    Path(env["TMPDIR"]).mkdir(parents=True, exist_ok=True)
+    # A connector installs itself under TMPDIR (bunx, npx) and reuses that folder whenever it exists, and macOS deletes
+    # temp files left unused for days, so its own folder replaces the system's (always set under Claude Code), unless
+    # its binding names one.
+    r, env = rows[0], {**os.environ, "TMPDIR": str(HOME / "cache" / server)}
     for pair in filter(None, (r.get("envs") or "").split("\n")):
         name, value = pair.split("=", 1)
+        if "${" in value:  # a plugin's .mcp.json variable: nothing fills it in here, and as a folder it lands in the session's
+            sys.exit(f"{server}: {name} is {value}, which nothing fills in here. Give its value in the binding.")
         env[name] = value
+    Path(env["TMPDIR"]).expanduser().mkdir(parents=True, exist_ok=True)
     for pair in filter(None, (r.get("secrets") or "").split("\n")):
         name, secret = pair.split("=", 1)
         value = credential(f"env:{secret}")

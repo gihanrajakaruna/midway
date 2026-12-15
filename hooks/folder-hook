@@ -1,0 +1,12 @@
+#!/bin/sh
+# Midway's folder guard, before every shell call (PreToolUse on Bash). It runs on every shell call, so it is a shell
+# script that starts Midway only when the command says checkout or switch, which a branch change needs; otherwise it
+# exits at once and adds nothing. See lib/midway/folderguard.py.
+export LC_ALL=C  # byte matching: fast on a large event, whatever the locale
+event=$(cat)
+case "$event" in
+  *checkout*|*switch*) ;;
+  *) exit 0 ;;
+esac
+printf '%s' "$event" | "$(dirname "$0")/../bin/midway" folder-guard
+exit 0
