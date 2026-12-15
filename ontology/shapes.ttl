@@ -73,6 +73,13 @@ mw:TestAccountShape a sh:NodeShape ;
     sh:property [ sh:path mw:username ; sh:minCount 1 ] ;
     sh:property [ sh:path mw:secretRef ; sh:minCount 1 ] .
 
+mw:NeedsPersonaShape a sh:NodeShape ;
+    sh:targetSubjectsOf mw:needsPersona ;
+    sh:or ( [ sh:class mw:Journey ] [ sh:class mw:JourneySuite ] ) ;
+    sh:message "Only a journey or a journey suite needs a persona (mw:needsPersona)." ;
+    sh:property [ sh:path mw:needsPersona ; sh:class mw:Persona ;
+                  sh:message "mw:needsPersona names a persona (mw:Persona), whose account on the run's environment the journey signs in with." ] .
+
 # Values have the type their property says, so a filter such as `mw:retired true` never misses one written as text.
 mw:BooleanShape a sh:NodeShape ;
     sh:targetSubjectsOf mw:retired, mw:approvedForProduction, mw:checksRefusal ;
@@ -92,7 +99,7 @@ mw:CreatedShape a sh:NodeShape ;
 # A link names something the ontology knows, so a mistyped id is refused rather than silently matching nothing.
 mw:LinkShape a sh:NodeShape ;
     sh:targetSubjectsOf mw:appliesTo, mw:supersedes, mw:hasRepository, mw:reachedBy, mw:provides, mw:partOf, mw:usesTool,
-        mw:owner, mw:deploysTo, mw:forEnvironment, mw:hasAccount, mw:mayRun, mw:mustBeRefused, mw:visits, mw:builtFrom,
+        mw:owner, mw:deploysTo, mw:forEnvironment, mw:hasAccount, mw:mayRun, mw:mustBeRefused, mw:needsPersona, mw:visits, mw:builtFrom,
         mw:inSystem, mw:testedBy, mw:memberOf, mw:reportsTo, mw:documentedIn, mw:dependsOn, mw:worksOn, mw:inUnit,
         mw:principal, mw:orchestrator, mw:organisation, mw:represents ;
     sh:sparql [
@@ -101,7 +108,7 @@ mw:LinkShape a sh:NodeShape ;
         sh:select """SELECT $this ?path ?value WHERE {
             $this ?path ?value .
             FILTER(?path IN (mw:appliesTo, mw:supersedes, mw:hasRepository, mw:reachedBy, mw:provides, mw:partOf, mw:usesTool,
-                mw:owner, mw:deploysTo, mw:forEnvironment, mw:hasAccount, mw:mayRun, mw:mustBeRefused, mw:visits, mw:builtFrom,
+                mw:owner, mw:deploysTo, mw:forEnvironment, mw:hasAccount, mw:mayRun, mw:mustBeRefused, mw:needsPersona, mw:visits, mw:builtFrom,
                 mw:inSystem, mw:testedBy, mw:memberOf, mw:reportsTo, mw:documentedIn, mw:dependsOn, mw:worksOn, mw:inUnit,
                 mw:principal, mw:orchestrator, mw:organisation, mw:represents))
             FILTER(isLiteral(?value) || NOT EXISTS { ?value a ?any })

@@ -13,7 +13,7 @@ from .home import HOME
 from .ontology import Ontology
 
 ACCOUNTS = """
-SELECT DISTINCT ?p ?persona ?username ?secretRef ?production ?environment ?tier ?envCode ?suite ?path ?command ?signIn ?userVar ?passVar ?envVar ?checks ?walk WHERE {
+SELECT DISTINCT ?p ?persona ?username ?secretRef ?production ?e ?environment ?tier ?envCode ?s ?suite ?path ?command ?signIn ?userVar ?passVar ?envVar ?checks ?walk WHERE {
   ?p a mw:Persona ; rdfs:label ?persona ; mw:hasAccount ?a .
   ?a mw:username ?username ; mw:secretRef ?secretRef ; mw:forEnvironment ?e .
   ?e rdfs:label ?environment . OPTIONAL { ?e mw:tier ?tier } OPTIONAL { ?e mw:code ?envCode } OPTIONAL { ?a mw:approvedForProduction ?production }
@@ -21,6 +21,14 @@ SELECT DISTINCT ?p ?persona ?username ?secretRef ?production ?environment ?tier 
   OPTIONAL { ?s mw:signInCommand ?signIn } OPTIONAL { ?s mw:usernameVar ?userVar }
   OPTIONAL { ?s mw:passwordVar ?passVar } OPTIONAL { ?s mw:environmentVar ?envVar } OPTIONAL { ?s mw:checksRefusal ?checks }
   OPTIONAL { ?s mw:walkCommand ?walk }
+}
+"""
+# The other personas a journey (or every journey of a suite) signs in as beside the persona running it, with their accounts.
+COMPANIONS = """
+SELECT DISTINCT ?s ?tag ?e ?companion ?username ?secretRef ?production WHERE {
+  { ?j mw:needsPersona ?c ; mw:tag ?tag ; mw:testedBy ?s } UNION { ?s a mw:JourneySuite ; mw:needsPersona ?c }
+  ?c rdfs:label ?companion ; mw:hasAccount ?a . ?a mw:username ?username ; mw:secretRef ?secretRef ; mw:forEnvironment ?e .
+  OPTIONAL { ?a mw:approvedForProduction ?production }
 }
 """
 # Each persona's journeys by tag: the ones it may run, and the ones it must be refused.
@@ -65,6 +73,46 @@ def results(report: dict) -> dict[str, tuple[str, str]]:
     return out
 
 
+def variable_stem(persona: str) -> str:
+    """The start of a companion persona's variable names: its label in capitals, each run of other characters an
+    underscore, so "Group A Head Office" gives GROUP_A_HEAD_OFFICE_USERNAME and GROUP_A_HEAD_OFFICE_PASSWORD."""
+    return re.sub(r"[^A-Z0-9]+", "_", persona.upper()).strip("_")
+
+
+def companions(row: dict, rows: list[dict], tags: list[str], grep: str | None, own: set[str]) -> tuple[dict, dict]:
+    """The sign-ins of the other personas the journeys run for this row need (mw:needsPersona), on the row's environment:
+    their variables for the suite, and the journeys left out because one of them cannot be given, with why.
+    Values are never printed."""
+    if grep:
+        try:
+            tags = [t for t in tags if re.search(grep, t)]
+        except re.error:
+            pass
+    needed: dict[str, tuple[dict, set]] = {}
+    for c in rows:
+        if c["s"] == row["s"] and c["e"] == row["e"] and (not c.get("tag") or c["tag"] in tags):
+            needed.setdefault(c["companion"], (c, set()))[1].update([c["tag"]] if c.get("tag") else tags)
+    variables, left_out = {}, {}
+    for name, (c, needs) in needed.items():
+        stem = variable_stem(name)
+        names = (f"{stem}_USERNAME", f"{stem}_PASSWORD")
+        why = ""
+        if row.get("tier") == "production" and c.get("production") != "true":
+            why = f"{name} is not approved for production"
+        elif own & set(names):
+            why = f"{name}'s variables would replace the persona's own"
+        else:
+            username = credential(c["username"]) if c["username"].startswith("env:") else c["username"]
+            password = credential(c["secretRef"])
+            if username and password:
+                variables.update(zip(names, (username, password)))
+                continue
+            why = f"no password in the keychain for {name}"
+        for t in needs:
+            left_out[t] = why
+    return variables, left_out
+
+
 VISITED: dict[str, set] = {}
 SCREENS = "SELECT ?screen ?path ?system WHERE { ?screen a mw:Screen ; mw:path ?path ; mw:inSystem ?s . ?s rdfs:label ?system }"
 
@@ -104,7 +152,7 @@ def run(environment: str = "test", persona: str | None = None, grep: str | None 
     for t in o.select(JOURNEYS):
         tags.setdefault(t["persona"], {})[t["tag"]] = t["refused"] == "yes"
     known = {r["code"]: r["why"] for r in o.select("SELECT ?code ?why WHERE { ?j mw:code ?code ; mw:knownFailing ?why }")}
-    screens, visits = o.select(SCREENS), {}
+    screens, visits, companion_rows = o.select(SCREENS), {}, o.select(COMPANIONS)
     rows = [r for r in rows if environment.lower() in (r.get("tier", "").lower(), r["environment"].lower())]
     rows = [r for r in rows if not persona or persona.lower() in r["persona"].lower()]
     if not rows:
@@ -123,19 +171,25 @@ def run(environment: str = "test", persona: str | None = None, grep: str | None 
         refused, proves = [t for t, no in mine.items() if no], r.get("checks") == "true"
         wanted = [t for t, no in mine.items() if not no] + (refused if proves else [])
         outcome = {} if proves else {t.lstrip("@"): "not checked: the suite can't prove a refusal yet" for t in refused}
+        own = {r.get("userVar", "MIDWAY_USERNAME"): username, r.get("passVar", "MIDWAY_PASSWORD"): password,
+               r.get("envVar", "MIDWAY_ENVIRONMENT"): r.get("envCode") or r.get("tier") or environment,
+               "MIDWAY_PERSONA": r["persona"], "MIDWAY_REFUSED": " ".join(refused), **(settings or {})}
+        # Another persona a journey signs in as beside this one goes to the journeys command only, for this run only.
+        others, left_out = companions(r, companion_rows, wanted, grep, set(own))
+        for t, why in left_out.items():
+            outcome[t.lstrip("@")] = f"skipped: {why}"
+        wanted = [t for t in wanted if t not in left_out]
         if not wanted:
             grid[r["persona"]] = outcome
             continue
-        env = {**os.environ, r.get("userVar", "MIDWAY_USERNAME"): username, r.get("passVar", "MIDWAY_PASSWORD"): password,
-               r.get("envVar", "MIDWAY_ENVIRONMENT"): r.get("envCode") or r.get("tier") or environment,
-               "MIDWAY_PERSONA": r["persona"], "MIDWAY_REFUSED": " ".join(refused), **(settings or {})}
+        env = {**os.environ, **own}
         cwd = Path(r["path"]).expanduser()
         print(f"{r['persona']}: signing in and running {r['suite']} on {r['environment']} ...")
         if r.get("signIn") and subprocess.run(shlex.split(r["signIn"]), cwd=cwd, env=env).returncode:
             grid[r["persona"]] = "failed: sign-in"  # one attempt only, so the account never locks
             continue
-        cmd = shlex.split(r["command"]) + ["--grep", grep or "|".join(wanted)]
-        done = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
+        cmd = shlex.split(r["command"]) + ["--grep", grep or "|".join(wanted)] + (["--grep-invert", "|".join(left_out)] if left_out else [])
+        done = subprocess.run(cmd, cwd=cwd, env={**env, **others}, capture_output=True, text=True)
         try:
             for code, (status, why) in results(json.loads(done.stdout)).items():
                 visits.setdefault(code, set()).update(screens_for(VISITED.get(code, set()), screens))
