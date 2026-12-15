@@ -115,7 +115,7 @@ Placeholders such as `{name}` are shell-quoted, secret values travel on stdin, a
 | `midway know find <words>` / `show <thing>` | Find things, or every fact about one |
 | `midway know add --graph <graph> <file>` | Add facts, validated against the shapes |
 | `midway know reword id:<rule> "<statement>"` | Reword a rule in place, validated before it is saved |
-| `midway know delete id:<thing>` | Delete a thing and every link to it; git keeps the history |
+| `midway know delete id:<thing> ...` | Delete things and every link to them; git keeps the history |
 | `midway tool <capability>` | Which tool to use for a job, and how to reach it |
 | `midway repo <repository>` | A repository's folder in your workspace, cloned the first time work needs it |
 | `midway change show` / `record --file <json>` / `close --as Completed` `<id>` | Read a change record, write its close-out fields, or close it |

@@ -68,6 +68,11 @@ def short(term) -> str:
     return text
 
 
+def expand(name: str) -> str:
+    """A prefixed name, such as mw:Tracker or id:lesson-x, as its full IRI; anything else as it is."""
+    return next((uri + name[len(p) + 1:] for p, uri in NS.items() if name.startswith(p + ":")), name)
+
+
 def literal(text: str) -> str:
     return '"' + str(text).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
 

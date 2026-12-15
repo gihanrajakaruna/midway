@@ -256,10 +256,11 @@ def sync() -> str:
     head = git("log", "-1", "--format=%h %cs").stdout.strip()
     from .ontology import Ontology
     o = Ontology()
-    gone = o.forget_shared(HELD, RAISED)
+    gone, merged = o.forget_shared(HELD, RAISED), settle(o)
     if gone:
         o.save(f"Shared knowledge at {head.split()[0]}: {gone} held facts are now shared")
-    return f"Shared knowledge at {head}." + (f" {gone} held facts are now shared." if gone else "")
+    return f"Shared knowledge at {head}." + (f" {gone} held facts are now shared." if gone else "") + \
+        (f" {merged} change{'s' * (merged != 1)} this install proposed {'are' if merged != 1 else 'is'} merged." if merged else "")
 
 
 def maybe_sync() -> str:
@@ -322,6 +323,85 @@ def divide(triples, own: set[str]) -> dict[str, list]:
     return parts
 
 
+def parse(path: Path) -> list:
+    """A file's triples, read as load reads it: with Midway's prefixes first, which a file may lean on."""
+    import pyoxigraph as ox
+    from .ontology import TURTLE_PREFIXES
+    return [ox.Triple(q.subject, q.predicate, q.object) for q in ox.parse(TURTLE_PREFIXES + path.read_text(), format=ox.RdfFormat.TURTLE)]
+
+
+def proposals() -> list[dict]:
+    return json.loads(PROPOSALS.read_text()) if PROPOSALS.exists() else []
+
+
+def propose(entry: dict):
+    """Note a change this install sent to the business's knowledge, for `org status` and for what is still in review."""
+    PROPOSALS.write_text(json.dumps(proposals() + [{"at": now(), **entry}], indent=2) + "\n")
+
+
+def in_review(iri: str) -> dict | None:
+    """The merge request this install opened to delete or reword a thing, while it is not yet merged and synced."""
+    return next((p for p in reversed(proposals()) if p.get("pending") and iri in p.get("things", [])), None)
+
+
+def settle(o, thing: str | None = None) -> int:
+    """Close this install's record of a delete or reword in review once the shared graphs show it (or, with a thing,
+    because its merge request was closed); how many closed."""
+    import pyoxigraph as ox
+    from .ontology import NS
+    said, record, closed = ox.NamedNode(NS["mw"] + "statement"), proposals(), 0
+    for p in record:
+        if not p.get("pending") or (thing and thing not in p.get("things", [])):
+            continue
+        nodes = [ox.NamedNode(t) for t in p.get("things", [])]
+        held = [q for n in nodes for q in [*o.store.quads_for_pattern(n, None, None), *o.store.quads_for_pattern(None, None, n)]
+                if q.graph_name in o.shared]
+        statements = {q.object.value for n in nodes for q in o.store.quads_for_pattern(n, said, None) if q.graph_name in o.shared}
+        if thing or not held or (p.get("change") == "reword" and p.get("statement") in statements):
+            p["pending"], closed = False, closed + 1
+    if closed:
+        PROPOSALS.write_text(json.dumps(record, indent=2) + "\n")
+    return closed
+
+
+def kept(o) -> set[str]:
+    """What other things keep out of use: things retired (a rule its replacement supersedes, say), and connections a tool
+    reaches, which are used only through that tool. A delete that frees one of these would put it back in use."""
+    return ({r["x"].value for r in o.query("SELECT ?x WHERE { ?x mw:retired true }")}
+            | {r["b"].value for r in o.query("SELECT ?b WHERE { ?t mw:reachedBy ?b }")})
+
+
+def undeletable(o, iris: set[str]) -> list[str]:
+    """Why these things may not be deleted, the same for the command line and the setup page: a term of Midway's schema, a
+    kind of thing other entries are, a thing in a merge request in review, or a fact in a refresh job's graph, which the
+    job's next run would bring back. What the install stands on is refused by each caller, with its own names."""
+    import pyoxigraph as ox
+    from .jobs import JOBS
+    from .ontology import NS, graph, short
+    found, skip = [], {o.SCHEMA_G, o.INFERRED_G, graph("meta")}
+    kind = ox.NamedNode(NS["rdf"] + "type")
+    for iri in sorted(iris):
+        node = ox.NamedNode(iri)
+        name = short(node)
+        if (iri.startswith(NS["mw"]) and not iri.startswith(NS["id"])) or next(iter(o.store.quads_for_pattern(node, None, None, o.SCHEMA_G)), None):
+            found.append(f"{name} is part of Midway's schema, which every fact is written in. Delete the facts, not the term.")
+            continue
+        quads = [q for q in [*o.store.quads_for_pattern(node, None, None), *o.store.quads_for_pattern(None, None, node)]
+                 if q.graph_name not in skip]
+        if any(q.predicate == kind and q.object == node for q in quads):
+            found.append(f"{name} is a kind of thing other entries are. Delete those entries, not the kind.")
+        names = sorted({q.graph_name.value[len(NS["g"]):] for q in quads})
+        pending = in_review(iri)
+        if any(n.startswith(RAISED) for n in names) or pending:
+            found.append(f"{name} is in a merge request in review{': ' + pending['url'] if pending and pending.get('url') else ''}. "
+                         f"Change it once that is merged, or close the merge request and `midway org drop {name}`.")
+        jobs = sorted(set(names) & set(JOBS))  # a held copy is this install's own: no job replaces it
+        if jobs:
+            found.append(f"{name} is in the {', '.join(jobs)} graph, which the {', '.join(jobs)} refresh job rewrites from its "
+                         "sources, so it would come back at the next run. Correct the source, then `midway jobs run <job>`.")
+    return found
+
+
 def by_thing(triples) -> dict[str, list]:
     """The triples by the file that holds them: one per thing, with its blank nodes."""
     import pyoxigraph as ox
@@ -375,9 +455,7 @@ def share(graphs: list[str] | None = None, title: str | None = None) -> str:
             for thing, mine in by_thing(ts).items():
                 path = work / "graphs" / target / f"{thing}.ttl"
                 if path.exists():  # an earlier proposal about the same thing: keep both
-                    old = ox.Store()
-                    old.load(input=path.read_text(), format=ox.RdfFormat.TURTLE)
-                    mine += [ox.Triple(q.subject, q.predicate, q.object) for q in old]
+                    mine += parse(path)
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(turtle(mine))
         git("add", "-A", cwd=work)
@@ -387,10 +465,7 @@ def share(graphs: list[str] | None = None, title: str | None = None) -> str:
         target = start.split("/", 1)[-1]
         # facts the shared graphs already have leave nothing to commit
         url = publish(work, target) if maintainer() else push(work, branch, target, title, body)
-    record = json.loads(PROPOSALS.read_text()) if PROPOSALS.exists() else []
-    record.append({"at": now(), "title": title, "branch": "" if maintainer() else branch, "url": url,
-                   "graphs": sorted(triples), "things": things})
-    PROPOSALS.write_text(json.dumps(record, indent=2) + "\n")
+    propose({"title": title, "branch": "" if maintainer() else branch, "url": url, "graphs": sorted(triples), "things": things})
     if maintainer():  # shared already: read it from the checkout, and hold nothing
         o.update(" ;\n".join(f"DROP SILENT GRAPH g:{HELD}{g}" for g in triples), graphs={f"{HELD}{g}" for g in triples})
         o.save(f"Shared: {title}")
@@ -446,24 +521,26 @@ def replace(name: str, text: str) -> str:
     return f"Replaced the shared {name} graph on the main branch: {url}"
 
 
-def rewrite(edit, message: str, review: bool = False) -> str:
+def rewrite(edit, message: str, review: bool = False, change: dict | None = None) -> str:
     """Change the facts in the business's files, each file's triples at a time. A maintainer's install commits the change
-    to the main branch; with review, any other install proposes it as a merge request, as a share does. The commit's or
-    the merge request's link (or the branch pushed, when the code host gives none); empty when the main branch already
-    has the change, and then this checkout is brought up to date."""
-    import pyoxigraph as ox
+    to the main branch; with review, any other install proposes it as a merge request, as a share does, and notes it as in
+    review (`change`: the things it is about and what it does to them) until a sync shows it merged. The commit's or the
+    merge request's link (or the branch pushed, when the code host gives none); empty when the main branch already has
+    the change, and then this checkout is brought up to date."""
     if not maintainer() and not review:
         raise SystemExit("Only a maintainer's install changes a fact in the organisation's knowledge.")
     if not maintainer() and not remote():
-        raise SystemExit("This install does not maintain the organisation's knowledge and its checkout has no remote, so "
-                         "the change cannot be proposed.")
+        raise SystemExit("Refused: the organisation's knowledge here has no remote and this install does not maintain it, so "
+                         "the change could not be proposed. `midway org status` says where it comes from.")
     url = ""
     with worktree("rewrite") as (work, start):
+        graphs = set()
         for path in sorted((work / "graphs").rglob("*.ttl")):
-            had = [ox.Triple(q.subject, q.predicate, q.object) for q in ox.parse(path.read_text(), format=ox.RdfFormat.TURTLE)]
+            had = parse(path)
             new = edit(had)
             if new != had:
                 path.write_bytes(turtle(set(new))) if new else path.unlink()
+                graphs.add(path.relative_to(work / "graphs").parts[0].removesuffix(".ttl"))
         if git("status", "--porcelain", cwd=work).stdout.strip():
             git("add", "-A", cwd=work)
             git("commit", "--quiet", "-m", message, cwd=work)
@@ -472,12 +549,10 @@ def rewrite(edit, message: str, review: bool = False) -> str:
                 url = publish(work, target)
             else:
                 branch = f"knowledge/{slug(getpass.getuser(), 20)}/{datetime.now():%Y%m%d-%H%M%S}-{slug(message, 40)}"
-                body = f"Proposed with Midway by {getpass.getuser()}."
-                url = push(work, branch, target, message, body) or f"pushed {branch}; open a merge request for it"
-                record = json.loads(PROPOSALS.read_text()) if PROPOSALS.exists() else []
-                record.append({"at": now(), "title": message, "branch": branch, "url": url, "graphs": [], "things": []})
-                PROPOSALS.write_text(json.dumps(record, indent=2) + "\n")
-                return url
+                url = push(work, branch, target, message, f"Proposed with Midway by {getpass.getuser()}.")
+                propose({"title": message, "branch": branch, "url": url, "graphs": sorted(graphs),
+                         **({"pending": True, **change} if change else {"things": []})})
+                return url or f"pushed {branch}; open a merge request for it"
     pull()
     return url
 
@@ -511,7 +586,7 @@ def without(triples, iris: set[str]) -> list:
 
 def forget(iris: set[str], message: str, review: bool = False) -> str:
     """Take things out of the business's knowledge altogether; git keeps the history."""
-    return rewrite(lambda had: without(had, iris), message, review)
+    return rewrite(lambda had: without(had, iris), message, review, {"things": sorted(iris), "change": "delete"})
 
 
 def push(work: Path, branch: str, target: str, title: str, body: str) -> str:
@@ -540,14 +615,16 @@ def turtle(triples) -> bytes:
 
 
 def drop(thing: str) -> str:
-    """Drop everything held about a thing, so it is not shared."""
+    """Drop everything held about a thing, so it is not shared, and forget a delete or reword of it whose merge request
+    was closed."""
     from .ontology import NS, Ontology
     iri = NS["id"] + thing[3:] if thing.startswith("id:") else thing
     o = Ontology()
     held = [n for n in o.graph_names() if n.startswith((HELD, RAISED))]
-    o.update(" ;\n".join(f"DELETE WHERE {{ GRAPH g:{n} {{ <{iri}> ?p ?o }} }}" for n in held) or "DELETE WHERE { ?s ?p ?o FILTER(false) }",
-             graphs=set(held))
-    o.save(f"Dropped held facts about {thing}")
+    if held:
+        o.update(" ;\n".join(f"DELETE WHERE {{ GRAPH g:{n} {{ <{iri}> ?p ?o }} }}" for n in held), graphs=set(held))
+        o.save(f"Dropped held facts about {thing}")
+    settle(o, iri)  # a delete or reword whose merge request was closed
     return f"Dropped what was held about {thing}."
 
 
@@ -628,7 +705,10 @@ def status() -> str:
                   for n in o.graph_names() if n.startswith(prefix)}
         if any(counts.values()):
             lines.append(f"{what}: " + ", ".join(f"{g} {c} facts" for g, c in counts.items() if c))
-    recent = (json.loads(PROPOSALS.read_text()) if PROPOSALS.exists() else [])[-5:]
+    pending = [p for p in proposals() if p.get("pending")]
+    if pending:
+        lines.append("Changes in review: " + "; ".join(f"{p['title']} ({p['url'] or p['branch']})" for p in pending))
+    recent = proposals()[-5:]
     if recent:
         lines.append("Shared lately:")
         lines += [f"- {p['at'][:10]} {p['title']}: {p['url'] or p['branch']}" for p in recent]

@@ -20,7 +20,7 @@ import pyoxigraph as ox
 
 from . import interview, org
 from .home import HOME, ROOT, save_settings, settings
-from .ontology import DATA, NS, TURTLE_PREFIXES, Ontology, graph as graph_iri, literal, mint, short
+from .ontology import DATA, NS, TURTLE_PREFIXES, Ontology, expand as full, graph as graph_iri, literal, mint, short
 
 PAGE = ROOT / "setup"
 ELEVENLABS = "https://api.elevenlabs.io/v1"
@@ -101,6 +101,10 @@ def write(parts: dict[str, list], message: str, replaced: list = (), deleted: se
     stays = [kept[i] for i in deleted if i in kept]
     if stays:
         return {"ok": False, "problems": [f"{', '.join(stays)} can be changed, but not deleted: this install stands on it."]}
+    refused = org.undeletable(onto, set(deleted))  # the same as `midway know delete`
+    if refused:
+        return {"ok": False, "problems": refused}
+    before = org.kept(onto) if deleted else set()
     forgotten = False
     for g in {q.graph_name for i in deleted for q in quads_about(i)}:
         if g in onto.shared and not org.maintainer():
@@ -126,6 +130,12 @@ def write(parts: dict[str, list], message: str, replaced: list = (), deleted: se
     for source, ts in parts.items():
         onto.add(org.turtle(ts).decode(), source)
     onto.reason()
+    back = sorted(before - org.kept(onto) - set(deleted))
+    if back:
+        onto = Ontology()
+        return {"ok": False, "problems": [f"Deleting it alone would put {', '.join(short(ox.NamedNode(i)) for i in back)} back in "
+                                          "use, since it kept that retired, or was the only tool that reached it. Delete that "
+                                          "first."]}
     ok, report = onto.validate()
     if not ok:
         onto = Ontology()
@@ -418,10 +428,6 @@ def knowledge():
 
 
 NAMED = {"rdfs:label": "name", "foaf:nick": "called", "rdfs:comment": "about"}
-
-
-def full(i: str) -> str:
-    return next((uri + i[len(p) + 1:] for p, uri in NS.items() if i.startswith(p + ":")), i)
 
 
 def edit(b):

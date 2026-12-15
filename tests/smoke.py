@@ -199,6 +199,10 @@ class Midway(unittest.TestCase):
         context = self.midway("context")
         self.assertNotIn("Say hello.", context)
         self.assertIn("1 entry is written under a namespace Midway does not read", context)
+        self.assertIn("each old entry that uses them", report)
+        self.assertIn("a kind of thing other entries are", self.midway("know", "delete", "https://example.org/ontology#Policy", ok=False))
+        self.assertIn("Deleted https://example.org/id/rule-x", self.midway("know", "delete", "<https://example.org/id/rule-x>"))
+        self.assertNotIn("ontology#appliesTo", self.midway("know", "validate"))
 
     def test_another_vocabularys_terms_are_its_own(self):
         self.add(INSTALL, graph="install")
@@ -259,15 +263,16 @@ class Midway(unittest.TestCase):
 
     def test_delete_is_refused_where_it_would_not_last_or_is_not_its_to_do(self):
         self.assertIn("knows nothing", self.midway("know", "delete", "id:lesson-never", ok=False))
-        self.assertIn("Name the one thing", self.midway("know", "delete", ok=False))
+        self.assertIn("Name what to delete", self.midway("know", "delete", ok=False))
         self.add(INSTALL, graph="install")
-        self.assertIn("this install stands on it", self.midway("know", "delete", "id:person-sam-taylor", ok=False))
+        for own in ("id:person-sam-taylor", "id:orchestrator-alex", "id:installation-this", "id:organisation-this"):
+            self.assertIn("this install stands on it", self.midway("know", "delete", own, ok=False))
         self.add('id:system-x a mw:System ; rdfs:label "X" .', graph="code")
         refused = self.midway("know", "delete", "id:system-x", ok=False)
         self.assertIn("the code refresh job", refused)
         self.assertIn("X", self.midway("know", "run", "systems"), "a job's fact comes back at its next run, so it stays")
-        for term in ("urn:midway:Lesson", "mw:Tracker"):
-            self.assertIn("Midway's schema", self.midway("know", "delete", term.replace("mw:", "urn:midway:"), ok=False))
+        for term in ("urn:midway:Lesson", "mw:Tracker", "<urn:midway:Wiki>"):
+            self.assertIn("Midway's schema", self.midway("know", "delete", term, ok=False))
         self.add('id:visit-x rdfs:label "Visit" .', graph="held-application")
         self.assertIn("Deleted id:visit-x", self.midway("know", "delete", "id:visit-x"), "a held copy no job replaces")
         self.add('id:lesson-held a mw:Lesson ; rdfs:label "Held" ; mw:statement "s" ; mw:evidence "e" .', graph="raised-lessons")
@@ -324,10 +329,10 @@ class Midway(unittest.TestCase):
         self.assertIn("already says that", self.midway("know", "reword", "id:lesson-old", "The better way."))
         self.add('id:page-rule a mw:Rule ; mw:statement "From the wiki." ; mw:evidence "e" .', graph="wiki")
         before = self.git_out(org, "rev-parse", "HEAD")
-        self.assertIn("looks like a secret", self.midway("know", "reword", "id:lesson-old", "Use glpat-" + "A" * 20 + ".", ok=False))
+        self.assertIn("looks like a secret", self.midway("know", "reword", "id:lesson-old", "Use -----BEGIN PRIVATE KEY-----.", ok=False))
         self.assertIn("the wiki refresh job", self.midway("know", "reword", "id:page-rule", "Changed.", ok=False))
         self.env["MIDWAY_JOB"] = "wiki"
-        self.assertIn("never changes the organisation's", self.midway("know", "reword", "id:lesson-old", "A job's way.", ok=False))
+        self.assertIn("never rewords a rule", self.midway("know", "reword", "id:lesson-old", "A job's way.", ok=False))
         self.assertEqual(self.git_out(org, "rev-parse", "HEAD"), before, "nothing reached the repository")
 
     def test_a_colleagues_install_proposes_a_shared_delete_or_reword_for_review(self):
@@ -339,24 +344,167 @@ class Midway(unittest.TestCase):
         self.assertEqual(self.midway("know", "sparql", "ASK { id:note-mine mw:appliesTo id:lesson-gone }").strip(), "True",
                          "refused before anything here changed")
         self.assertIn("no remote", self.midway("know", "reword", "id:lesson-kept", "x", ok=False))
+        settings.write_text(json.dumps({**json.loads(settings.read_text()), "org": {"remote": "/nowhere/shared.git", "maintainer": False}}))
+        subprocess.run(["git", "-C", str(org), "remote", "add", "origin", "/nowhere/shared.git"], check=True)
+        self.assertIn("failed", self.midway("know", "delete", "id:lesson-gone", ok=False), "the remote cannot be reached")
+        self.assertEqual(self.midway("know", "sparql", "ASK { id:note-mine mw:appliesTo id:lesson-gone }").strip(), "True",
+                         "a failure on the way to the remote leaves this install as it was")
+        subprocess.run(["git", "-C", str(org), "remote", "remove", "origin"], check=True)
         bare = Path(self.tmp.name) / "shared.git"
-        subprocess.run(["git", "clone", "--quiet", "--bare", str(org), str(bare)], check=True)
-        subprocess.run(["git", "-C", str(org), "remote", "add", "origin", str(bare)], check=True)
-        subprocess.run(["git", "-C", str(org), "fetch", "--quiet", "origin"], check=True)
-        settings = Path(self.env["MIDWAY_HOME"]) / "settings.json"
-        settings.write_text(json.dumps({**json.loads(settings.read_text()), "org": {"remote": str(bare), "maintainer": False}}))
+        subprocess.run(["git", "init", "--quiet", "--bare", "--initial-branch=main", str(bare)], check=True)
+        self.midway("org", "publish", str(bare))
         out = self.midway("know", "delete", "id:lesson-gone")
+        self.assertIn("Deleted id:lesson-gone from the install graph.", out, "this install's own link goes at once")
         self.assertIn("for review", out)
+        self.assertEqual(self.midway("know", "sparql", "ASK { id:note-mine mw:appliesTo id:lesson-gone }").strip(), "False")
         branches = self.git_out(bare, "for-each-ref", "--format=%(refname:short)", "refs/heads/knowledge/").split()
         self.assertEqual(len(branches), 1, out)
         self.assertEqual(self.git_out(bare, "grep", "-l", "lesson-gone", branches[0]), "")
         self.assertIn("lesson-gone", self.git_out(bare, "grep", "-l", "lesson-gone", "main"), "main waits for the review")
+        self.assertIn("Changes in review: Delete id:lesson-gone", self.midway("org", "status"))
+        for again in (("delete", "id:lesson-gone"), ("reword", "id:lesson-gone", "Another way.")):
+            self.assertIn("in a merge request in review", self.midway("know", *again, ok=False), "never a second merge request")
         out = self.midway("know", "reword", "id:lesson-kept", "The kept way, reworded.")
         self.assertIn("for review", out)
         branches = self.git_out(bare, "for-each-ref", "--format=%(refname:short)", "refs/heads/knowledge/").split()
         self.assertEqual(len(branches), 2)
         self.assertTrue(any("reworded" in self.git_out(bare, "grep", "-h", "kept way", b) for b in branches))
         self.assertIn("The kept way.", self.git_out(bare, "grep", "-h", "kept way", "main"))
+        # the delete is merged; the reword's merge request is closed unmerged
+        gone = next(b for b in branches if "lesson-gone" not in self.git_out(bare, "grep", "-l", "lesson-gone", b))
+        subprocess.run(["git", "-C", str(bare), "update-ref", "refs/heads/main", f"refs/heads/{gone}"], check=True)
+        self.assertIn("1 change this install proposed is merged", self.midway("org", "sync"))
+        self.assertIn("in a merge request in review", self.midway("know", "reword", "id:lesson-kept", "Again.", ok=False))
+        self.midway("org", "drop", "id:lesson-kept")
+        self.assertNotIn("Changes in review", self.midway("org", "status"))
+        self.assertIn("for review", self.midway("know", "reword", "id:lesson-kept", "Again."), "proposed anew once it was closed")
+
+    def test_a_shared_change_is_decided_on_the_main_branch_as_it_is_now(self):
+        """A maintainer's checkout may be behind: what the delete would break on the main branch is refused, never pushed."""
+        self.shared("old")
+        bare = Path(self.tmp.name) / "shared.git"
+        subprocess.run(["git", "init", "--quiet", "--bare", "--initial-branch=main", str(bare)], check=True)
+        self.midway("org", "publish", str(bare))
+        colleague = Path(self.tmp.name) / "colleague"
+        subprocess.run(["git", "clone", "--quiet", str(bare), str(colleague)], check=True)
+        (colleague / "graphs" / "lessons" / "lesson-later.ttl").write_text(
+            'id:lesson-later a mw:Lesson ; rdfs:label "Later" ; mw:statement "Built on the old way." ; prov:wasDerivedFrom id:lesson-old .\n')
+        subprocess.run(["git", "-C", str(colleague), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(colleague), "commit", "--quiet", "-m", "A colleague's lesson"], check=True, env=self.env)
+        subprocess.run(["git", "-C", str(colleague), "push", "--quiet", "origin", "HEAD:main"], check=True)
+        self.assertIn("would not fit the shapes", self.midway("know", "delete", "id:lesson-old", ok=False))
+        self.assertIn("lesson-old", self.git_out(bare, "grep", "-l", "lesson-old", "main"), "main is left as it was")
+        self.assertIn("valid", self.midway("org", "check"))
+        out = self.midway("know", "reword", "id:lesson-old", "The old way, better put.")
+        self.assertIn("on the main branch", out)
+        self.assertIn("better put", self.git_out(bare, "grep", "-h", "old way", "main"))
+        self.assertIn("Built on the old way.", self.git_out(bare, "grep", "-h", "Built on", "main"), "the colleague's lesson stays")
+
+    def test_a_shared_file_may_lean_on_the_prefixes_midway_supplies(self):
+        """A file written by hand without @prefix lines loads and passes `org check`, so every change can read it too."""
+        org = self.shared()
+        folder = org / "graphs" / "lessons"
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in ("hand", "gone"):
+            (folder / f"lesson-{name}.ttl").write_text(f'id:lesson-{name} a mw:Lesson ; rdfs:label "{name}" ; '
+                                                       f'mw:statement "The {name} way." ; mw:evidence "e" .\n')
+        subprocess.run(["git", "-C", str(org), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(org), "commit", "--quiet", "-m", "Written by hand"], check=True, env=self.env)
+        self.assertIn("valid", self.midway("org", "check"))
+        self.assertIn("on the main branch", self.midway("know", "reword", "id:lesson-hand", "The hand way, reworded."))
+        self.assertIn("reworded", self.git_out(org, "grep", "-h", "hand way", "HEAD"))
+        self.assertIn("on the main branch", self.midway("know", "delete", "id:lesson-gone"))
+        self.assertEqual(self.git_out(org, "grep", "-l", "lesson-gone", "HEAD"), "")
+        bare = Path(self.tmp.name) / "shared.git"
+        subprocess.run(["git", "init", "--quiet", "--bare", "--initial-branch=main", str(bare)], check=True)
+        self.midway("org", "publish", str(bare))
+        settings = Path(self.env["MIDWAY_HOME"]) / "settings.json"
+        settings.write_text(json.dumps({**json.loads(settings.read_text()), "org": {"remote": str(bare), "maintainer": False}}))
+        (folder / "lesson-third.ttl").write_text('id:lesson-third a mw:Lesson ; rdfs:label "third" ; mw:statement "The third way." ; '
+                                                 'mw:evidence "e" .\n')
+        subprocess.run(["git", "-C", str(org), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(org), "commit", "--quiet", "-m", "Written by hand"], check=True, env=self.env)
+        subprocess.run(["git", "-C", str(org), "push", "--quiet", "origin", "HEAD:main"], check=True)
+        self.add('id:lesson-third rdfs:comment "More to it." .')  # shared for review, into the file written by hand
+        branch = self.git_out(bare, "for-each-ref", "--format=%(refname:short)", "refs/heads/knowledge/").split()[0]
+        merged = self.git_out(bare, "show", f"{branch}:graphs/lessons/lesson-third.ttl")
+        self.assertIn("The third way.", merged)
+        self.assertIn("More to it.", merged)
+
+    def test_a_delete_never_puts_back_in_use_what_the_thing_kept_out_of_it(self):
+        """A rule an older `retire --by` superseded stays retired, and a connection only a deleted tool reached is never
+        used on its own: such a delete names what must go with it."""
+        self.add('id:lesson-a a mw:Lesson ; rdfs:label "A" ; mw:statement "The first way." ; mw:evidence "e" .')
+        self.add('id:lesson-b a mw:Lesson ; rdfs:label "B" ; mw:statement "The second way." ; mw:evidence "e" ; '
+                 'mw:supersedes id:lesson-a .')
+        self.assertNotIn("The first way.", self.midway("know", "run", "rules-for", "text=way"), "superseded, so retired")
+        refused = self.midway("know", "delete", "id:lesson-b", ok=False)
+        self.assertIn("id:lesson-a back in use", refused)
+        self.assertIn("`midway know delete id:lesson-a id:lesson-b`", refused)
+        found = self.midway("know", "run", "rules-for", "text=way")
+        self.assertIn("The second way.", found, "nothing changed")
+        self.assertNotIn("The first way.", found)
+        self.assertIn("Deleted id:lesson-a, id:lesson-b from the lessons graph.", self.midway("know", "delete", "id:lesson-a", "id:lesson-b"))
+        self.add("""
+            id:tool-old a mw:Tool ; rdfs:label "Old wiki" ; mw:provides mw:Wiki ; mw:reachedBy id:binding-old .
+            id:binding-old a mw:Binding ; rdfs:label "Old wiki MCP" ; mw:mode "mcp" ; mw:mcpServer "oldwiki" .
+            id:tool-new a mw:Tool ; rdfs:label "New wiki" ; mw:provides mw:Wiki ; mw:reachedBy id:binding-new .
+            id:binding-new a mw:Binding ; rdfs:label "New wiki MCP" ; mw:mode "mcp" ; mw:mcpServer "newwiki" .
+        """, graph="tools")
+        refused = self.midway("know", "retire", "id:tool-old", "--by", "id:tool-new", ok=False)
+        self.assertIn("id:binding-old back in use", refused)
+        self.midway("know", "delete", "id:tool-old", "id:binding-old")
+        self.assertEqual(self.midway("know", "sparql", "ASK { { id:binding-old ?p ?o } UNION { id:tool-old ?q ?v } }").strip(), "False")
+
+    def test_delete_is_refused_where_the_ontology_would_not_fit_its_shapes(self):
+        self.add('id:environment-test a mw:Environment ; rdfs:label "Test" .\n'
+                 'id:account-x a mw:TestAccount ; rdfs:label "X" ; mw:forEnvironment id:environment-test ; mw:username "x" ; '
+                 'mw:secretRef "X_PASSWORD" .', graph="interview")
+        self.assertIn("would not fit the shapes", self.midway("know", "delete", "id:environment-test", ok=False))
+        self.assertIn("Test", self.midway("know", "show", "id:environment-test"))
+
+    def test_a_refresh_job_changes_only_its_own_graph(self):
+        """A job reads pages anyone can write: it writes its own graph alone, and never retires, replaces, rewords, shares or
+        accepts what is not its own."""
+        self.add('id:lesson-mine a mw:Lesson ; rdfs:label "Mine" ; mw:statement "My way." ; mw:evidence "e" .')
+        proposed = Path(self.env["MIDWAY_HOME"]) / "proposed" / "wiki.ttl"
+        proposed.parent.mkdir(parents=True)
+        proposed.write_text('id:page-y rdfs:label "y" .')
+        self.env["MIDWAY_JOB"] = "wiki"
+        self.add('id:page-x rdfs:label "x" ; mw:evidence "e" .', graph="wiki")
+        for change in ('id:lesson-mine mw:retired true .', 'id:page-x mw:supersedes id:lesson-mine .',
+                       'id:lesson-mine mw:statement "A job\'s way." .'):
+            self.assertIn("never retires, replaces or rewords", self.add(change, graph="wiki", ok=False), change)
+        self.assertIn("writes only its own graph", self.add('id:lesson-mine mw:retired true .', ok=False))
+        self.assertIn("writes only its own graph", self.midway("know", "add", "--graph", "people", "--replace",
+                                                               stdin='id:page-z rdfs:label "z" .', ok=False))
+        self.assertIn("never accepts", self.midway("know", "accept", "--graph", "wiki", ok=False))
+        self.assertIn("never rewords a rule", self.midway("know", "reword", "id:lesson-mine", "x", ok=False))
+        self.assertIn("never shares", self.midway("know", "share", ok=False))
+        self.add('id:page-x mw:retired true .', graph="wiki")  # its own graph's fact
+        del self.env["MIDWAY_JOB"]
+        self.assertIn("My way.", self.midway("know", "run", "rules-for", "text=way"))
+
+    def test_the_setup_pages_delete_refuses_what_know_delete_refuses(self):
+        self.add(INSTALL, graph="install")
+        self.add('id:system-x a mw:System ; rdfs:label "X" .', graph="code")
+        self.add('id:lesson-a a mw:Lesson ; rdfs:label "A" ; mw:statement "The first way." ; mw:evidence "e" .')
+        self.add('id:lesson-b a mw:Lesson ; rdfs:label "B" ; mw:statement "The second way." ; mw:evidence "e" ; '
+                 'mw:supersedes id:lesson-a .')
+        code = ("from midway import setup_server as s, ontology; s.onto = ontology.Ontology(); import json; "
+                "print(json.dumps([s.delete({'id': i}) for i in ('id:system-x', 'id:lesson-b', 'id:lesson-a', 'id:lesson-b')]))")
+        done = subprocess.run(["uv", "run", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
+                               "python", "-c", code], capture_output=True, text=True, timeout=300,
+                              env={**self.env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib")})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        job, alone, first, then = json.loads(done.stdout.strip().splitlines()[-1])
+        self.assertFalse(job["ok"])
+        self.assertIn("the code refresh job", " ".join(job["problems"]))
+        self.assertFalse(alone["ok"])
+        self.assertIn("id:lesson-a back in use", " ".join(alone["problems"]))
+        self.assertTrue(first["ok"], first)
+        self.assertTrue(then["ok"], then)
+        self.assertNotIn("way.", self.midway("know", "run", "rules-for", "text=way"))
 
     def test_reword_replaces_one_rules_statement_and_keeps_the_rest(self):
         self.add(INSTALL, graph="install")
@@ -380,6 +528,15 @@ class Midway(unittest.TestCase):
         self.assertIn("more than one graph", refused)
         self.assertIn("then `midway know delete", refused, "the old one is deleted, never kept retired")
         self.assertIn("Give the new statement", self.midway("know", "reword", "id:lesson-two", stdin=" ", ok=False))
+        self.add('id:lesson-both a mw:Lesson ; rdfs:label "Both" ; mw:statement "Hello."@en, "Bonjour."@fr ; mw:evidence "e" .')
+        self.assertIn("2 statements", self.midway("know", "reword", "id:lesson-both", "Hi.", ok=False))
+        self.add('id:lesson-fr a mw:Lesson ; rdfs:label "Fr" ; mw:statement "Bonjour."@fr ; mw:evidence "e" .')
+        self.midway("know", "reword", "id:lesson-fr", "Salut.")
+        self.assertEqual(self.midway("know", "sparql", 'ASK { id:lesson-fr mw:statement "Salut."@fr }').strip(), "True")
+        self.add('id:lesson-held a mw:Lesson ; rdfs:label "Held" ; mw:statement "s" ; mw:evidence "e" .', graph="raised-lessons")
+        refused = self.midway("know", "reword", "id:lesson-held", "t", ok=False)
+        self.assertIn("in a merge request in review", refused)
+        self.assertIn("`midway org drop id:lesson-held`", refused)
 
     # ----- reasoning -----
 
