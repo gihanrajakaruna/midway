@@ -101,6 +101,7 @@ class Ontology:
         self.shared = set() if scope == "personal" else org.load(self.store, TURTLE_PREFIXES, graph)
         if DATA.exists():
             self.store.load(path=str(DATA), format=ox.RdfFormat.TRIG)
+        org.fence(self.store, self.shared, graph)
         if scope:
             for name in self.graph_names():
                 if org.personal(name) != (scope == "personal"):

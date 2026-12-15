@@ -122,8 +122,8 @@ def delete(o, things: list[str], fresh: bool = False):
     names = sorted({q.graph_name.value[len(NS["g"]):] for q in quads})
     shared = [n for n in names if graph(n) in o.shared]
     named = ", ".join(short(ox.NamedNode(t)) for t in sorted(targets))
-    told = ", ".join(sorted({short(ox.NamedNode(t)) for t in targets for q in quads  # the organisation hears only of its own
-                             if q.graph_name in o.shared and t in (q.subject.value, q.object.value)}))
+    theirs = {t for t in targets for q in quads if q.graph_name in o.shared and t in (q.subject.value, q.object.value)}
+    told = ", ".join(short(ox.NamedNode(t)) for t in sorted(theirs))  # the organisation hears only of its own
     before = org.kept(o)
     org.remove(o, targets)
     o.reason()
@@ -136,7 +136,7 @@ def delete(o, things: list[str], fresh: bool = False):
     ok, report = o.validate()
     if not ok:
         sys.exit("Refused, the ontology would not fit the shapes without it:\n" + report)
-    link = org.forget(targets, f"Delete {told}") if shared else ""  # first, so a failure leaves this install as it was
+    link = org.forget(theirs, f"Delete {told}") if shared else ""  # first, so a failure leaves this install as it was
     local = [n for n in names if n not in shared]
     if local:
         o.save(f"Delete {named}")
@@ -149,7 +149,11 @@ def delete(o, things: list[str], fresh: bool = False):
 
 CLAIMS = ("statement", "appliesTo", "appliesAt", "retired")
 OVERREACH = ("Refused: a refresh job reads pages anyone can write, so it never retires, replaces or rewords what another graph "
-             "holds, nor changes whom a rule applies to. Only its own graph's facts change with its sources.")
+             "holds, nor makes a rule apply to a person, an orchestrator or an install. Only its own graph's facts change with "
+             "its sources.")
+# the terms the reasoner works more facts out from (ontology.RULES): a job writes facts, never the terms they are read by
+AXIOMS = ("rdfs:subPropertyOf", "rdfs:subClassOf", "owl:inverseOf")
+AXIOM_KINDS = ("owl:SymmetricProperty", "owl:TransitiveProperty")
 
 
 def claims(o) -> set:
@@ -159,18 +163,31 @@ def claims(o) -> set:
     return {(q.subject, q.predicate, q.object) for p in CLAIMS for q in o.store.quads_for_pattern(None, ox.NamedNode(NS["mw"] + p), None)}
 
 
-def overreach(o, job: str, before: set) -> bool:
-    """Whether a job's write gave another graph's rule a statement, scope or retirement it did not have, directly or through
-    what the reasoner works out from it (a sub-property, an inverse, a supersedes). A rule of the job's own graph is its
-    own to change, even where another graph says more about it."""
+def overreach(o, job: str, before: set, written) -> bool:
+    """Whether a job's write reaches past its own graph: a statement, scope or retirement for a rule another graph states (or
+    a thing another graph holds, to retire), written in so many words or worked out by the reasoner since; or a rule made
+    to apply to a person, an orchestrator or an install, whose sessions would take it as their own. A rule of the job's own
+    graph is otherwise its own to change, even where another graph says more about it."""
     import pyoxigraph as ox
     from .ontology import NS, graph
     mine = {graph(job), o.SCHEMA_G, o.INFERRED_G, graph("meta")}
-    statement, retired = ox.NamedNode(NS["mw"] + "statement"), ox.NamedNode(NS["mw"] + "retired")
+    mw, kind = NS["mw"], ox.NamedNode(NS["rdf"] + "type")
+    statement, retired, supersedes, applies = (ox.NamedNode(mw + p) for p in ("statement", "retired", "supersedes", "appliesTo"))
+    people = {ox.NamedNode(mw + k) for k in ("Person", "Orchestrator", "Installation")}
 
-    def elsewhere(s, p=None) -> bool:
-        return any(q.graph_name not in mine for q in o.store.quads_for_pattern(s, p, None))
-    return any(elsewhere(s) if p == retired else elsewhere(s, statement) for s, p, _ in claims(o) - before)
+    def elsewhere(s, *ps) -> bool:  # another graph says what it is (or, for a rule, what it states)
+        return isinstance(s, (ox.NamedNode, ox.BlankNode)) and any(
+            q.graph_name not in mine for p in ps for q in o.store.quads_for_pattern(s, p, None))
+
+    def claimed(s, p, v) -> bool:
+        if p == retired:
+            return elsewhere(s, kind, statement)
+        if p == supersedes:
+            return elsewhere(v, kind, statement)
+        if p == applies and any(o.store.quads_for_pattern(v, kind, k) for k in people):
+            return True
+        return p.value.startswith(mw) and p.value[len(mw):] in CLAIMS and elsewhere(s, statement)
+    return any(claimed(s, p, v) for s, p, v in claims(o) - before) or any(claimed(t.subject, t.predicate, t.object) for t in written)
 
 
 def know(args):
@@ -249,18 +266,19 @@ def know(args):
             sys.exit("Refused: a refresh job reads pages anyone can write, so it never writes a routine (mw:Routine), whose prompt "
                      "would run unattended on a schedule. Only the principal or the organisation's approvers declare one.")
         job = os.environ.get("MIDWAY_JOB")
+        if job and any(short(t.predicate) in AXIOMS or (t.predicate.value == NS["rdf"] + "type" and short(t.object) in AXIOM_KINDS)
+                       for t in triples):
+            sys.exit("Refused: a refresh job reads pages anyone can write, so it writes facts, never the terms they are read by "
+                     "(a sub-property, sub-class, inverse or kind of property), which would change what every other fact says.")
         if job and (args.action == "accept" or args.graph != job):
             sys.exit(f"Refused: a refresh job reads pages anyone can write, so it writes only its own graph ({job}), and never "
                      "accepts what was proposed for the principal.")
         if job and not args.replace and (graph(args.graph) in o.shared or (org.joined() and org.business(args.graph))):
             sys.exit("Refused: a refresh job reads pages anyone can write, so it never shares facts with the organisation. It "
                      f"writes its own graph whole: `midway know add --graph {job} --replace`.")
-        deleting = {t for p in org.proposals() if p.get("pending") and p.get("change") == "delete" for t in p.get("things", [])}
-        doomed = sorted(deleting & ({t.subject.value for t in triples} | {t.object.value for t in triples if isinstance(t.object, ox.NamedNode)}))
-        if doomed:
-            sys.exit(f"Refused: {', '.join(short(ox.NamedNode(t)) for t in doomed)} is being deleted in a merge request in review, so "
-                     "nothing new is said about it here. If that merge request is closed unmerged, `midway org drop --closed "
-                     f"{short(ox.NamedNode(doomed[0]))}`, then add it again.")
+        why = org.being_deleted(triples)
+        if why:
+            sys.exit("Refused: " + why)
         said = claims(o) if job else set()  # what rules say before a job writes: it may change that only for its own
         unread = o.unread(triples)
         if unread["lookalike"]:
@@ -277,7 +295,7 @@ def know(args):
             from .ontology import TURTLE_PREFIXES
             o.store.load(input=TURTLE_PREFIXES + text, format=ox.RdfFormat.TURTLE, to_graph=graph(args.graph))
             o.reason()
-            if job and overreach(o, job, said):
+            if job and overreach(o, job, said, triples):
                 sys.exit(OVERREACH)
             ok, report = o.validate()
             if not ok:
@@ -301,7 +319,7 @@ def know(args):
                 sys.exit(f"Refused: the {args.graph} graph is the business's, and these are personal or secret. Add a personal fact "
                          "to the principal graph (--graph principal), and keep a secret in the keychain:\n- " + "\n- ".join(refused))
         written = o.add(text, args.graph, replace=args.replace)
-        if job and overreach(o, job, said):
+        if job and overreach(o, job, said, triples):
             sys.exit(OVERREACH)
         ok, report = o.validate()
         if not ok:

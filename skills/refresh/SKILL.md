@@ -9,7 +9,7 @@ Background jobs keep the ontology current with no one involved. `midway jobs lis
 
 ## Every job
 - Reads its rules first: `midway know run rules-for text=<job>`.
-- Writes only its own graph, named after the job, and always whole: `midway know add --graph <job> --replace`. Facts from the interview and from lessons survive every refresh. `midway know` refuses a job's write to any other graph or to another graph's rules, and never lets a job delete, reword, share or accept.
+- Writes only its own graph, named after the job, and always whole: `midway know add --graph <job> --replace`. Facts from the interview and from lessons survive every refresh. `midway know` refuses a job's write to any other graph or to another graph's rules, a rule that applies to a person, and the terms the reasoner reads (a sub-property, an inverse), and never lets a job delete, reword, share or accept.
 - When the job's graph is the organisation's shared knowledge, it runs only on the maintainer's install, where `--replace` pushes the whole graph to the repository's main branch; elsewhere `midway jobs install` skips it and `midway jobs run` says so.
 - When a rule says the job's facts need the principal's confirmation, it proposes instead (`midway know add --graph <job> --replace --propose`) and lists what would change in the digest; the facts go live when the principal confirms (`midway know accept --graph <job> --replace`).
 - Keeps each fact's source: `prov:wasDerivedFrom` the page, file or record it came from, and `dcterms:modified` when that source last changed.

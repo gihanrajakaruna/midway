@@ -83,7 +83,7 @@ def protected() -> dict[str, str]:
     return {**out, **{i: "This install" for i in org.own_things(onto) if i not in out}}
 
 
-def write(parts: dict[str, list], message: str, replaced: list = (), deleted: set[str] = frozenset()) -> dict:
+def write(parts: dict[str, list], message: str, replaced: list = (), deleted: set[str] = frozenset(), fresh: bool = False) -> dict:
     """Add facts to each graph and save them if everything still fits the shapes; otherwise go back to the last saved
     state. Facts they replace go, and so does everything about a thing deleted. A business fact is committed to the business's repository by the install that maintains it; on a
     colleague's install it is held until they share it."""
@@ -93,6 +93,15 @@ def write(parts: dict[str, list], message: str, replaced: list = (), deleted: se
     secret = [t for ts in parts.values() for t in ts if org.SECRET.search(t.object.value)]
     if secret:
         return {"ok": False, "problems": ["One of these looks like a secret. Keep it in the keychain, not in a fact."]}
+    why = org.being_deleted([t for ts in parts.values() for t in ts])  # the same as `midway know add`
+    if why:
+        return {"ok": False, "problems": [why]}
+    touched = list(org.about(onto, set(deleted))) + [q for t in replaced for q in onto.store.quads_for_pattern(t.subject, t.predicate, t.object, None)]
+    if not fresh and org.remote() and any(q.graph_name in onto.shared for q in touched):
+        try:  # decided on the main branch as it is now, which the change is made on, as `midway know delete` is
+            onto = org.current()
+        except SystemExit as e:
+            return {"ok": False, "problems": [str(e)]}
     lookalike = onto.unread([t for ts in parts.values() for t in ts])["lookalike"]
     if lookalike:
         return {"ok": False, "problems": ["These use Midway's term names under another namespace, so nothing would read them: "
@@ -105,7 +114,8 @@ def write(parts: dict[str, list], message: str, replaced: list = (), deleted: se
     if refused:
         return {"ok": False, "problems": refused}
     before = org.kept(onto) if deleted else set()
-    forgotten = any(q.graph_name in onto.shared for q in org.about(onto, set(deleted)))
+    theirs = {i for i in deleted if any(q.graph_name in onto.shared for q in org.about(onto, {i}))}  # the organisation hears only of its own
+    forgotten = bool(theirs)
     if forgotten and not org.maintainer():
         return {"ok": False, "problems": ["That is your organisation's, so only an install that maintains its knowledge can delete it."]}
     org.remove(onto, set(deleted))
@@ -134,7 +144,7 @@ def write(parts: dict[str, list], message: str, replaced: list = (), deleted: se
         return {"ok": False, "problems": problems(report), "report": report}
     if forgotten:  # first, as `midway know delete` does, so a failure on the way leaves this install as it was
         try:
-            org.forget(set(deleted), message)
+            org.forget(theirs, message)
         except SystemExit as e:
             onto = Ontology()
             return {"ok": False, "problems": [str(e)]}
@@ -467,7 +477,7 @@ def delete(b):
             left = set(org.without(had, {iri}))
             name = g.value[len(NS["g"]):]
             went[name[len(org.HELD):] if name.startswith(org.HELD) else name] |= {t for t in had if t not in left}
-        result = write({}, f"Delete {b['id']}", (), {iri})
+        result = write({}, f"Delete {b['id']}", (), {iri}, fresh=True)
         return {**result, "undo": {g: org.turtle(ts).decode() for g, ts in went.items()}} if result["ok"] else result
 
 

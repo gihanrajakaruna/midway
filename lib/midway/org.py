@@ -103,6 +103,8 @@ def base(fetch: bool = True) -> str:
 
 def pull(timeout: int = 60):
     if remote():
+        if not settings().get("org", {}).get("unlinked"):  # where the check for what main deleted starts, whichever pull is first
+            save_settings({"org": {"unlinked": git("rev-parse", "HEAD", check=False).stdout.strip()}})
         git("pull", "--ff-only", "--quiet", timeout=timeout)
 
 
@@ -254,26 +256,65 @@ def sync() -> str:
     """Bring the checkout up to date, and drop held facts the organisation now shares."""
     if not (ORG / ".git").exists():
         return "This install reads no shared knowledge."
-    since = git("rev-parse", "HEAD", check=False).stdout.strip()
-    pull(timeout=30)
+    _, gone, merged, cut = brought_in(timeout=30)
     save_settings({"org": {"synced": now()}})
     head = git("log", "-1", "--format=%h %cs").stdout.strip()
-    from .ontology import Ontology
-    o = Ontology()
-    gone, merged, cut = o.forget_shared(HELD, RAISED), settle(o), unlink(o, since)
-    if gone or cut:
-        o.save(f"Shared knowledge at {head.split()[0]}: {gone} held facts are now shared, {len(cut)} deleted things unlinked")
     return f"Shared knowledge at {head}." + (f" {gone} held facts are now shared." if gone else "") + \
         (f" {merged} change{'s' * (merged != 1)} this install proposed {'are' if merged != 1 else 'is'} merged." if merged else "") + \
-        (f" The organisation deleted {', '.join(cut)}, so this install's links to {'them' if len(cut) > 1 else 'it'} went too." if cut else "")
+        (f" The organisation deleted {few(cut)}, so this install's links to {'them' if len(cut) > 1 else 'it'} went too." if cut else "")
+
+
+def brought_in(timeout: int = 60):
+    """Bring this checkout to the main branch as it is now, and settle what that brings: held facts the organisation now
+    shares, this install's changes in review that it merged, and this install's links to what it deleted. The store as it
+    then is, how many held facts went, how many changes were merged, and the things whose links went."""
+    from .ontology import Ontology
+    pull(timeout=timeout)
+    o = Ontology()
+    gone, merged = o.forget_shared(HELD, RAISED), settle(o)
+    if gone:
+        o.save(f"Shared knowledge at {git('rev-parse', '--short', 'HEAD').stdout.strip()}: {gone} held facts are now shared")
+    return o, gone, merged, caught_up(o)
+
+
+def fence(store, shared: set, graph):
+    """Take out of the organisation's graphs, in this store only, what they say about a rule this install states as its
+    own, and their retiring of one: a personal rule is never the organisation's to reword, rescope or retire, and its id
+    is easy to guess from its label, so a refresh job reading pages anyone can write could otherwise reach it."""
+    import pyoxigraph as ox
+    from .ontology import NS
+    statement, supersedes = ox.NamedNode(NS["mw"] + "statement"), ox.NamedNode(NS["mw"] + "supersedes")
+    own = {q.subject for g in PERSONAL_GRAPHS for q in store.quads_for_pattern(None, statement, None, graph(g))}
+    for rule in own:
+        for q in list(store.quads_for_pattern(rule, None, None)) + list(store.quads_for_pattern(None, supersedes, rule)):
+            if q.graph_name in shared:
+                store.remove(q)
+
+
+def few(names: list[str]) -> str:
+    """Up to three names and how many more, so a long list never fills session start."""
+    return ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+
+
+def caught_up(o) -> list[str]:
+    """Take out this install's links to what the main branch deleted since they were last checked, whichever command's
+    pull brought that in, save it, and note how far they are checked. The things whose links went."""
+    cut = unlink(o, settings().get("org", {}).get("unlinked", ""))
+    if cut:
+        o.save(f"Links to what the organisation deleted: {few(cut)}")
+    head = git("rev-parse", "HEAD", check=False).stdout.strip()
+    if head:
+        save_settings({"org": {"unlinked": head}})
+    return cut
 
 
 def unlink(o, since: str) -> list[str]:
     """Take out this install's own links to things the main branch has deleted since this commit: nothing is kept retired,
     so a link to one would leave every later write failing the shapes. The things whose links went."""
     import pyoxigraph as ox
-    from .ontology import TURTLE_PREFIXES, graph, short
-    paths = git("diff", "--name-only", "--diff-filter=DM", since, "HEAD", "--", "graphs", check=False).stdout.split() if since else []
+    from .ontology import NS, SHAPES, TURTLE_PREFIXES, short
+    paths = git("diff", "--name-only", "--no-renames", "--diff-filter=DM", since, "HEAD", "--", "graphs",
+                check=False).stdout.split() if since else []  # every file shares its prefixes, so git would pair a deleted one with any new one
     had = set()
     for path in (p for p in paths if p.endswith(".ttl")):
         try:
@@ -282,14 +323,20 @@ def unlink(o, since: str) -> list[str]:
         except SyntaxError:
             continue
     gone = {i for i in had if not any(q.graph_name != o.INFERRED_G for q in o.store.quads_for_pattern(ox.NamedNode(i), None, None))}
-    links = [q for i in sorted(gone) for q in o.store.quads_for_pattern(None, None, ox.NamedNode(i))
-             if q.graph_name not in o.shared | {o.SCHEMA_G, o.INFERRED_G, graph("meta")}]
+    shapes = ox.Store()
+    shapes.load(path=str(SHAPES), format=ox.RdfFormat.TURTLE)
+    checked = {q.object for q in shapes.quads_for_pattern(ox.NamedNode(NS["mw"] + "LinkShape"),
+                                                          ox.NamedNode("http://www.w3.org/ns/shacl#targetSubjectsOf"), None)}
+    # a thing gone has nothing said about it, only links; only those the shapes refuse go, so a rule keeps where it came from
+    links = [q for q in about(o, gone) if q.graph_name not in o.shared and q.predicate in checked]
+    for q in links:
+        o.store.remove(q)
+        if o.changed is not None:
+            o.changed.add(q.graph_name)
     if not links:
         return []
-    things = {q.object.value for q in links}
-    remove(o, things, {q.graph_name for q in links})
     o.reason()
-    return sorted(short(ox.NamedNode(i)) for i in things)
+    return sorted({short(q.object) for q in links})
 
 
 def maybe_sync() -> str:
@@ -301,7 +348,7 @@ def maybe_sync() -> str:
         if last and (datetime.now(timezone.utc) - datetime.fromisoformat(last)).total_seconds() < SYNC_EVERY:
             return ""
         return sync()
-    except (SystemExit, subprocess.TimeoutExpired, OSError) as e:
+    except (SystemExit, OSError) as e:  # a git call that does not answer in time ends in SystemExit
         return f"Shared knowledge not synced: {e}"
 
 
@@ -364,7 +411,7 @@ def proposals() -> list[dict]:
     session start that runs it, never stops on it."""
     try:
         return json.loads(PROPOSALS.read_text()) if PROPOSALS.exists() else []
-    except ValueError:
+    except (OSError, ValueError):
         return []
 
 
@@ -397,18 +444,36 @@ def in_review(iri: str) -> dict | None:
     return next((p for p in reversed(proposals()) if p.get("pending") and iri in p.get("things", [])), None)
 
 
-def reviewing(o, iri: str) -> str:
+def reviewing(o, iri: str, links: bool = False) -> str:
     """Why a thing waits on a merge request in review, or nothing: facts about it this install shared for review, or a
-    delete or reword of it this install proposed. Each says how to end it."""
+    delete or reword of it this install proposed; with links, also facts in review that link to it, which a delete
+    would break. Each names the `midway org drop` that ends it."""
     import pyoxigraph as ox
     from .ontology import NS, short
     name, pending = short(ox.NamedNode(iri)), in_review(iri)
     if pending:
         return (f"{name} is in a merge request in review{': ' + pending['url'] if pending.get('url') else ''}. Change it once "
                 f"that is merged, or close the merge request and `midway org drop --closed {name}`.")
-    if any(isinstance(q.graph_name, ox.NamedNode) and q.graph_name.value.startswith(NS["g"] + RAISED) for q in about(o, {iri})):
+    raised = [q for q in about(o, {iri}) if isinstance(q.graph_name, ox.NamedNode) and q.graph_name.value.startswith(NS["g"] + RAISED)]
+    if any(q.subject.value == iri for q in raised):
         return f"{name} is in a merge request in review. Change it once that is merged, or close the merge request and `midway org drop {name}`."
+    linking = sorted({short(q.subject) for q in raised if isinstance(q.subject, ox.NamedNode)}) if links else []
+    if linking:
+        return (f"{', '.join(linking)}, in a merge request in review, link{'s' * (len(linking) == 1)} to {name}. Delete it once "
+                "that is merged, or close the merge request and " + " and ".join(f"`midway org drop {t}`" for t in linking) + ".")
     return ""
+
+
+def being_deleted(triples) -> str:
+    """Why these facts may not be added, or nothing: they name a thing this install is deleting in a merge request still in
+    review, which they would bring back."""
+    import pyoxigraph as ox
+    from .ontology import short
+    deleting = {t for p in proposals() if p.get("pending") and p.get("change") == "delete" for t in p.get("things", [])}
+    named = {t.subject.value for t in triples} | {t.object.value for t in triples if isinstance(t.object, ox.NamedNode)}
+    doomed = [short(ox.NamedNode(t)) for t in sorted(deleting & named)]
+    return (f"{', '.join(doomed)} is being deleted in a merge request in review, so nothing new is said about it here. If that "
+            f"merge request is closed unmerged, `midway org drop --closed {doomed[0]}`, then add it again.") if doomed else ""
 
 
 def refreshed(job: str) -> str:
@@ -442,11 +507,7 @@ def settle(o, thing: str | None = None) -> int:
 def current():
     """The ontology as the main branch has it now, which a shared change is made on: this checkout brought up to date, and
     this install's changes in review settled against it."""
-    from .ontology import Ontology
-    pull()
-    o = Ontology()
-    settle(o)
-    return o
+    return brought_in()[0]
 
 
 def about(o, iris: set[str]) -> list:
@@ -500,7 +561,7 @@ def undeletable(o, iris: set[str]) -> list[str]:
         quads = about(o, {iri})
         if any(q.predicate == kind and q.object == node for q in quads):
             found.append(f"{name} is a kind of thing other entries are. Delete those entries, not the kind.")
-        why = reviewing(o, iri)
+        why = reviewing(o, iri, links=True)
         if why:
             found.append(why)
         for job in sorted({q.graph_name.value[len(NS["g"]):] for q in quads} & set(JOBS)):  # a held copy is this install's own
