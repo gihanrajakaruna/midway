@@ -105,11 +105,8 @@ def delete(o, things: list[str], fresh: bool = False):
         sys.exit("Refused: a refresh job reads pages anyone can write, so it never deletes. It replaces its own graph "
                  "(`midway know add --replace`), which leaves out what its sources no longer say.")
     targets = {iri(t) for t in things}
-    # a rule of this install's own goes from this install alone: the organisation's rule of the same id, which the fence
-    # hid here, is the organisation's and comes back into use
-    own = {r for r in targets if r in org.clashes(o)}
-    quads = [q for q in org.about(o, targets) if q.graph_name not in o.shared or
-             not own & {q.subject.value, q.object.value}]
+    quads = org.about(o, targets)  # a rule of this install's own goes from this install alone
+    own = targets & set(org.clashes(o))  # the organisation's of the same id, which the fence hid, comes back into use
     if not fresh and org.remote() and any(q.graph_name in o.shared for q in quads):  # decide on the main branch as it is now
         return delete(org.current(), things, fresh=True)
     refused = org.undeletable(o, targets)
@@ -129,10 +126,7 @@ def delete(o, things: list[str], fresh: bool = False):
     theirs = {t for t in targets for q in quads if q.graph_name in o.shared and t in (q.subject.value, q.object.value)}
     told = ", ".join(short(ox.NamedNode(t)) for t in sorted(theirs))  # the organisation hears only of its own
     before = org.kept(o)
-    org.remove(o, targets - own)
-    if own:
-        org.remove(o, own, {q.graph_name for q in quads})
-        o.store.extend(q for q in o.fenced if own & {q.subject.value, q.object.value})
+    org.remove(o, targets)
     o.reason()
     back = sorted(before - org.kept(o) - targets)
     if back:
@@ -334,9 +328,11 @@ def know(args):
                 sys.exit(f"Refused: the {args.graph} graph is the business's, and these are personal or secret. Add a personal fact "
                          "to the principal graph (--graph principal), and keep a secret in the keychain:\n- " + "\n- ".join(refused))
         if args.graph in org.PERSONAL_GRAPHS:  # the fence would hide the organisation's rule here, and a delete reach it
+            from .jobs import JOBS
             rules = {t.subject for t in triples if t.predicate.value == NS["mw"] + "statement"}
+            pages = {graph(j) for j in JOBS}  # a page anyone can write never takes an id from the principal
             for q in [*o.store, *o.fenced]:
-                if q.subject in rules and q.graph_name in o.shared:
+                if q.subject in rules and q.graph_name in o.shared - pages:
                     sys.exit(f"Refused: the organisation's {q.graph_name.value[len(NS['g']):]} graph already has {short(q.subject)}, "
                              "and a rule of this install's own under the same id would hide it here. Give yours another id.")
         if args.propose:  # checked in a copy of the store, so the live one is as it was until the principal accepts

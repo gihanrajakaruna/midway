@@ -783,9 +783,12 @@ class Midway(unittest.TestCase):
         # a clash the organisation makes later: named, and deleting the personal rule leaves the organisation's alone
         self.add(mine.replace("lesson-same", "lesson-later"), graph="principal")
         (org / "graphs" / "colleague.ttl").write_text('id:lesson-later a mw:Lesson ; rdfs:label "Later" ; '
-                                                      'mw:statement "The later way." ; mw:evidence "e" .\n')
+                                                      'mw:statement "The later way." ; mw:evidence "e" .\n'
+                                                      'id:lesson-ref a mw:Lesson ; rdfs:label "Ref" ; mw:statement "See it." ; '
+                                                      'mw:evidence "e" ; mw:appliesTo id:lesson-later .\n')
+        (org / "graphs" / "wiki.ttl").write_text('id:convention-page a mw:Document ; rdfs:label "From a page" .\n')
         subprocess.run(["git", "-C", str(org), "add", "-A"], check=True)
-        subprocess.run(["git", "-C", str(org), "commit", "--quiet", "-m", "A colleague's rule"], check=True, env=self.env)
+        subprocess.run(["git", "-C", str(org), "commit", "--quiet", "-m", "A colleague's rule, and a page"], check=True, env=self.env)
         self.assertIn("id:lesson-later is both one of this install's own rules and the organisation's",
                       self.midway("know", "validate"))
         out = self.midway("know", "delete", "id:lesson-later")
@@ -794,6 +797,21 @@ class Midway(unittest.TestCase):
         found = self.midway("know", "find", "way")
         self.assertIn("The later way.", found, "and in use here again")
         self.assertNotIn("My way.", found)
+        self.assertIn("colleague.ttl", self.git_out(org, "grep", "-l", "appliesTo id:lesson-later", "HEAD"), "nor its links")
+        # the setup page's delete is the same
+        self.add(mine.replace("lesson-same", "lesson-again"), graph="principal")
+        (org / "graphs" / "colleague.ttl").write_text((org / "graphs" / "colleague.ttl").read_text() +
+                                                      'id:lesson-again a mw:Lesson ; rdfs:label "Again" ; '
+                                                      'mw:statement "The again way." ; mw:evidence "e" .\n'
+                                                      'id:lesson-ref mw:dependsOn id:lesson-again .\n')
+        subprocess.run(["git", "-C", str(org), "commit", "--quiet", "-am", "Another rule"], check=True, env=self.env)
+        done = self.python("from midway import setup_server as s, ontology; s.onto = ontology.Ontology(); import json; "
+                           "print(json.dumps(s.delete({'id': 'id:lesson-again'})))")
+        self.assertTrue(done["ok"], done)
+        self.assertIn("The again way.", self.git_out(org, "grep", "-h", "again way", "HEAD"))
+        # a refresh job's graph comes from pages anyone can write: it never claims an id of the principal's
+        self.add(mine.replace("lesson-same", "convention-page"), graph="principal")
+        self.assertNotIn("convention-page", self.midway("know", "validate"))
 
     def test_the_setup_pages_delete_refuses_what_know_delete_refuses(self):
         self.add(INSTALL, graph="install")
