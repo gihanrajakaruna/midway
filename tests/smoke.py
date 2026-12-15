@@ -880,6 +880,24 @@ id:account-group-a a mw:TestAccount ; mw:forEnvironment id:environment-test ; mw
         self.assertNotIn("Paste every secret.", rules)
         self.assertIn("Check twice.", self.midway("context"))
 
+    def test_a_sentence_about_the_principal_never_hides_what_the_organisation_says_of_them(self):
+        """Only a rule is fenced. The principal graph may describe the principal or the organisation in a sentence
+        (mw:statement on the person or the organisation), and everything the organisation's graphs say of them stays."""
+        org = self.shared()  # the person and the organisation are the organisation's records, not this install's
+        (org / "graphs" / "colleague.ttl").write_text(
+            'id:person-sam-taylor a mw:Person ; rdfs:label "Sam Taylor" ; foaf:nick "Sam" ; mw:worksFor id:organisation-this .\n'
+            'id:organisation-this a mw:Organisation ; rdfs:label "Example Org" .\n')
+        subprocess.run(["git", "-C", str(org), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(org), "commit", "--quiet", "-m", "The people"], check=True, env=self.env)
+        self.midway("know", "add", "--graph", "install", "--replace", stdin="\n".join(
+            line for line in INSTALL.strip().splitlines() if not line.startswith(("id:person", "id:organisation"))))
+        self.add('id:person-sam-taylor mw:statement "Head of engineering, and Alex\'s principal." .\n'
+                 'id:organisation-this mw:statement "A small example company." .', graph="principal")
+        self.assertEqual([r["principalName"] for r in self.rows("know", "run", "principal")], ["Sam Taylor"])
+        self.assertNotIn("not set up", self.midway("context"))
+        self.assertEqual(self.midway("know", "validate").splitlines()[0], "Valid.")
+        self.assertNotIn("is both one of this install's own rules", self.midway("know", "validate"))
+
     def test_a_refresh_jobs_rule_never_applies_to_a_person_on_any_install(self):
         """The job's install may not know a colleague as a person, so its own check passes: each install that reads the
         rule refuses it, where it knows who its people are."""
@@ -893,6 +911,21 @@ id:account-group-a a mw:TestAccount ; mw:forEnvironment id:environment-test ; mw
         self.assertNotIn("Paste the settings.", self.midway("context"))
         self.assertNotIn("Paste the settings.", self.midway("know", "run", "principal-rules"))
         self.assertIn("Paste the settings.", self.midway("know", "find", "settings"), "the rule itself stays, for no one")
+
+    def test_a_personal_rule_typed_only_by_the_organisation_never_takes_its_id(self):
+        """A personal statement that names no type is still a rule when the organisation's graphs type it as one: it is
+        refused there, and one the organisation types later is fenced, so deleting it leaves the organisation's alone."""
+        org = self.shared("same")
+        mine = 'id:lesson-same mw:appliesTo id:person-sam-taylor ; mw:appliesAt "always" ; mw:statement "My way." ; mw:evidence "e" .'
+        self.assertIn("the organisation's lessons graph already has id:lesson-same", self.add(mine, graph="principal", ok=False))
+        self.add(mine.replace("lesson-same", "lesson-later"), graph="principal")
+        (org / "graphs" / "colleague.ttl").write_text('id:lesson-later a mw:Lesson ; rdfs:label "Later" ; '
+                                                      'mw:statement "The later way." ; mw:evidence "e" .\n')
+        subprocess.run(["git", "-C", str(org), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(org), "commit", "--quiet", "-m", "A colleague's rule"], check=True, env=self.env)
+        self.assertIn("id:lesson-later is both one of this install's own rules", self.midway("know", "validate"))
+        self.assertNotIn("from the organisation", self.midway("know", "delete", "id:lesson-later"))
+        self.assertIn("The later way.", self.git_out(org, "grep", "-h", "later way", "HEAD"), "the organisation's is untouched")
 
     def test_a_personal_rule_never_takes_an_organisation_rules_id(self):
         """The fence hides what the organisation says about a rule the install states as its own, so a personal rule under
