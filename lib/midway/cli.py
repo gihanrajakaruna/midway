@@ -165,7 +165,7 @@ def claims(o) -> set:
 
 def overreach(o, job: str, before: set, written) -> bool:
     """Whether a job's write reaches past its own graph: a statement, scope or retirement for a rule another graph states (or
-    a thing another graph holds, to retire), written in so many words or worked out by the reasoner since; or a rule made
+    a thing another graph holds anything about, to retire), written in so many words or worked out by the reasoner since; or a rule made
     to apply to a person, an orchestrator or an install, whose sessions would take it as their own. A rule of the job's own
     graph is otherwise its own to change, even where another graph says more about it."""
     import pyoxigraph as ox
@@ -175,15 +175,15 @@ def overreach(o, job: str, before: set, written) -> bool:
     statement, retired, supersedes, applies = (ox.NamedNode(mw + p) for p in ("statement", "retired", "supersedes", "appliesTo"))
     people = {ox.NamedNode(mw + k) for k in ("Person", "Orchestrator", "Installation")}
 
-    def elsewhere(s, *ps) -> bool:  # another graph says what it is (or, for a rule, what it states)
+    def elsewhere(s, *ps) -> bool:  # another graph says this of it (with none named, anything at all)
         return isinstance(s, (ox.NamedNode, ox.BlankNode)) and any(
-            q.graph_name not in mine for p in ps for q in o.store.quads_for_pattern(s, p, None))
+            q.graph_name not in mine for p in ps or (None,) for q in o.store.quads_for_pattern(s, p, None))
 
     def claimed(s, p, v) -> bool:
-        if p == retired:
-            return elsewhere(s, kind, statement)
+        if p == retired:  # a thing another graph holds, even one it only describes
+            return elsewhere(s)
         if p == supersedes:
-            return elsewhere(v, kind, statement)
+            return elsewhere(v)
         if p == applies and isinstance(v, (ox.NamedNode, ox.BlankNode)) and any(
                 next(iter(o.store.quads_for_pattern(v, kind, k)), None) for k in people):
             return True
