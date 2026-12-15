@@ -1255,6 +1255,16 @@ else:
         (Path(self.tmp.name) / "findings.md").write_text("  \n")
         self.assertIn("the comment is empty", self.review("comment", ok=False))
 
+    def test_a_review_account_never_posts_a_secret(self):
+        """A permission rule on `midway comment` lets it read a file and publish it: a token in that file is never posted."""
+        d = self.merge_request_host({"diverged_commits_count": 3})
+        findings = Path(self.tmp.name) / "findings.md"
+        for body in ("token: ghp_" + "A" * 36, "Findings, signed with bot-token"):
+            findings.write_text(body + "\n")
+            for verb in ("comment", "decline"):
+                self.assertIn("Nothing posted", self.review(verb, ok=False))
+        self.assertEqual(self.posted(d), [])
+
     def test_a_token_that_signs_in_as_anyone_else_posts_nothing(self):
         """The binding's token is the principal's by mistake: nothing goes out under the principal's name."""
         d = self.merge_request_host({"diverged_commits_count": 3})

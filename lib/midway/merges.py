@@ -68,6 +68,9 @@ def body_of(path: str) -> str:
     text = (sys.stdin.read() if path == "-" else open(path, encoding="utf-8").read()).strip()
     if not text:
         sys.exit("Nothing posted: the comment is empty.")
+    from .org import SECRET
+    if SECRET.search(text):  # a comment is published: a file the command can read is never a way to post a secret
+        sys.exit("Nothing posted: the comment looks like it holds a secret. Keep it in the keychain, not in a comment.")
     return text
 
 
@@ -79,12 +82,16 @@ def approve(project: str, iid: str, account: str, sha: str):
 def comment(project: str, iid: str, account: str, sha: str, path: str):
     body = body_of(path)
     token = signed_in(account)
+    if token in body:
+        sys.exit("Nothing posted: the comment holds the review account's own token.")
     (comment_github if provider() == "github" else comment_gitlab)(project, iid, account, sha, token, body)
 
 
 def decline(project: str, iid: str, account: str, sha: str, path: str):
     body = body_of(path)
     token = signed_in(account)
+    if token in body:
+        sys.exit("Nothing posted: the comment holds the review account's own token.")
     (decline_github if provider() == "github" else decline_gitlab)(project, iid, account, sha, token, body)
 
 
