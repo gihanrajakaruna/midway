@@ -422,7 +422,19 @@ def context(_):
     except Exception:
         pass
     from . import updates  # a newer Midway waiting in its marketplace; never fails or slows the session
-    print(session_context(o, synced, updates.session_note())[0])
+    print(session_context(o, synced, updates.session_note(), folder=folder_note(o))[0])
+
+
+def folder_note(o) -> str:
+    """Session start's word on the session's folder (folderguard), from the hook's event on stdin; "" run by hand."""
+    try:
+        event = json.loads(sys.stdin.read() or "{}") if not sys.stdin.isatty() else {}
+        who = o.run("principal")
+        from . import folderguard
+        return folderguard.session_note(event if isinstance(event, dict) else {},
+                                        (who[0].get("orchestratorName") if who else None) or "the orchestrator")
+    except Exception:  # never fail the session for it
+        return ""
 
 
 def session_start_room():
@@ -436,7 +448,7 @@ def session_start_room():
               "Shorten one, or set it to the stage it matters at (mw:appliesAt) instead of always.")
 
 
-def session_context(o, synced: str = "", update: list[str] | None = None) -> tuple[str, list[str]]:
+def session_context(o, synced: str = "", update: list[str] | None = None, folder: str = "") -> tuple[str, list[str]]:
     """The orchestrator's session-start text, and the labels of any "always" rules it names without printing, to fit."""
     from . import org
     who = o.run("principal")
@@ -526,7 +538,7 @@ def session_context(o, synced: str = "", update: list[str] | None = None) -> tup
     pick = {k: 0 for k in parts}
 
     def text() -> str:
-        return guide.rstrip("\n") + "\n" + how() + lost + missing + "".join(parts[k][pick[k]] for k in ("update", "shared", "threads", "queries", "holds"))
+        return folder + guide.rstrip("\n") + "\n" + how() + lost + missing + "".join(parts[k][pick[k]] for k in ("update", "shared", "threads", "queries", "holds"))
 
     # a waiting update shortens early, and gives way to the principal's "always" rules last
     parts["update"] = [*parts["update"], ""] if parts["update"][-1] else parts["update"]
@@ -646,6 +658,9 @@ def main():
                                     "reads the event on stdin)").set_defaults(
         fn=lambda a: __import__("midway.windowguard", fromlist=["hook"]).hook(sys.stdin.read()))
 
+    sub.add_parser("folder-guard", help="refuse switching a repository's shared checkout off its default branch (the hook, "
+                                        "through hooks/folder-hook; reads the event on stdin)").set_defaults(
+        fn=lambda a: __import__("midway.folderguard", fromlist=["hook"]).hook(sys.stdin.read()))
     sub.add_parser("home-guard", help="in the home session, notice work that belongs in a session of its own, and settle a "
                                       "session the app archived (the hook; reads the event on stdin)").set_defaults(
         fn=lambda a: __import__("midway.homeguard", fromlist=["hook"]).hook(sys.stdin.read()))

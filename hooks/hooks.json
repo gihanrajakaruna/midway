@@ -1,5 +1,5 @@
 {
-  "description": "Midway: every session starts with the orchestrator's guide, the ontology's summary and its open threads; a compaction is told what a hand-over keeps, and is followed by the sessions working on open threads; a plugin command the principal types opens a thread in its memory; in the orchestrator's home session each prompt carries the reminder to answer first, a turn that makes many calls outside home's own tools is told so and never refused, and an archived session is settled on its thread; an order sent to a session is put beside its next tool result, as a signal to stop and take the sender's message; an observability or time-series read wider than the install allows is refused.",
+  "description": "Midway: every session starts with the orchestrator's guide, the ontology's summary and its open threads; a compaction is told what a hand-over keeps, and is followed by the sessions working on open threads; a plugin command the principal types opens a thread in its memory; in the orchestrator's home session each prompt carries the reminder to answer first, a turn that makes many calls outside home's own tools is told so and never refused, and an archived session is settled on its thread; an order sent to a session is put beside its next tool result, as a signal to stop and take the sender's message; an observability or time-series read wider than the install allows is refused; a session started at the workspace root, or in a repository's shared checkout, is told so at its start, and switching a shared checkout off its default branch is refused.",
   "hooks": {
     "SessionStart": [
       {
@@ -41,6 +41,16 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/midway\" window-guard",
             "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/folder-hook\"",
+            "timeout": 10
           }
         ]
       },
