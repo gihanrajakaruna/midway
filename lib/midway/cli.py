@@ -335,9 +335,12 @@ def know(args):
         if args.graph in org.PERSONAL_GRAPHS:  # the fence would hide the organisation's rule here, and a delete reach it
             from .jobs import JOBS
             kinds = org.rule_kinds(o.store, graph)  # only a rule: a sentence about a person or the organisation hides nothing
-            typed = {t.subject for t in triples if t.predicate.value == NS["rdf"] + "type" and t.object in kinds}
-            rules = {t.subject for t in triples if t.predicate.value == NS["mw"] + "statement"} & \
-                (typed | org.personal_rules(o.store, graph))
+            types = {}
+            for t in triples:
+                if t.predicate.value == NS["rdf"] + "type":
+                    types.setdefault(t.subject, set()).add(t.object)
+            rules = {t.subject for t in triples if t.predicate.value == NS["mw"] + "statement"
+                     and org.is_rule(o.store, t.subject, kinds, types.get(t.subject, ()))}
             pages = {graph(j) for j in JOBS}  # a page anyone can write never takes an id from the principal
             for q in [*o.store, *o.fenced]:
                 if q.subject in rules and q.graph_name in o.shared - pages:

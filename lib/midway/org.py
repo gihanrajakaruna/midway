@@ -283,7 +283,7 @@ def brought_in(timeout: int = 60):
 
 
 def rule_kinds(store, graph) -> set:
-    """mw:Rule and every kind of rule the schema defines under it."""
+    """mw:Rule and every kind of rule under it, in the schema or in any graph that adds a kind."""
     import pyoxigraph as ox
     from .ontology import NS
     sub, kinds, todo = ox.NamedNode(NS["rdfs"] + "subClassOf"), set(), [ox.NamedNode(NS["mw"] + "Rule")]
@@ -291,20 +291,28 @@ def rule_kinds(store, graph) -> set:
         kind = todo.pop()
         if kind not in kinds:
             kinds.add(kind)
-            todo += [q.subject for q in store.quads_for_pattern(None, sub, kind, graph("schema"))]
+            todo += [q.subject for q in store.quads_for_pattern(None, sub, kind, None)]
     return kinds
 
 
-def personal_rules(store, graph) -> set:
-    """The rules this install states as its own: what a personal graph gives a statement and calls a rule (mw:Rule or a
-    kind of it). The principal graph may also describe a person or the organisation in a sentence; that is no rule, and
-    the organisation's graphs keep everything they say of it."""
+def is_rule(store, thing, kinds: set, types=()) -> bool:
+    """Whether a thing given a statement is a rule: typed as a kind of rule in any graph (or in `types`, the triples about to
+    be added), or typed as nothing at all. A person or the organisation, typed as such, is described, not ruled."""
     import pyoxigraph as ox
     from .ontology import NS
-    statement, a, kinds = ox.NamedNode(NS["mw"] + "statement"), ox.NamedNode(NS["rdf"] + "type"), rule_kinds(store, graph)
-    personal = [graph(g) for g in PERSONAL_GRAPHS]
-    said = {q.subject for g in personal for q in store.quads_for_pattern(None, statement, None, g)}
-    return {s for s in said if any(q.object in kinds for g in personal for q in store.quads_for_pattern(s, a, None, g))}
+    said = {q.object for q in store.quads_for_pattern(thing, ox.NamedNode(NS["rdf"] + "type"), None, None)} | set(types)
+    return not said or bool(said & kinds)
+
+
+def personal_rules(store, graph) -> set:
+    """The rules this install states as its own: what a personal graph gives a statement and is a rule (is_rule). The
+    principal graph may also describe a person or the organisation in a sentence; that is no rule, and the organisation's
+    graphs keep everything they say of it."""
+    import pyoxigraph as ox
+    from .ontology import NS
+    statement, kinds = ox.NamedNode(NS["mw"] + "statement"), rule_kinds(store, graph)
+    said = {q.subject for g in PERSONAL_GRAPHS for q in store.quads_for_pattern(None, statement, None, graph(g))}
+    return {s for s in said if is_rule(store, s, kinds)}
 
 
 def fence(store, shared: set, graph) -> list:
