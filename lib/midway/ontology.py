@@ -98,6 +98,8 @@ class Ontology:
         self.store = ox.Store()
         self.store.load(path=str(SCHEMA), format=ox.RdfFormat.TURTLE, to_graph=self.SCHEMA_G)
         # the organisation's graphs, never saved here
+        # the commit the shared graphs are read at, read first: a pull while they load leaves them newer, never older
+        self.org_head = "" if scope == "personal" else org.head()
         self.shared = set() if scope == "personal" else org.load(self.store, TURTLE_PREFIXES, graph)
         if DATA.exists():
             self.store.load(path=str(DATA), format=ox.RdfFormat.TRIG)

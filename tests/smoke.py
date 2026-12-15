@@ -505,6 +505,18 @@ class Midway(unittest.TestCase):
         self.assertEqual(self.midway("know", "sparql", "ASK { id:note-mine mw:appliesTo id:lesson-stays }").strip(), "False")
         self.assertIn("valid", self.midway("org", "check"))
 
+    def test_a_pull_after_the_store_was_loaded_never_skips_a_deletions_links(self):
+        """The bookmark is the commit the store was loaded from: another process's pull in between leaves the deletion it
+        brought for the next check, not marked as checked."""
+        self.shared("x")
+        self.add('id:note-mine rdfs:label "Mine" ; mw:appliesTo id:lesson-x .', graph="install")
+        self.midway("org", "sync")
+        cut = self.python("import json\nfrom midway import org\nfrom midway.ontology import Ontology\no = Ontology()\n"
+                          "org.git('rm', '--quiet', 'graphs/lessons/lesson-x.ttl')\n"
+                          "org.git('commit', '--quiet', '-m', 'Delete id:lesson-x')  # another process pulls it in\n"
+                          "first = org.caught_up(o)\nprint(json.dumps([first, org.caught_up(Ontology())]))")
+        self.assertEqual(cut, [[], ["id:lesson-x"]])
+
     def test_a_sync_takes_out_links_to_what_was_deleted_however_its_file_changed(self):
         """Every file starts with the same prefixes, so git would pair a deleted file with any new one as a rename; a thing
         can also share a file, which stays when it is taken out. A rule keeps where it came from."""
