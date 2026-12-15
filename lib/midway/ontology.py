@@ -73,6 +73,16 @@ def expand(name: str) -> str:
     return next((uri + name[len(p) + 1:] for p, uri in NS.items() if name.startswith(p + ":")), name)
 
 
+def iri(word: str) -> str:
+    """A thing's IRI from `id:<name>`, `<name>`, a prefixed name such as `mw:Tracker`, a full urn or any other full IRI
+    (one written under another namespace): how every command reads the thing it is given."""
+    word = word.strip().removeprefix("<").removesuffix(">")
+    if word.startswith("urn:") or "://" in word:
+        return word
+    full = expand(word)
+    return full if full != word else NS["id"] + word
+
+
 def literal(text: str) -> str:
     return '"' + str(text).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
 
