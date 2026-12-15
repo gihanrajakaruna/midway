@@ -77,17 +77,18 @@ def update(thread_id: str, dropped: str | None = None, **fields: str | None) -> 
     for thread in items:
         if thread["id"] == thread_id:
             changes = {k: v for k, v in fields.items() if v}
-            if changes.get("state") == CLOSED and thread.get("record") and not dropped:
+            record = changes.get("record") or thread.get("record")  # a record named in the same update counts
+            if changes.get("state") == CLOSED and record and not dropped:
                 from . import records
-                problem = records.close_problem(thread["record"])
+                problem = records.close_problem(record)
                 if problem:
-                    raise SystemExit(f"Not closed: {problem}. `midway record status {thread['record']}` says what is missing. "
+                    raise SystemExit(f"Not closed: {problem}. `midway record status {record}` says what is missing. "
                                      "Work given up closes with --dropped \"<why>\".")
             if dropped:
                 changes["note"] = f"Dropped: {dropped}"
-                if thread.get("record"):  # no session is held for work that was given up
+                if record:  # no session is held for work that was given up
                     from . import records
-                    records.unbind(thread["record"])
+                    records.unbind(record)
             if started_by_principal(thread):
                 thread["principal"] = True  # kept when a new note replaces the one the prompt hook wrote
             thread.update(changes, updated=now().isoformat(timespec="minutes"))

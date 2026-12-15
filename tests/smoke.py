@@ -1740,6 +1740,31 @@ else:
         self.assertIn("closed", self.midway("memory", "close", other, "--dropped", "the principal stopped the work"))
         self.assertIn("Dropped: the principal stopped the work", self.midway("memory", "threads", "--all"))
 
+    def test_a_session_that_ran_a_records_gates_gives_it_no_verdict(self):
+        """Never bound, or bound and then dropped, it still did the work: like approve, a verdict needs a session that did not."""
+        self.gated()
+        work = {"CLAUDE_CODE_SESSION_ID": "cc-gates"}
+        self.midway("record", "gate", "fix-export", "inventory", "echo large", env=work)
+        self.flag().write_text("")
+        self.midway("record", "gate", "fix-export", "contract", self.contract(), env=work)
+        self.flag().unlink()
+        self.midway("record", "gate", "fix-export", "contract", env=work)
+        self.assertIn("did the work", self.midway("record", "verdict", "fix-export", "pass", "--by", "verifier",
+                                                   stdin="V1 met.", ok=False, env=work))
+        self.assertIn("orchestrator's decision", self.midway("record", "verifier", "fix-export", "none", "--reason", "x",
+                                                             ok=False, env=work))
+        self.midway("record", "verifier", "fix-export", "needed", env={"CLAUDE_CODE_SESSION_ID": "cc-home"})
+        self.assertIn("verdict pass recorded", self.midway("record", "verdict", "fix-export", "pass", "--by", "verifier",
+                                                           stdin="V1 met.", env={"CLAUDE_CODE_SESSION_ID": "cc-verifier"}))
+
+    def test_a_fail_line_on_standard_error_counts_and_a_close_waits_on_the_record_it_names(self):
+        self.gated()
+        self.midway("record", "gate", "fix-export", "inventory", "echo large")
+        out = self.midway("record", "gate", "fix-export", "contract", 'printf ok; echo "FAIL export of 1 row" >&2; exit 0')
+        self.assertIn("1 failing", out)  # not run together with stdout's last line, and so not lost
+        self.midway("memory", "open", "--title", "Fix the export")
+        self.assertIn("Not closed", self.midway("memory", "update", "t-001", "--state", "closed", "--record", "fix-export", ok=False))
+
     def test_a_bound_session_cannot_end_its_turn_while_its_contract_is_red(self):
         self.gated()
         self.assertIn("does not say which session", self.midway("record", "bind", "fix-export", ok=False))

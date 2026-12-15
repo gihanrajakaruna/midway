@@ -285,7 +285,7 @@ def gate_contract(name: str, command: str | None, reason: str | None, by: str | 
                          f"fails and exiting non-zero while any does: midway record gate {name} contract \"<command>\".")
     note_author(name)
     code, output, errors = _run(command)
-    output += errors
+    output += ("\n" if output and not output.endswith("\n") else "") + errors  # a FAIL line on stderr starts a line
     count = failing(output)
     if code != 0 and count == 0:
         count = 1  # a failing command that names no item still fails as one
@@ -327,9 +327,9 @@ def set_verifier(name: str, needed: str, reason: str | None, by: str | None) -> 
         raise SystemExit("Say needed or none.")
     if needed == "none" and not reason:
         raise SystemExit("Say why this work needs no verifier, with --reason (a question answered, a read of code).")
-    if caller_bound_to(name):
-        raise SystemExit("This session is bound to the record, so it is the one doing the work: whether the work needs a "
-                         "verifier is the orchestrator's decision, made from its own session.")
+    if caller_bound_to(name) or authored():
+        raise SystemExit("This session is bound to a run record or ran its gates, so it is one doing the work: whether the "
+                         "work needs a verifier is the orchestrator's decision, made from its own session.")
     with changing(name) as data:
         data["verifier"] = {"needed": needed == "needed", "at": now(), **({"reason": reason} if reason else {})}
     add(name, "verifier", f"Verifier {'needed' if needed == 'needed' else 'not needed'}" + (f": {reason}" if reason else "."), by=by)
@@ -344,8 +344,9 @@ def verdict(name: str, outcome: str, text: str, by: str | None) -> str:
         raise SystemExit("A verdict is pass or fail.")
     if not by:
         raise SystemExit("Say which verifier gives it, with --by.")
-    if caller_bound_to(name):
-        raise SystemExit("This session is bound to the record, so it did the work: a verdict comes from a verifier that did not.")
+    if caller_bound_to(name) or authored():
+        raise SystemExit("This session is bound to a run record or ran its gates, so it did the work: a verdict comes from a "
+                         "verifier that did not.")
     if not CRITERION.search(text or ""):
         raise SystemExit("A verdict goes criterion by criterion (V1, V2, ...), each with its evidence, on stdin.")
     with changing(name) as data:
