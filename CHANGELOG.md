@@ -16,6 +16,8 @@ Home answers first, hands work over and asks only what is needed, and a check th
 - Ask and sessions skills: a question the principal passed on is answered with a reply ready to send. The ask skill no longer offers a ticket for a question that turns out to be a defect.
 - settings.json `"home_check": false` turns it off. It fails open.
 
+Pull request: #32.
+
 ## 0.10.1
 
 - `midway approve` also refuses the session that made any of a change's commits, with or without a run record. Session start gives the session's shell commands a git hook, in their environment only, and git itself then notes each commit the session makes; the repository's own hooks still run. A commit someone rebases later is still known while its author time and subject stay. A reviewer that works in the author's folder, rebases or commits in a clone of its own still approves; one that changes the author's commit or commits it again (an amend, a fixup, `git commit` to end a rebase conflict), even in a clone, is taken for an author, and a fresh session approves.
