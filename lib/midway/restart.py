@@ -9,6 +9,7 @@ by how home looks: both read the state file in the Midway home (`restart/state`)
 has armed its restart and `RUNNING <time>` once it has picked up, and the watchdog also reads the open threads and the
 `Check-in:` lines of the orchestrator's log. The tasks start with no context, so their prompts are printed here, filled
 in from the ontology and the launcher, for the orchestrator to give the scheduled-task tools."""
+import json
 import re
 import sys
 import time
@@ -156,12 +157,17 @@ def compact_hook(when: str) -> None:
     check-in reminder. Neither ever fails: a PreCompact hook that exits 2 blocks the compaction (hooks.json adds `|| true`
     for a launcher that fails before Python runs)."""
     try:
-        sys.stdin.read()
+        session = str(json.loads(sys.stdin.read() or "{}").get("session_id") or "")
     except Exception:  # noqa: BLE001
-        pass
+        session = ""
     if when == "before":
         print(KEEP)
         return
+    try:
+        from . import homecheck
+        homecheck.compacted(session)
+    except Exception:  # noqa: BLE001 - home is told to load its skill again at its next load instead
+        pass
     try:
         followed = followed_sessions()
     except Exception:  # noqa: BLE001 - unreadable threads still leave the reminder

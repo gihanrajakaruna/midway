@@ -2,6 +2,32 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## 0.11.0
+
+Home answers first, hands work over and asks only what is needed, and a check that runs holds it to that.
+
+- The home check (`lib/midway/homecheck.py`, run by the rule hook in the session marked as home and nowhere else):
+  - Each message of the principal's carries a short reminder: reply before any tool call, send work to its own session, and answer a question they passed on with a reply they can send. 0.10.0 had removed the earlier reminder with the guard it belonged to. Notes from sessions, wake-ups and check-ins carry none. Replying first stays a reminder: a hook cannot see whether home has replied.
+  - Calls outside home's own tools after a message of the principal's are refused until home makes a refused one again, since home may be checking a session's report or have been told to do it there.
+  - A question card or button for the principal is refused in the same way, in every turn. A question in home's own words is not seen.
+  - `midway know add`, `reword`, `delete`, `validate` and `accept` are refused in home unless they run in the background: each checks the whole ontology, which takes a minute or more on a large one.
+  - Where home went ahead after being stopped, the orchestrator's log says so, at the end of the turn or at the principal's next message.
+- Home is told to load the sessions skill again when the copy it loaded is not the current one, and after a compaction, which can put back an earlier copy: a long-running home kept following the version it started with.
+- Ask and sessions skills: a question the principal passed on is answered with a reply ready to send. The ask skill no longer offers a ticket for a question that turns out to be a defect.
+- settings.json `"home_check": false` turns it off. It fails open.
+
+Pull request: #32.
+
+### Known follow-ups
+
+Found in the review of #32 and left for a later release:
+
+- A turn that ends with no Stop event (the principal interrupts, or an error ends it) leaves the principal's message standing, so the next turn, even one a session's note starts, can be held at work once. Clear it when a turn starts from anything but the principal's words.
+- The slow-command check reads the whole command, with no length cap, and its patterns backtrack: a command with two dozen `midway know` options, or tens of kilobytes of `<<`, takes the rule hook past its five-second timeout, so that call goes through without the principal's rules beside it. Cap the length first, as the work check does, and make the option pattern unambiguous.
+- A slow `midway know` command has no repeat to go through, only the background: where background runs are off, home cannot change the ontology until `home_check` is false. Let it through when made again, as work is.
+- A session made home loads the sessions skill before it is marked, so that load is not noted and its first message from the principal asks it to load the skill again.
+- A refused call goes through only when made again word for word, so a brief home rewords is refused once more.
+
 ## 0.10.1
 
 - `midway approve` also refuses the session that made any of a change's commits, with or without a run record. Session start gives the session's shell commands a git hook, in their environment only, and git itself then notes each commit the session makes; the repository's own hooks still run. A commit someone rebases later is still known while its author time and subject stay. A reviewer that works in the author's folder, rebases or commits in a clone of its own still approves; one that changes the author's commit or commits it again (an amend, a fixup, `git commit` to end a rebase conflict), even in a clone, is taken for an author, and a fresh session approves.
