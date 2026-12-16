@@ -2340,12 +2340,17 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.say("And the other folder?")  # a new message, even in the middle of the turn, is answered before more work
         self.assertTrue(self.call("Read", file_path="/etc/hosts"))
         self.ended()
-        self.assertNotIn("Home check", logged())  # it did as it was told: nothing to judge
+        self.assertNotIn("stopped Read", logged())  # it did as it was told: nothing to judge
         self.say("And the other folder?")
-        for _ in range(3):
-            self.call("Read", file_path="/etc/hosts")
+        for end in (self.ended, lambda: self.say("And another?")):  # a new message in the same turn loses none of it
+            for _ in range(3):
+                self.call("Read", file_path="/etc/hosts")
+            end()
+            self.assertEqual(logged().count("Home check: stopped Read (work), and home went ahead (2 calls)."), 1)
+            for log in (Path(self.env["MIDWAY_HOME"]) / "memory" / "log").glob("*.md"):
+                log.unlink()
+            self.say("And the other folder?")
         self.ended()
-        self.assertIn("Home check: stopped Read (work), and home went ahead (2 calls).", logged())
         self.assertEqual(self.call("Bash", command="git log"), "")  # the principal's turn is over: a wake-up is not held
         self.say("Check it")
         self.assertEqual(self.call("Bash", agent="a1", command="git log"), "")  # nor a subagent's call
@@ -2370,6 +2375,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
                         f"cat {home}/memory/threads.md | tail -3", f"ls -la {home}/records", f"grep -n 'a|b' {home}/records/fix.md", "midway org status",
                         f"sed -n '1,20p' {home}/records/fix.md", "midway status | jq '.a | .b'", "midway permissions", "midway --help 2>&1 | head -40",
                         "for t in t-1 t-2; do midway memory show $t; done", "if midway status; then echo ok; fi",
+                        "midway memory log \"run \\`midway know validate\\` in the background, or \\$(midway know validate)\"", "echo $((1 + 2))",
                         "midway memory log \"Check-in: quiet, at $(date '+%H:%M')\"", "midway memory threads 2>&1 | grep 't-1' && echo 'a; b'",
                         f"midway memory threads > {home}/restart/handover.md", f"{m} memory log 'Check-in: quiet next 14:30'"):
             self.assertEqual(self.call("Bash", command=command), "", command)
@@ -2386,6 +2392,18 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
             self.say("What is open?")
             self.assertTrue(self.call("Bash", command=command), command)
 
+    def test_home_reads_its_own_folders_and_nothing_else(self):
+        # away from the temporary folder, which is home's to use, so that each folder is tried for itself
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from midway import homecheck as h\n"
+                "for way, path in (a.split(':') for a in sys.argv[2:]): print(int(h.own_path(path, {}, write=way == 'w')), end='')")
+        root = MIDWAY.parents[1]
+        own = [f"w:/opt/who/midway/{f}/x.md" for f in ("memory", "records", "restart", "cache")] + [f"r:{root}/skills/ask/SKILL.md", "r:/opt/who/claude/projects/p/out.txt"]
+        other = [f"w:{root}/skills/ask/SKILL.md", "r:/opt/who/midway/ontology.trig", "r:/opt/who/midway/records-old/x", "r:/opt/who/claude/settings.json",
+                 "r:/opt/who/midway/records/../ontology.trig"]
+        done = subprocess.run([sys.executable, "-c", code, str(root / "lib"), *own, *other], capture_output=True, text=True,
+                              env={**self.env, "MIDWAY_HOME": "/opt/who/midway", "CLAUDE_CONFIG_DIR": "/opt/who/claude"})
+        self.assertEqual(done.stdout, "1" * len(own) + "0" * len(other), done.stderr)
+
     def test_home_never_waits_on_a_check_of_the_whole_ontology(self):
         cache = self.home()
         m = "M=~/.midway/bin/midway; "
@@ -2393,6 +2411,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
                 m + "R=id:policy-x; $M know show $R | head -3; $M know delete $R 2>&1 | tail -3", "midway know reword id:x 'y'", "timeout 60 midway know validate",
                 "for i in 1 2; do midway know validate; done", "if midway know validate; then echo ok; fi", "# it's the last\nmidway know validate",
                 "out=$(midway know validate 2>&1); echo $out", "export A=1; env B=2 midway know delete id:x", "echo id:x | xargs midway know delete",
+                'out="$(midway know add "$f" 2>&1)"; echo "$out"', 'midway memory log "$(midway know validate)"',
                 "cat <<E | midway know add\nid:x a mw:Policy .\nE", "cat <<'END-OF' > /tmp/x.ttl\nid:x\nEND-OF\nmidway know add /tmp/x.ttl")
         for command in slow:
             for _ in range(2):  # every time, not once: it always holds the conversation
@@ -2410,12 +2429,14 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.home()
         ask = {"recap": "The answer is in.", "ask": "Raise a ticket?", "actions": [{"label": "Raise the ticket"}, {"label": "Leave it"}]}
         for tool, given in (("mcp__ccd_turn__wrap_up", ask), ("mcp__ccd_turn__wrap_up", {"recap": "x", "actions": [{"label": "Go"}]}),
-                            ("AskUserQuestion", {"questions": []}), ("mcp__ccd_session__start_session", {"initiation": "own_initiative", "title": "x"})):
+                            ("AskUserQuestion", {"questions": []}), ("mcp__ccd_session__spawn_task", {"title": "x"}), ("mcp__ccd_session__start_session", {"initiation": "own_initiative", "title": "x"})):
             self.say("Check this and answer it: why are these two different?")
             reason = self.call(tool, **given)
             for words in ("needed", "a reply they can send", "same call again"):
                 self.assertIn(words, reason, tool)
-            self.assertEqual(self.call(tool, **{**given, "recap": "Put better."}), "", tool)  # a decision that is needed still reaches the principal
+            if not tool.endswith("wrap_up"):  # another card, put up together with it, is not this one made again
+                self.assertTrue(self.call(tool, **{**given, "title": "another"}), tool)
+            self.assertEqual(self.call(tool, **{**given, **({"recap": "Put better."} if tool.endswith("wrap_up") else {})}), "", tool)  # a decision that is needed still reaches the principal
             self.assertEqual(self.call(tool, session="cc-work", **given), "", tool)
             self.ended()
         self.assertTrue(self.call("mcp__ccd_turn__wrap_up", **ask))  # in a turn a session's note began, too

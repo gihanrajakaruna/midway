@@ -43,7 +43,7 @@ LONGEST = 20000  # characters of a shell command that are read; a longer one cou
 
 # A prompt that is not the principal's own words: a session's or agent's note, a wake-up, a typed command.
 NOTES = re.compile(r"Another Claude session sent a message:\s*<|Your response above was cut off|# /[a-z]"
-                   r"|<(cross-session-message|agent-message|task-notification|side-sessions-event|ci-monitor-event|command-)")
+                   r"|# Autonomous loop|<<autonomous-loop|<(cross-session-message|agent-message|task-notification|side-sessions-event|ci-monitor-event|command-)")
 TYPED = re.compile(r"/([a-z][\w:-]*)(?:\s|$)")  # a command the principal typed, which runs where they typed it
 REMINDERS = re.compile(r"<system-reminder>.*?</system-reminder>|<artifact-content-authored-by-others/>", re.S)  # the app's own
 
@@ -63,8 +63,7 @@ PATTERN_FIRST = {"grep", "sed", "jq"}  # their first argument is no file
 BEFORE = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "time", "env", "command", "nohup", "export", "xargs"}
 
 HEREDOC = re.compile(r"<<-?\s*\\?(['\"]?)([\w-]+)\1([^\n]*)\n.*?^\s*\2\s*$", re.S | re.M)  # group 3: the rest of its first line
-QUOTED = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|(?<!\S)#[^\n]*", re.S)  # read in order: a # in quotes starts no comment
-INNER = re.compile(r"\$\(([^()]*)\)|`([^`]*)`", re.S)  # a command inside another's words
+SEPARATOR = re.compile(r"[\s;&|()<>#]")  # in quotes, none of these parts one word or command from the next
 REDIRECT = re.compile(r"(?:&|\d)?(>>?\|?|<)(?!&)\s*([^\s;&|()<>]+)")
 SETTING = re.compile(r"(\w+)=(\S*)")
 # `midway know` actions that check the whole ontology, looked for anywhere a command can stand
@@ -144,7 +143,9 @@ def prompt(event: dict) -> str:
         return ""
     session = event["session_id"]
     with turn(session) as state:
+        stops = state["stops"]  # of a turn this message arrived in, or one that was interrupted
         state.update(principal=True, stops={})
+    note(stops)
     loaded = _read(SKILL)
     return REMINDER + ("" if loaded.get("session") == session and loaded.get("skill") == skill_now() else RELOAD)
 
@@ -160,26 +161,44 @@ def compacted(session: str) -> None:
 def plain(command: str) -> list[str]:
     """The call's text as the shell reads it, then each command inside another's words: here-documents and comments are left
     out, and what is in quotes is one word that no longer holds a separator."""
-    inner = []
+    text, inner = HEREDOC.sub(r" \3 ", command), []
 
-    def pull(text: str) -> str:
-        while True:
-            found = INNER.search(text)
-            if not found:
-                return text
-            inner.append(found.group(1) or found.group(2) or "")
-            text = text[:found.start()] + "_" + text[found.end():]
+    def upto(end: str, i: int) -> tuple[str, int]:
+        """The words from i up to `end`, and where to read on."""
+        out, depth = [], 0
+        while i < len(text):
+            c = text[i]
+            if c == end and not depth:
+                return "".join(out), i + 1
+            if c == "\\":
+                out.append(" " if text[i + 1:i + 2] == "\n" else "_")
+                i += 2
+            elif text.startswith("$((", i) and "))" in text[i:]:  # a sum, not a command
+                out.append("_")
+                i = text.index("))", i) + 2
+            elif c == "`" or text.startswith("$(", i):
+                found, i = upto(")", i + 2) if c == "$" else upto("`", i + 1)
+                inner.append(found)
+                out.append("_")
+            elif end == '"':
+                out.append(SEPARATOR.sub("_", c))
+                i += 1
+            elif c == '"':
+                found, i = upto('"', i + 1)
+                out.append(found or "_")
+            elif c == "'":
+                close = text.find("'", i + 1) if "'" in text[i + 1:] else len(text)
+                out.append(SEPARATOR.sub("_", text[i + 1:close]) or "_")
+                i = close + 1
+            elif c == "#" and (not out or out[-1].isspace()):
+                i = text.index("\n", i) if "\n" in text[i:] else len(text)
+            else:
+                depth = max(0, depth + (c == "(") - (c == ")"))
+                out.append(c)
+                i += 1
+        return "".join(out), i
 
-    def word(m) -> str:
-        text = m.group(0)
-        if text[0] == "#":
-            return ""
-        if text[0] == "\\":
-            return " " if text[1:] == "\n" else "_"
-        return re.sub(r"[\s;&|()<>#]", "_", pull(text[1:-1]) if text[0] == '"' else text[1:-1]) or "_"
-
-    text = pull(QUOTED.sub(word, HEREDOC.sub(r" \3 ", command)))
-    return [re.sub(r"\$\{(\w+)\}", r"$\1", t) for t in [text, *inner]]
+    return [re.sub(r"\$\{(\w+)\}", r"$\1", t) for t in [upto("", 0)[0], *inner]]
 
 
 def slow(command: str) -> bool:
@@ -196,8 +215,9 @@ def own_path(path, event: dict, write: bool = False) -> bool:
     def real(p) -> str:
         return os.path.realpath(os.path.expanduser(str(p)))
 
+    claude = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     full = real(os.path.join(str(event.get("cwd") or "/"), os.path.expandvars(os.path.expanduser(str(path)))))
-    roots = [*(HOME / f for f in OWN_FOLDERS), tempfile.gettempdir(), "/tmp", Path.home() / ".claude" / "projects"]
+    roots = [*(HOME / f for f in OWN_FOLDERS), tempfile.gettempdir(), "/tmp", claude / "projects"]
     return any(full == real(root) or full.startswith(real(root) + os.sep) for root in roots + ([] if write else [ROOT]))
 
 
@@ -273,8 +293,8 @@ def card(tool: str, args: dict) -> bool:
 def once(session: str, kind: str, tool: str, args: dict) -> bool:
     """Refuse this call of its kind (work since the principal's message, a card in this turn), until one that was refused is
     made again: home has then said it belongs here, and the rest of its kind goes through."""
-    # a question reworded after a refusal is the same question; work is the same only when it is the same call
-    call = tool if kind == "ask" else json.dumps([tool, args.get("command") or args], sort_keys=True)
+    # a turn has one wrap-up, whose recap home may put better the second time; anything else is the same only word for word
+    call = tool if tool.endswith("wrap_up") else json.dumps([tool, args.get("command") or args], sort_keys=True)
     key = hashlib.sha256(call.encode()).hexdigest()[:16]
     with turn(session) as state:
         if kind == "work" and not state.get("principal"):
@@ -300,12 +320,17 @@ def refuse(event: dict) -> str:
     return WORK if work(tool, args, event) and once(session, "work", tool, args) else ""
 
 
+def note(stops: dict) -> None:
+    """Log where home went ahead after being stopped."""
+    for kind, stop in stops.items():
+        if stop.get("ahead"):
+            memory.log(f"Home check: stopped {stop.get('tool', '?')} ({kind}), and home went ahead "
+                       f"({stop['ahead']} call{'' if stop['ahead'] == 1 else 's'}).")
+
+
 def end(event: dict) -> None:
     """The turn is over: log where home went ahead, and leave nothing for a turn the principal did not begin."""
     with turn(event["session_id"]) as state:
         stops = state["stops"]
         state.update(principal=False, stops={})
-    for kind, stop in stops.items():
-        if stop.get("ahead"):
-            memory.log(f"Home check: stopped {stop.get('tool', '?')} ({kind}), and home went ahead "
-                       f"({stop['ahead']} call{'' if stop['ahead'] == 1 else 's'}).")
+    note(stops)

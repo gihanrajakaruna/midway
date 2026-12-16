@@ -11,7 +11,7 @@ Home answers first, hands work over and asks only what is needed, and a check th
   - Calls outside home's own tools after a message of the principal's are refused until home makes a refused one again, since home may be checking a session's report or have been told to do it there.
   - A question card or button for the principal is refused in the same way, in every turn. A question in home's own words is not seen.
   - `midway know add`, `reword`, `delete`, `validate` and `accept` are refused in home unless they run in the background: each checks the whole ontology, which takes a minute or more on a large one.
-  - Where home went ahead after being stopped, the orchestrator's log says so at the end of the turn.
+  - Where home went ahead after being stopped, the orchestrator's log says so, at the end of the turn or at the principal's next message.
 - Home is told to load the sessions skill again when the copy it loaded is not the current one, and after a compaction, which can put back an earlier copy: a long-running home kept following the version it started with.
 - Ask and sessions skills: a question the principal passed on is answered with a reply ready to send. The ask skill no longer offers a ticket for a question that turns out to be a defect.
 - settings.json `"home_check": false` turns it off. It fails open.
