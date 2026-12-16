@@ -2333,6 +2333,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.say("How do I move those files?")
         look = {"command": "dscl . list /Users; ls /Applications"}
         self.assertIn("start_session", self.call("Bash", **look))
+        self.assertIn("word for word", self.call("Agent", subagent_type="Explore", prompt="find it"))
         self.assertTrue(self.call("Agent", subagent_type="general-purpose", prompt="read the docs"))  # another way in is refused too
         self.assertTrue(self.call("Read", file_path="/etc/hosts"))
         self.assertEqual(self.call("Bash", **look, description="Look again"), "")  # said again, it goes through
@@ -2362,6 +2363,28 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         (Path(self.env["MIDWAY_HOME"]) / "settings.json").write_text('{"home_check": false}')
         self.assertEqual(self.say("Check it"), "")
         self.assertEqual(self.call("Bash", command="git log"), "")
+
+    def test_a_turn_with_no_end_leaves_nothing_for_the_next(self):
+        cache = self.home()
+        logged = lambda: "".join(p.read_text() for p in (Path(self.env["MIDWAY_HOME"]) / "memory" / "log").glob("*.md"))
+        self.say("Why is it slow?")
+        self.assertTrue(self.call("Read", file_path="/etc/hosts"))
+        note = "Another Claude session sent a message:\n<cross-session-message from=\"local_a\">done</cross-session-message>"
+        self.say(note)  # a note that arrives while the turn is still going leaves it as it is
+        self.assertTrue(self.call("Bash", command="curl https://example.org"))  # still the principal's turn: still held
+        self.assertEqual(logged(), "")
+        self.assertEqual(self.call("Read", file_path="/etc/hosts"), "")
+        self.assertTrue(self.call("AskUserQuestion", questions=[]))
+        self.assertEqual(self.call("AskUserQuestion", questions=[]), "")
+        # the principal interrupts, or an error ends the turn: no Stop. A while later, a session's note begins the next one
+        state = json.loads((cache / "home-turn.json").read_text())
+        (cache / "home-turn.json").write_text(json.dumps({**state, "at": state["at"] - 600}))
+        self.say(note)
+        self.assertIn("Home check: stopped Read (work), and home went ahead (1 call).", logged())
+        self.assertEqual(self.call("Bash", command="git log"), "")  # checking its report is not held at work
+        self.assertTrue(self.call("AskUserQuestion", questions=[]))  # and a card in this turn is asked about afresh
+        self.ended()
+        self.assertEqual(logged().count("stopped Read"), 1)
 
     def test_home_keeps_its_own_tools_while_the_principal_waits(self):
         home = Path(self.env["MIDWAY_HOME"])
@@ -2416,16 +2439,43 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
                 'out="$(midway know add "$f" 2>&1)"; echo "$out"', 'midway memory log "$(midway know validate)"',
                 "cat <<E | midway know add\nid:x a mw:Policy .\nE", "cat <<'END-OF' > /tmp/x.ttl\nid:x\nEND-OF\nmidway know add /tmp/x.ttl")
         for command in slow:
-            for _ in range(2):  # every time, not once: it always holds the conversation
-                reason = self.call("Bash", command=command)
-                self.assertIn("run_in_background", reason, command)
-                self.assertIn("midway decide", reason)
+            reason = self.call("Bash", command=command)
+            self.assertIn("run_in_background", reason, command)
+            self.assertIn("midway decide", reason)
+            self.assertIn("same call again", reason)  # where background runs are off, home is not locked out of the ontology
             self.assertEqual(self.call("Bash", command=command, run_in_background=True), "", command)
             self.assertEqual(self.call("Bash", session="cc-work", command=command), "", command)
+        self.assertEqual(self.call("Bash", command=slow[1]), "")  # made again, it goes through
+        self.assertTrue(self.call("Bash", command="midway know validate --by home"))  # and only that one: each is asked about
+        self.say("Add another")
+        self.assertTrue(self.call("Bash", command=slow[1]))  # a new message asks again
         for command in ("midway know find delete", "midway know run rules-for text=add", "midway know show id:add", "midway memory log 'use midway know add'",
                         "midway memory log - <<'E'\nmidway know validate\nE", "midway status  # not midway know validate"):
             self.assertEqual(self.call("Bash", command=command), "", command)
-        self.assertFalse((cache / "home-turn.json").exists() and json.loads((cache / "home-turn.json").read_text()).get("stops"))
+        self.assertNotIn("work", json.loads((cache / "home-turn.json").read_text()).get("stops"))
+        self.ended()
+        self.assertIn("Home check: stopped Bash (slow), and home went ahead (1 call).",
+                      "".join(p.read_text() for p in (Path(self.env["MIDWAY_HOME"]) / "memory" / "log").glob("*.md")))
+
+    def test_the_home_check_reads_a_long_or_odd_command_quickly(self):
+        self.home()
+        self.say("Add it")
+        for command in ("midway know " + "--by=a " * 30 + "show id:x", "a<<b\n" * 8000, "cat <<EOF\n" * 5000,
+                        "std::cout << a << b << c;\n" * 2000, "midway know add <<'E'\n" + "id:x a mw:Policy .\n" * 3000 + "E"):
+            started = time.monotonic()
+            self.call("Bash", command=command)
+            self.assertLess(time.monotonic() - started, 1.5, command[:40])
+        self.assertIn("run_in_background", self.call("Bash", command="midway know add <<'E'\n" + "id:x a mw:Policy .\n" * 3000 + "E\necho ok"))
+        note = "cat > /tmp/note.md <<'EOF'\nNotes: run midway know validate later\n" + "x" * 25000 + "\nEOF"
+        self.assertNotIn("run_in_background", self.call("Bash", command=note))  # a long here-document's words are no command
+
+    def test_a_slow_command_made_again_is_still_asked_about_as_work(self):
+        self.home()
+        self.say("Pull it and check")
+        command = "git -C ~/code/app pull && midway know validate"
+        self.assertIn("run_in_background", self.call("Bash", command=command))
+        self.assertIn("start_session", self.call("Bash", command=command))
+        self.assertEqual(self.call("Bash", command=command), "")
 
     def test_home_is_stopped_once_at_a_question_or_card_nobody_asked_for(self):
         self.home()
@@ -2446,6 +2496,8 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
 
     def test_home_is_told_to_load_the_sessions_skill_again_when_it_has_changed(self):
         cache = self.home()
+        self.assertNotIn("load midway:sessions", self.say("Hello"))  # it is the skill that has a session made home
+        (cache / "home-skill.json").unlink()
         self.assertIn("load midway:sessions", self.say("Hello"))  # never loaded in this session
         self.assertEqual(self.call("Skill", skill="midway:sessions"), "")
         self.assertNotIn("load midway:sessions", self.say("Hello"))
