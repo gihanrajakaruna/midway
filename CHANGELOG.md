@@ -10,6 +10,16 @@ Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor ve
 
 Sessions running since before the update have their commits noted once they are restarted.
 
+Pull request: #31.
+
+### Known follow-ups
+
+Found in the review of #31 and left for a later release:
+
+- Session start gives the shell the commit hook only after the ontology loads and the organisation syncs, so a session whose start fails or times out there is not watched. Give it first, beside the launcher.
+- A rebased commit is matched by its author time and a subject rebuilt from the code host, which does not match git's own for a subject that starts with spaces or holds a character Python counts as a line break and git does not.
+- Midway's own commits in its home are noted too, so on a GitHub pull request of 250 commits or more a reviewer that made none of its commits is refused. Leave commits under the Midway home out, or match by repository.
+
 ## 0.10.0
 
 Done means done: work is finished when gates in code and an independent verifier say so, not when a session reports it.
