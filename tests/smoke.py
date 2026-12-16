@@ -2305,13 +2305,6 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
                               "cwd": self.tmp.name, **({"agent_id": agent} if agent else {})}).get("hookSpecificOutput") or {}
         return out["permissionDecisionReason"] if out.get("permissionDecision") == "deny" else ""
 
-    def later(self, cache: Path) -> None:
-        """The same turn, once the model has read the refusal: past the moment in which calls made together are all refused."""
-        turn = json.loads((cache / "home-turn.json").read_text())
-        for stop in turn["stops"].values():
-            stop["at"] -= 60
-        (cache / "home-turn.json").write_text(json.dumps(turn))
-
     def ended(self) -> None:
         self.assertEqual(self.rule_hook({"hook_event_name": "Stop", "session_id": "cc-home"}), {})
 
@@ -2325,33 +2318,40 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.ended()
         for note in ("Another Claude session sent a message:\n<cross-session-message from=\"local_a\">done</cross-session-message>",
                      "<system-reminder>\nThe session \"Export\" finished a turn.\n</system-reminder>", "<task-notification>x</task-notification>",
-                     "<side-sessions-event>None of the sessions is working", "# /loop — schedule a prompt", "/loop Morgan check-in",
+                     "<side-sessions-event>None of the sessions is working", "# /loop — schedule a prompt", "/loop check-in",
                      "<command-message>loop</command-message>"):
             self.assertEqual(self.say(note), "", note)
             self.assertEqual(self.call("Bash", command="git log"), "", note)  # checking a session's report is never held
         both = self.say("<system-reminder>\nThe session \"Export\" finished.\n</system-reminder>\nCan you check the import?")
+        for theirs in ("/tmp is full, why?", "Another Claude session sent a message to me, what is it?", "# Notes\nWhat do these mean?"):
+            self.assertIn("before any tool call", self.say(theirs), theirs)
         self.assertIn("before any tool call", both)  # the app puts its notes in front of the principal's own words
 
-    def test_home_is_stopped_once_at_work_while_the_principal_waits(self):
-        cache = self.home()
+    def test_home_is_stopped_at_work_while_the_principal_waits_until_it_makes_the_call_again(self):
+        self.home()
+        logged = lambda: "".join(p.read_text() for p in (Path(self.env["MIDWAY_HOME"]) / "memory" / "log").glob("*.md"))
         self.say("How do I move those files?")
-        reason = self.call("Bash", command="dscl . list /Users; ls /Applications")
-        self.assertIn("start_session", reason)
-        self.assertTrue(self.call("Agent", subagent_type="general-purpose", prompt="read the docs"))  # made together: all refused
-        self.later(cache)
-        self.assertEqual(self.call("Bash", command="dscl . list /Users; ls /Applications"), "")  # said again, it goes through
-        self.assertEqual(self.call("Read", file_path="/etc/hosts"), "")  # and the turn is not held again
+        look = {"command": "dscl . list /Users; ls /Applications"}
+        self.assertIn("start_session", self.call("Bash", **look))
+        self.assertTrue(self.call("Agent", subagent_type="general-purpose", prompt="read the docs"))  # another way in is refused too
+        self.assertTrue(self.call("Read", file_path="/etc/hosts"))
+        self.assertEqual(self.call("Bash", **look, description="Look again"), "")  # said again, it goes through
+        self.assertEqual(self.call("Read", file_path="/etc/passwd"), "")  # and so does the rest of that work
         self.say("And the other folder?")  # a new message, even in the middle of the turn, is answered before more work
         self.assertTrue(self.call("Read", file_path="/etc/hosts"))
         self.ended()
-        log = "".join(p.read_text() for p in (Path(self.env["MIDWAY_HOME"]) / "memory" / "log").glob("*.md"))
-        self.assertIn("Home check: stopped Read", log)  # what it did is kept, so it can be judged later
+        self.assertNotIn("Home check", logged())  # it did as it was told: nothing to judge
+        self.say("And the other folder?")
+        for _ in range(3):
+            self.call("Read", file_path="/etc/hosts")
+        self.ended()
+        self.assertIn("Home check: stopped Read (work), and home went ahead (2 calls).", logged())
         self.assertEqual(self.call("Bash", command="git log"), "")  # the principal's turn is over: a wake-up is not held
         self.say("Check it")
         self.assertEqual(self.call("Bash", agent="a1", command="git log"), "")  # nor a subagent's call
         self.assertEqual(self.call("Bash", session="cc-work", command="git log"), "")
         for tool, given in (("Edit", {"file_path": "/etc/hosts"}), ("Grep", {"pattern": "x", "path": "/etc"}), ("WebFetch", {"url": "https://example.org"}),
-                            ("mcp__tracker__get_issue", {"key": "T-1"}), ("mcp__claude-in-chrome__navigate", {"url": "https://example.org"})):
+                            ("mcp__tracker__get_issue", {"key": "T-1"}), ("Monitor", {"command": "gh run watch 1"}), ("mcp__claude-in-chrome__navigate", {"url": "https://example.org"})):
             self.say("Check it")
             self.assertTrue(self.call(tool, **given), tool)
         (Path(self.env["MIDWAY_HOME"]) / "settings.json").write_text('{"home_check": false}')
@@ -2367,6 +2367,10 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
                         f"M={m}\n$M know find \"usage limits\" | head -5\n$M know run rules-for text=model 2>/dev/null | grep -i model",
                         "~/.midway/bin/midway restart running; date", "midway status", "midway decide \"keep it\" --source principal --words \"keep it\"",
                         "midway record open fix --by home <<'E'\n## Request\nrm -rf; git push && `this`\nE", "# the threads\nmidway memory threads",
+                        f"cat {home}/memory/threads.md | tail -3", f"ls -la {home}/records", f"grep -n 'a|b' {home}/records/fix.md", "midway org status",
+                        f"sed -n '1,20p' {home}/records/fix.md", "midway status | jq '.a | .b'", "midway permissions", "midway --help 2>&1 | head -40",
+                        "for t in t-1 t-2; do midway memory show $t; done", "if midway status; then echo ok; fi",
+                        "midway memory log \"Check-in: quiet, at $(date '+%H:%M')\"", "midway memory threads 2>&1 | grep 't-1' && echo 'a; b'",
                         f"midway memory threads > {home}/restart/handover.md", f"{m} memory log 'Check-in: quiet next 14:30'"):
             self.assertEqual(self.call("Bash", command=command), "", command)
         for tool, given in (("Read", {"file_path": str(home / "restart" / "handover.md")}), ("Write", {"file_path": str(home / "restart" / "handover.md")}),
@@ -2377,7 +2381,8 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
                             ("Agent", {"subagent_type": "midway:production-monitor", "prompt": "x"})):
             self.assertEqual(self.call(tool, **given), "", tool)
         for command in ("midway memory threads; git log", "midway memory threads > /etc/x", "midway know find \"$(cat /etc/hosts)\"", "grep -r x /etc",
-                        "midway tool tracker | xargs curl", "M=/usr/bin/curl; $M https://example.org"):
+                        "for r in a b; do git -C $r log; done", "midway status; if git diff; then true; fi", f"sed -i '' s/a/b/ {home}/records/fix.md",
+                        "cat ~/.ssh/config", "midway org merge", "midway memory log \"$(git log -1)\"", "midway tool tracker | xargs curl", "M=/usr/bin/curl; $M https://example.org"):
             self.say("What is open?")
             self.assertTrue(self.call("Bash", command=command), command)
 
@@ -2386,7 +2391,9 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         m = "M=~/.midway/bin/midway; "
         slow = (m + "$M know --graph principal add <<'E'\nid:policy-x a mw:Policy .\nE\n$M know validate | tail -3", "midway know add --graph principal x.ttl",
                 m + "R=id:policy-x; $M know show $R | head -3; $M know delete $R 2>&1 | tail -3", "midway know reword id:x 'y'", "timeout 60 midway know validate",
-                "for i in 1 2; do midway know validate; done")
+                "for i in 1 2; do midway know validate; done", "if midway know validate; then echo ok; fi", "# it's the last\nmidway know validate",
+                "out=$(midway know validate 2>&1); echo $out", "export A=1; env B=2 midway know delete id:x", "echo id:x | xargs midway know delete",
+                "cat <<E | midway know add\nid:x a mw:Policy .\nE", "cat <<'END-OF' > /tmp/x.ttl\nid:x\nEND-OF\nmidway know add /tmp/x.ttl")
         for command in slow:
             for _ in range(2):  # every time, not once: it always holds the conversation
                 reason = self.call("Bash", command=command)
@@ -2394,12 +2401,13 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
                 self.assertIn("midway decide", reason)
             self.assertEqual(self.call("Bash", command=command, run_in_background=True), "", command)
             self.assertEqual(self.call("Bash", session="cc-work", command=command), "", command)
-        for command in ("midway know find delete", "midway know run rules-for text=add", "midway know show id:add", "echo midway know add"):
+        for command in ("midway know find delete", "midway know run rules-for text=add", "midway know show id:add", "midway memory log 'use midway know add'",
+                        "midway memory log - <<'E'\nmidway know validate\nE", "midway status  # not midway know validate"):
             self.assertEqual(self.call("Bash", command=command), "", command)
         self.assertFalse((cache / "home-turn.json").exists() and json.loads((cache / "home-turn.json").read_text()).get("stops"))
 
     def test_home_is_stopped_once_at_a_question_or_card_nobody_asked_for(self):
-        cache = self.home()
+        self.home()
         ask = {"recap": "The answer is in.", "ask": "Raise a ticket?", "actions": [{"label": "Raise the ticket"}, {"label": "Leave it"}]}
         for tool, given in (("mcp__ccd_turn__wrap_up", ask), ("mcp__ccd_turn__wrap_up", {"recap": "x", "actions": [{"label": "Go"}]}),
                             ("AskUserQuestion", {"questions": []}), ("mcp__ccd_session__start_session", {"initiation": "own_initiative", "title": "x"})):
@@ -2407,8 +2415,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
             reason = self.call(tool, **given)
             for words in ("needed", "a reply they can send", "same call again"):
                 self.assertIn(words, reason, tool)
-            self.later(cache)
-            self.assertEqual(self.call(tool, **given), "", tool)  # a decision that is needed still reaches the principal
+            self.assertEqual(self.call(tool, **{**given, "recap": "Put better."}), "", tool)  # a decision that is needed still reaches the principal
             self.assertEqual(self.call(tool, session="cc-work", **given), "", tool)
             self.ended()
         self.assertTrue(self.call("mcp__ccd_turn__wrap_up", **ask))  # in a turn a session's note began, too
@@ -2425,6 +2432,24 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.call("Skill", skill="midway:sessions")
         self.call("Skill", session="cc-work", skill="midway:sessions")  # another session's load is not home's
         self.assertNotIn("load midway:sessions", self.say("Hello"))
+        for session, again in (("cc-work", self.assertNotIn), ("cc-home", self.assertIn)):  # a compaction can put an older copy back
+            self.midway("compact-hook", "after", stdin=json.dumps({"session_id": session, "source": "compact"}))
+            again("load midway:sessions", self.say("Hello"))
+
+    def test_a_turn_the_run_record_holds_is_not_over_for_home(self):
+        cache = self.home()
+        self.say("Check it")
+        self.call("Bash", command="git log")
+        records = Path(self.env["MIDWAY_HOME"]) / "records"
+        (records / "fix.d").mkdir(parents=True)
+        (records / "fix.md").write_text("# fix\n")
+        (records / "fix.d" / "state.json").write_text(json.dumps({"contract": {"runs": [{"exit": 1, "failing": 2}]}}))
+        (cache / "record-bindings.json").write_text(json.dumps({"cc-home": "fix", "cc-work": "fix"}))
+        stop = {"hook_event_name": "Stop", "session_id": "cc-home"}
+        self.assertEqual(self.rule_hook(stop).get("decision"), "block")
+        self.assertTrue(json.loads((cache / "home-turn.json").read_text())["principal"])
+        (cache / "home-session.json").write_text("[]")  # a damaged mark leaves the gate as it was
+        self.assertEqual(self.rule_hook({**stop, "session_id": "cc-work"}).get("decision"), "block")
 
     def test_the_home_check_fails_open_and_leaves_the_rules_be(self):
         cache = self.home()
@@ -2432,14 +2457,19 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
             mw:trigger "tool Bash when git push" .""", graph="principal")
         self.say("Push it")
         self.assertTrue(self.call("Bash", command="git push"))
-        self.later(cache)
         again = self.rule_hook({"hook_event_name": "PreToolUse", "session_id": "cc-home", "tool_name": "Bash", "tool_input": {"command": "git push"}})
         self.assertIn("Watch CI", json.dumps(again))  # a refused call does not use up the rule's turn beside the call
         (cache / "home-turn.json").write_text("{broken")
         self.assertEqual(self.call("Bash", command="git log"), "")
+        self.say("Push it")
+        self.call("Bash", command="echo 'open")  # a command no shell would read is answered, not a fault
+        mark = (cache / "home-session.json").read_text()
         (cache / "home-session.json").write_text("[]")
         self.assertEqual(self.say("Push it"), "")
-        self.assertEqual(self.call("Bash", command="echo 'open"), "")
+        pushed = self.rule_hook({"hook_event_name": "PreToolUse", "session_id": "cc-other", "tool_name": "Bash", "tool_input": {"command": "git push"}})
+        self.assertIn("Watch CI", json.dumps(pushed))  # nor does a damaged mark cost any session its rules
+        (cache / "home-session.json").write_text(mark)
+        self.assertIn("before any tool call", self.say("Push it"))
 
     def test_a_question_passed_on_is_answered_with_a_reply_to_send(self):
         skills = {p.parent.name: p.read_text() for p in (MIDWAY.parents[1] / "skills").glob("*/SKILL.md")}

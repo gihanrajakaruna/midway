@@ -145,20 +145,21 @@ def no_progress(runs: list[dict]) -> bool:
     return len(counts) >= 4 and min(counts[-3:]) >= counts[-4]
 
 
-def stop(event: dict) -> None:
+def stop(event: dict) -> bool:
+    """Whether the end of turn was held."""
     name = record_for(str(event.get("session_id") or ""))
     if not name or not (RECORDS / f"{name}.d").is_dir():
-        return
+        return False
     with (RECORDS / f"{name}.d" / "state.lock").open("a") as lock:  # the lock every writer of the state takes
         fcntl.flock(lock, fcntl.LOCK_EX)
-        held(name, RECORDS / f"{name}.d" / "state.json")
+        return held(name, RECORDS / f"{name}.d" / "state.json")
 
 
-def held(name: str, file: Path) -> None:
+def held(name: str, file: Path) -> bool:
     state = read(file, {})
     runs = (state.get("contract") or {}).get("runs") or []
     if not runs or (runs[-1].get("exit") == 0 and not runs[-1].get("failing")) or released(name, len(runs)):
-        return
+        return False
     blocks = state.get("blocks") or {}
     count = blocks.get("count", 0) if blocks.get("run") == len(runs) else 0
     if no_progress(runs) or count >= MOST_BLOCKS:
@@ -168,7 +169,7 @@ def held(name: str, file: Path) -> None:
                "The orchestrator takes it from here.")
         state.pop("blocks", None)
         write(file, state)
-        return
+        return False
     state["blocks"] = {"run": len(runs), "count": count + 1}
     write(file, state)
     last = runs[-1]
@@ -177,6 +178,7 @@ def held(name: str, file: Path) -> None:
         f"is not done. Keep going: fix what fails and run `midway record gate {name} contract` again. If you cannot go on "
         f"without an answer, or a step was refused, or nothing you try moves it, say so in the record with "
         f"`midway record add {name} <stage> \"...\" --mark question` (or refused, or stalled), then end your turn.")}))
+    return True
 
 
 def refused(event: dict) -> None:
@@ -195,9 +197,9 @@ def refused(event: dict) -> None:
 
 def home(event: dict, kind: str) -> str:
     """What the home check says of this event in the home session: a reminder for a prompt, the reason to refuse a call."""
-    if kind not in ("UserPromptSubmit", "PreToolUse", "Stop") or read(CACHE / "home-session.json", {}).get("session") != event.get("session_id"):
-        return ""
     try:
+        if read(CACHE / "home-session.json", {}).get("session") != event.get("session_id"):
+            return ""
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
         from midway import homecheck
         if homecheck.watches(event):
@@ -210,9 +212,11 @@ def home(event: dict, kind: str) -> str:
 def main() -> None:
     event = json.loads(sys.stdin.read() or "{}")
     kind = str(event.get("hook_event_name") or "")
-    said_home = home(event, kind)
     if kind == "Stop":
-        return stop(event)
+        if not stop(event):  # a turn the run record holds goes on, so home's is not over
+            home(event, kind)
+        return
+    said_home = home(event, kind) if kind in ("UserPromptSubmit", "PreToolUse") else ""
     if kind == "PreToolUse" and said_home:
         return print(json.dumps({"hookSpecificOutput": {"hookEventName": kind, "permissionDecision": "deny", "permissionDecisionReason": said_home}}))
     compiled = read(RULES, {})
