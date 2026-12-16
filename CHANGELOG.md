@@ -12,6 +12,8 @@ The follow-ups from the review of #32, in the home check:
 - `midway home mark` notes the sessions skill as loaded, since it is that skill that has a session made home, so a new home is not told to load it a second time.
 - Each refusal says to make the call again word for word, so a reworded brief is not refused once more.
 
+Pull request: #33.
+
 ## 0.11.0
 
 Home answers first, hands work over and asks only what is needed, and a check that runs holds it to that.
