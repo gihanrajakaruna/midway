@@ -2,6 +2,24 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## 0.10.1
+
+- `midway approve` also refuses the session that made any of a change's commits, with or without a run record. Session start gives the session's shell commands a git hook, in their environment only, and git itself then notes each commit the session makes; the repository's own hooks still run. A commit someone rebases later is still known while its author time and subject stay. A reviewer that works in the author's folder, rebases or commits in a clone of its own still approves; one that changes the author's commit or commits it again (an amend, a fixup, `git commit` to end a rebase conflict), even in a clone, is taken for an author, and a fresh session approves.
+  It needs git 2.54 or newer: an older git ignores the hook, and the check on run records alone applies. Not noted: a merge git makes by itself, a commit made without git's command line or by a command that rewrites history (`git filter-branch`, `git history`), one whose subject someone else changed since, the commits of the session a fork was made from, and any commit where another plugin's session start sets `GIT_CONFIG_COUNT` after Midway's.
+- The Python hooks are linted: a smoke test runs pyflakes on them, so CI does.
+
+Sessions running since before the update have their commits noted once they are restarted.
+
+Pull request: #31.
+
+### Known follow-ups
+
+Found in the review of #31 and left for a later release:
+
+- Session start gives the shell the commit hook only after the ontology loads and the organisation syncs, so a session whose start fails or times out there is not watched. Give it first, beside the launcher.
+- A rebased commit is matched by its author time and a subject rebuilt from the code host, which does not match git's own for a subject that starts with spaces or holds a character Python counts as a line break and git does not.
+- Midway's own commits in its home are noted too, so on a GitHub pull request of 250 commits or more a reviewer that made none of its commits is refused. Leave commits under the Midway home out, or match by repository.
+
 ## 0.10.0
 
 Done means done: work is finished when gates in code and an independent verifier say so, not when a session reports it.
@@ -30,7 +48,6 @@ Found in the review of #30 and left for a later release:
 - Check-ins: one unparsable line in `cache/blocks.jsonl` hides every later refusal, and a trim can drop a refusal appended at the same moment.
 - Routines: `cache/routine-runs.json` is written in place with no lock, so a read mid-write resets every routine's last outcome and a `routines ran` can be lost.
 - Rules: two compiles at once share one temp file and can leave a broken `rules.json`, which the hook then ignores.
-- CI does not lint `hooks/rule-hook`.
 
 ## 0.9.0
 

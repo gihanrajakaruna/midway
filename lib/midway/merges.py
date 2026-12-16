@@ -7,12 +7,14 @@ the code host is asked whose token it is, so a token that signs in as anyone els
 before anything is posted. It can approve, post one comment (its review's findings), or decline: close a merge request
 that is behind its target, with a comment saying why. A merge runs as the principal's own login, and only when the
 merge request is clean at that moment. An approval is refused from a session that does a run record's work: one that
-bound itself to it or ran its gates (`records.authored`), whichever account it would approve as.
+bound itself to it or ran its gates (`records.authored`), whichever account it would approve as; and from one that made
+any of the change's commits, as git noted them (`commits.py`).
 """
 import json
 import os
 import subprocess
 import sys
+from datetime import datetime
 from urllib.parse import quote
 
 from .ontology import Ontology, literal
@@ -75,11 +77,35 @@ def body_of(path: str) -> str:
     return text
 
 
+def commits_of(project: str, iid: str) -> list[dict]:
+    """Every commit of the merge request ({sha, at, subject}), read as the principal's own login."""
+    github, rows = provider() == "github", []
+    base = f"repos/{project}/pulls/{iid}" if github else f"projects/{quote(project, safe='')}/merge_requests/{iid}"
+    for page in range(1, 100):
+        path = f"{base}/commits?per_page=100&page={page}"
+        found = json.loads(run(["gh", "api", path], "GitHub")) if github else api(path)
+        rows += found
+        if len(found) < 100:
+            break
+    if github and len(rows) >= 250:  # GitHub lists no more than 250 of a pull request's commits
+        sys.exit("Not approved: this session has made commits, and GitHub lists too few of this pull request's to tell whether "
+                 "one is here. A fresh session that has made none reviews the head and approves it.")
+    return [{"sha": r["sha"] if github else r["id"],
+             "at": int(datetime.fromisoformat(r["commit"]["author"]["date"] if github else r["authored_date"]).timestamp()),
+             "subject": " ".join((r["commit"]["message"] if github else r["message"]).strip().partition("\n\n")[0].splitlines())}
+            for r in rows]
+
+
 def approve(project: str, iid: str, account: str, sha: str):
+    from .commits import own
     from .records import authored
     work = authored()  # the code host sees one login for everyone's work, so only the session tells author from reviewer
     if work:
         sys.exit(f"Not approved: this session does the work of run record {work}, so it is no independent reviewer, and "
+                 "neither is a subagent it starts. A fresh session with no part in a change reviews the head and approves it.")
+    made = own(lambda: commits_of(project, iid))
+    if made:
+        sys.exit(f"Not approved: this session made commit {made[0][:10]} of this change, so it is no independent reviewer, and "
                  "neither is a subagent it starts. A fresh session with no part in a change reviews the head and approves it.")
     token = signed_in(account)
     (approve_github if provider() == "github" else approve_gitlab)(project, iid, account, sha, token)

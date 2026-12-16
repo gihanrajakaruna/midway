@@ -9,6 +9,7 @@ Standard library only; bin/midway brings its own dependencies through uv.
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -43,8 +44,9 @@ class Midway(unittest.TestCase):
                     "MIDWAY_CLAUDE": str(Path(self.tmp.name) / "no-claude-here"),
                     # session start asks launchd or systemd which jobs are scheduled: never this machine's own
                     "XDG_CONFIG_HOME": str(Path(self.tmp.name) / "config")}
-        for name in ("CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID"):
-            self.env.pop(name, None)  # a test says which session it runs as
+        for name in ("CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID", "CLAUDE_ENV_FILE",
+                     *(n for n in os.environ if n.startswith("GIT_CONFIG_"))):
+            self.env.pop(name, None)  # a test says which session it runs as, and gets its commit hook from its own start
         fakes = Path(self.tmp.name) / "fakebin"
         fakes.mkdir()
         # A name in $MIDWAY_HOME/disabled was switched off by hand, as `launchctl disable` or `systemctl --user mask` does,
@@ -1327,6 +1329,8 @@ elif fields.get("state_event") == "close":
     print(json.dumps({{"state": "closed"}}))
 elif path.endswith("/approvals"):
     print(json.dumps({{"approved_by": [], "approvals_left": 1}}))
+elif "/commits?" in path:
+    print(open(d + "/commits.json").read() if path.endswith("&page=1") and os.path.exists(d + "/commits.json") else "[]")
 else:
     print(open(d + "/mr.json").read())
 """)
@@ -1398,6 +1402,146 @@ else:
         for session, host in (("cc-review", "local_review"), ("cc-home", "local_home"), ("", "")):  # a reviewer, a home that
             self.assertIn("Approved as review-bot", approve(session, host))  # opens records for others, the principal's terminal
         self.assertEqual(self.posted(d), [{"by": "review-bot", "approved": "7"}] * 3)
+
+    GIT_READS_HOOKS = tuple(map(int, re.findall(r"\d+", subprocess.run(["git", "--version"], capture_output=True, text=True).stdout)[:2])) >= (2, 54)
+
+    def session_shell(self, **env) -> Path:
+        """The file session start gives a session's shell commands, as Claude Code runs it before each of them."""
+        file = Path(self.tmp.name) / "session-env"
+        self.midway("context", env={"CLAUDE_ENV_FILE": str(file), **env})
+        return file
+
+    def shell(self, session: str, command: str, cwd: Path, host: str = "") -> str:
+        who = {f"GIT_{x}_{y}": z for x in ("AUTHOR", "COMMITTER") for y, z in (("NAME", "Dev"), ("EMAIL", "dev@example.com"))}
+        given = f". '{Path(self.tmp.name) / 'session-env'}'; " if session else ""
+        done = subprocess.run(["bash", "-c", given + command], cwd=cwd, capture_output=True, text=True, timeout=60,
+                              env={**self.env, **who, "CLAUDE_CODE_SESSION_ID": session, "CLAUDE_CODE_HOST_SESSION_ID": host})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return done.stdout.strip()
+
+    def test_a_sessions_shell_gets_the_commit_hook_once_and_keeps_its_other_git_settings(self):
+        """Claude Code gives each plugin's session-start hook a file of its own and runs them in turn before a command."""
+        file = self.session_shell()
+        first = file.read_text()
+        self.session_shell()  # after a compaction: the same file, left as it is
+        self.assertEqual(file.read_text(), first)
+        other = "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.nickname GIT_CONFIG_VALUE_0=Kept; "
+        for shell in ("bash", "zsh", "sh"):
+            if not shutil.which(shell):
+                continue
+            done = subprocess.run([shell, "-c", f"{other} . '{file}'; . '{file}'; git config user.nickname; git config --get-all hook.midway.event"],
+                                  capture_output=True, text=True, env=self.env)
+            self.assertEqual((done.stdout.split(), done.stderr), (["Kept"] + ["post-commit", "post-applypatch"] * 2, ""), shell)
+        if self.GIT_READS_HOOKS:  # given twice, as in a session started from a session's shell, it still runs once
+            self.shell("one", f". '{file}'; git init -q once && cd once && git commit -q --allow-empty -m Once", Path(self.tmp.name))
+            noted = (Path(self.env["MIDWAY_HOME"]) / "cache" / "commits" / "one").read_text()
+            self.assertEqual(noted.count("Once"), 2, "one line, whose subject git's log of HEAD says too")
+            self.assertEqual(len(noted.splitlines()), 1)
+
+    @unittest.skipUnless(GIT_READS_HOOKS, "git reads hooks from its configuration since 2.54")
+    def test_a_session_that_made_one_of_a_changes_commits_does_not_approve_it(self):
+        """Git says which session made each commit, with no run record and however it was made; a reviewer that works in the
+        author's tree, rebases, or commits in a clone of its own still approves."""
+        d = self.merge_request_host({})
+        self.session_shell()
+        tmp = Path(self.tmp.name)
+        repo = tmp / "app"
+        hooks = tmp / "own-hooks"
+        hooks.mkdir()
+        (hooks / "post-commit").write_text(f"#!/bin/sh\necho ran >> '{tmp}/repo-hook'\n")
+        (hooks / "post-commit").chmod(0o755)
+        empty = "git commit -q --allow-empty -m"
+        self.shell("", f"git init -q -b main app && cd app && git config core.hooksPath '{hooks}' && {empty} Start", tmp)
+
+        def change(*revs: str, at: Path = repo) -> list[str]:
+            """The merge request holds these commits, as the code host gives them."""
+            rows = [self.shell("", f"git show -s --format=%H%x1f%aI%x1f%B {r}", at).split("\x1f") for r in revs]
+            (d / "commits.json").write_text(json.dumps([{"id": a, "authored_date": b, "message": c} for a, b, c in rows]))
+            return [r[0] for r in rows]
+
+        def approve(session: str, ok: bool, host: str = "") -> None:
+            out = self.midway("approve", "example/app", "7", "--as", "review-bot", "--sha", "a" * 40, ok=ok,
+                              env={"CLAUDE_CODE_SESSION_ID": session, "CLAUDE_CODE_HOST_SESSION_ID": host})
+            self.assertIn("Approved as review-bot" if ok else "Not approved: this session made commit", out)
+
+        release = tmp / "release.sh"
+        release.write_text(f"#!/bin/sh\n{empty} 'Fix checkout: a subject\nover two lines\n\nAnd a body.'\n")
+        release.chmod(0o755)
+        self.shell("author", f"'{release}'; exit 0", repo, host="local_author")  # the command never says git
+        first = change("HEAD")[0]
+        approve("author", ok=False)
+        approve("cleared-since", ok=False, host="local_author")
+        self.assertTrue((tmp / "repo-hook").read_text().startswith("ran\nran\n"), "the repository's own hook still runs")
+
+        self.shell("gone", f"""T=$(mktemp -d "{tmp}/XXXX") && git worktree add -q -b side "$T/w" && for w in w; do (cd "$T/$w" && {empty} Two); done
+                               git worktree remove "$T/w" """, repo)  # a folder no one could name, removed in the same call
+        change("side")
+        approve("gone", ok=False)
+        self.shell("slow", f"(sleep 1; {empty} Three) >/dev/null 2>&1 &", repo)
+        self.shell("reviewer", "git status; sleep 3", repo)  # its call runs while the author commits in the same folder
+        slow = change("HEAD")[0]
+        approve("slow", ok=False)
+        approve("reviewer", ok=True)
+
+        self.shell("", f"git switch -q -c later main~1 && {empty} Base && git switch -q side", repo)
+        self.shell("mover", "git rebase -q --keep-empty --no-ff later", repo)  # someone else moves the author's commit
+        change("side")
+        approve("gone", ok=False)  # still its work, under a new id
+        approve("mover", ok=False)  # and the head it would approve is the mover's
+        # a second later, since the same commit moved by the same name to the same place in one second has the same id
+        self.shell("reviewer", f"sleep 1.1; git clone -q app clone && cd clone && git rebase -q --keep-empty --no-ff origin/later && {empty} Probe", tmp)
+        change(first, slow, "side")
+        approve("reviewer", ok=True)  # it moved and made commits in its own clone only
+        approve("author", ok=False)
+        self.shell("taker", "git switch -q side && echo more > more && git add more && git commit -q --amend --no-edit", repo)
+        self.shell("", "sleep 1.1; git rebase -q --keep-empty --no-ff later", repo)
+        change("side")
+        approve("taker", ok=False)  # it changed another's commit, and someone rebased that since
+        self.shell("folder", "echo yet more >> more && git commit -qa --fixup HEAD && "
+                             "GIT_SEQUENCE_EDITOR=: git rebase -q -i --autosquash --keep-empty HEAD~2", repo)
+        self.shell("", "sleep 1.1; git rebase -q --keep-empty --no-ff later", repo)
+        change("side")
+        approve("folder", ok=False)  # nor does one that folded its work into another's commit
+        self.shell("", f"git config gpg.format ssh && git config log.showSignature true && git config user.signingKey '{tmp}/key' && "
+                       f"ssh-keygen -q -t ed25519 -N '' -f '{tmp}/key' && git switch -q main", repo)
+        self.assertEqual(self.shell("signer", "git commit -qS --allow-empty -m Signed 2>&1", repo), "", "the hook adds no output")
+        self.shell("", "git switch -q -c signed && sleep 1.1 && git rebase -q --keep-empty --no-ff later", repo)
+        change("signed")
+        approve("signer", ok=False)
+        (tmp / "app" / "a").write_text("a")
+        self.shell("patcher", "git switch -q main && git add a && "
+                              "git commit -qm Patch && git format-patch -1 --stdout > ../p.patch && git reset -q --hard HEAD~1", repo)
+        self.shell("applier", "git am -q ../p.patch", repo)
+        change("main")
+        approve("applier", ok=False)
+        approve("patcher", ok=False)
+        self.assertEqual(len(self.posted(d)), 2, "only the reviewer's two approvals were posted")
+
+    def test_a_changes_commits_are_read_from_github_page_by_page(self):
+        self.add("""
+            id:tool-host a mw:Tool ; rdfs:label "Host" ; mw:provides mw:CodeHost ; mw:provider "github" ; mw:reachedBy id:binding-host .
+            id:binding-host a mw:Binding ; rdfs:label "Host CLI" ; mw:mode "cli" ; mw:command "gh" .
+        """, graph="tools")
+        gh = Path(self.tmp.name) / "fakebin" / "gh"
+        gh.write_text(f"""#!{sys.executable}
+import json, sys
+page = int(sys.argv[2].rpartition("=")[2])
+rows = [{{"sha": f"{{page}}-{{n}}", "commit": {{"author": {{"date": "1970-01-01T00:01:00Z"}}, "message": "Subject\\n\\nBody"}}}} for n in range(100 if page == 1 else 1)]
+print(json.dumps(rows if sys.argv[2].startswith("repos/example/app/pulls/7/commits?") else None))
+""")
+        gh.chmod(0o755)
+        done = subprocess.run(["uv", "run", "--with", "pyoxigraph", "--with", "pyshacl", "--with", "keyring", "python", "-c",
+                               "from midway.merges import commits_of; r = commits_of('example/app', '7'); print(len(r), r[-1])"],
+                              capture_output=True, text=True, timeout=120, env={**self.env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib")})
+        self.assertEqual(done.stdout.strip(), "101 {'sha': '2-0', 'at': 60, 'subject': 'Subject'}", done.stderr)
+
+    def test_every_python_hook_is_linted(self):
+        """CI's lint step names the folders of .py files; a hook has no suffix, so this is where it is linted."""
+        hooks = [p for p in sorted((MIDWAY.parents[1] / "hooks").iterdir())
+                 if p.suffix != ".json" and "python" in p.read_text(errors="replace").partition("\n")[0]]
+        self.assertIn("rule-hook", [p.name for p in hooks])
+        done = subprocess.run(["uvx", "pyflakes", *map(str, hooks)], capture_output=True, text=True, timeout=120)
+        self.assertEqual((done.returncode, done.stdout), (0, ""), done.stdout + done.stderr)
 
     def test_a_review_account_never_posts_a_secret(self):
         """A permission rule on `midway comment` lets it read a file and publish it: a token in that file is never posted."""
