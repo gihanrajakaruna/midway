@@ -17,6 +17,8 @@ run record keeps its gates in records/<name>.d/state.json (lib/midway/records.py
   entry since the contract's last run is marked question, refused or stalled. It gives way, and marks the record stalled,
   after three runs in which the failing count did not fall, or three blocks in a row with no new contract run, so a
   stuck session reaches the orchestrator instead of looping.
+- In the home session, the home check (lib/midway/homecheck.py) adds its reminder to the principal's messages, refuses
+  work, slow commands and needless questions, and notes at the end of a turn what it stopped.
 
 It fails open: an event or file it cannot read changes nothing for the session.
 """
@@ -191,11 +193,28 @@ def refused(event: dict) -> None:
         append(name, "blocked", "refused", f"Claude Code's auto mode refused {tool}: {reason}.")
 
 
+def home(event: dict, kind: str) -> str:
+    """What the home check says of this event in the home session: a reminder for a prompt, the reason to refuse a call."""
+    if kind not in ("UserPromptSubmit", "PreToolUse", "Stop") or read(CACHE / "home-session.json", {}).get("session") != event.get("session_id"):
+        return ""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+        from midway import homecheck
+        if homecheck.watches(event):
+            return {"UserPromptSubmit": homecheck.prompt, "PreToolUse": homecheck.refuse, "Stop": homecheck.end}[kind](event) or ""
+    except Exception:  # noqa: BLE001 - a fault in the home check leaves the rules below as they are
+        pass
+    return ""
+
+
 def main() -> None:
     event = json.loads(sys.stdin.read() or "{}")
     kind = str(event.get("hook_event_name") or "")
+    said_home = home(event, kind)
     if kind == "Stop":
         return stop(event)
+    if kind == "PreToolUse" and said_home:
+        return print(json.dumps({"hookSpecificOutput": {"hookEventName": kind, "permissionDecision": "deny", "permissionDecisionReason": said_home}}))
     compiled = read(RULES, {})
     session = str(event.get("session_id") or "") + (f"/{event['agent_id']}" if event.get("agent_id") else "")
     minutes = float(compiled.get("repeat_minutes", 20))
@@ -209,8 +228,9 @@ def main() -> None:
         standing = compiled.get("standing") or []
         ids = {r.get("id") for r in standing}
         extra = [r for r in triggered(compiled, "prompt", given=prompt) if r.get("id") not in ids]
-        if standing or extra:
-            context(kind, said(standing + extra, "Midway: your principal's standing rules, with this prompt."))
+        rules = said(standing + extra, "Midway: your principal's standing rules, with this prompt.") if standing or extra else ""
+        if said_home or rules:  # home's own line first: it decides what the rest is applied to
+            context(kind, "\n\n".join(t for t in (said_home, rules) if t))
     elif kind == "PermissionDenied":
         refused(event)
     elif kind == "PostToolUseFailure":

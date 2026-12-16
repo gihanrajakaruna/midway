@@ -2,6 +2,20 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## 0.11.0
+
+Home answers first, hands work over and asks only what is needed, and a check that runs holds it to that.
+
+- The home check (`lib/midway/homecheck.py`, run by the rule hook in the session marked as home and nowhere else):
+  - Each message of the principal's carries a short reminder: reply before any tool call, send work to its own session, and answer a question they passed on with a reply they can send. 0.10.0 had removed the earlier reminder with the guard it belonged to. Notes from sessions, wake-ups and check-ins carry none.
+  - The first call outside home's own tools after each of the principal's messages is refused, once. Made again, it goes through, since home may be checking a session's report or have been told to do it there.
+  - The first question, card or button for the principal in a turn is refused, once, in the same way.
+  - `midway know add`, `reword`, `delete`, `validate` and `accept` are refused in home unless they run in the background: each checks the whole ontology, which takes a minute or more on a large one.
+  - What it stopped, and whether home went ahead, is written to the orchestrator's log at the end of the turn.
+- Home is told to load the sessions skill again when the copy it loaded is not the current one. A compaction puts back the first copy, so a long-running home kept following the version it started with.
+- Ask and sessions skills: a question the principal passed on is answered with a reply ready to send. The ask skill no longer offers a ticket for a question that turns out to be a defect.
+- settings.json `"home_check": false` turns it off. It fails open.
+
 ## 0.10.1
 
 - `midway approve` also refuses the session that made any of a change's commits, with or without a run record. Session start gives the session's shell commands a git hook, in their environment only, and git itself then notes each commit the session makes; the repository's own hooks still run. A commit someone rebases later is still known while its author time and subject stay. A reviewer that works in the author's folder, rebases or commits in a clone of its own still approves; one that changes the author's commit or commits it again (an amend, a fixup, `git commit` to end a rebase conflict), even in a clone, is taken for an author, and a fresh session approves.

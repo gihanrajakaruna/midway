@@ -32,5 +32,5 @@ Nothing sits in between. Note the commit you read in each repository. Where the 
 - The conclusion first, in one or two plain sentences.
 - Then the detail, each claim with its source and each gap where it falls.
 - Then what is verified, what is not established, and the repositories, pages and systems consulted.
-- When the principal will pass it on, add a short version in business words: no paths, repository names or ticket keys, every caveat kept.
-- A question that turns out to be a defect is still answered; offer to raise a ticket (ticket skill).
+- When the principal passed on someone else's question, or asks for something to send, the deliverable is the reply itself, ready to send: first in the answer, in the principal's voice, short and plain, answering what that person asked, with every caveat that matters and no paths, repository names or ticket keys unless the question used them. What it rests on goes below it, for the principal only.
+- Answer what was asked and stop. A question that turns out to be a defect, or that points to a change worth making, is still only answered: say so in the answer, and offer no ticket, choice or next step nobody asked for. Ask the principal something only when the answer cannot be given without it.
