@@ -2365,15 +2365,21 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertEqual(self.call("Bash", command="git log"), "")
 
     def test_a_turn_with_no_end_leaves_nothing_for_the_next(self):
-        self.home()
+        cache = self.home()
         logged = lambda: "".join(p.read_text() for p in (Path(self.env["MIDWAY_HOME"]) / "memory" / "log").glob("*.md"))
         self.say("Why is it slow?")
         self.assertTrue(self.call("Read", file_path="/etc/hosts"))
+        note = "Another Claude session sent a message:\n<cross-session-message from=\"local_a\">done</cross-session-message>"
+        self.say(note)  # a note that arrives while the turn is still going leaves it as it is
+        self.assertTrue(self.call("Bash", command="curl https://example.org"))  # still the principal's turn: still held
+        self.assertEqual(logged(), "")
         self.assertEqual(self.call("Read", file_path="/etc/hosts"), "")
         self.assertTrue(self.call("AskUserQuestion", questions=[]))
         self.assertEqual(self.call("AskUserQuestion", questions=[]), "")
-        # the principal interrupts, or an error ends the turn: no Stop. A session's note begins the next one
-        self.say("Another Claude session sent a message:\n<cross-session-message from=\"local_a\">done</cross-session-message>")
+        # the principal interrupts, or an error ends the turn: no Stop. A while later, a session's note begins the next one
+        state = json.loads((cache / "home-turn.json").read_text())
+        (cache / "home-turn.json").write_text(json.dumps({**state, "at": state["at"] - 600}))
+        self.say(note)
         self.assertIn("Home check: stopped Read (work), and home went ahead (1 call).", logged())
         self.assertEqual(self.call("Bash", command="git log"), "")  # checking its report is not held at work
         self.assertTrue(self.call("AskUserQuestion", questions=[]))  # and a card in this turn is asked about afresh
@@ -2460,6 +2466,16 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
             self.call("Bash", command=command)
             self.assertLess(time.monotonic() - started, 1.5, command[:40])
         self.assertIn("run_in_background", self.call("Bash", command="midway know add <<'E'\n" + "id:x a mw:Policy .\n" * 3000 + "E\necho ok"))
+        note = "cat > /tmp/note.md <<'EOF'\nNotes: run midway know validate later\n" + "x" * 25000 + "\nEOF"
+        self.assertNotIn("run_in_background", self.call("Bash", command=note))  # a long here-document's words are no command
+
+    def test_a_slow_command_made_again_is_still_asked_about_as_work(self):
+        self.home()
+        self.say("Pull it and check")
+        command = "git -C ~/code/app pull && midway know validate"
+        self.assertIn("run_in_background", self.call("Bash", command=command))
+        self.assertIn("start_session", self.call("Bash", command=command))
+        self.assertEqual(self.call("Bash", command=command), "")
 
     def test_home_is_stopped_once_at_a_question_or_card_nobody_asked_for(self):
         self.home()

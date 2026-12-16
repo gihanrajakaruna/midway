@@ -6,9 +6,9 @@ Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor ve
 
 The follow-ups from the review of #32, in the home check:
 
-- A turn that ends with no Stop event (the principal interrupts, or an error ends it) no longer leaves the principal's message standing: a session's note or a wake-up that starts the next turn clears it, so checking that session's report is not held at work, and where home went ahead is logged then.
-- The check reads a shell command's first 20,000 characters, here-documents line by line and `midway know` options without backtracking, so a long or odd command no longer takes the rule hook past its five-second timeout and the principal's rules stay beside it.
-- A slow `midway know` command made again, word for word, goes through, for an install where background runs are off; only that one, and where home went ahead is logged.
+- A turn that ends with no Stop event (the principal interrupts, or an error ends it) no longer leaves the principal's message standing: a session's note or a wake-up that arrives after five minutes with no call clears it, so checking that session's report is not held at work, and where home went ahead is logged then. One that arrives while the turn is going on leaves it as it is.
+- The check leaves out a shell command's here-documents line by line, reads the first 20,000 characters of what is left and `midway know` options without backtracking, so a long or odd command no longer takes the rule hook past its five-second timeout and the principal's rules stay beside it.
+- A slow `midway know` command made again, word for word, goes through, for an install where background runs are off; only that one, and it is still asked about as work; where home went ahead is logged.
 - `midway home mark` notes the sessions skill as loaded, since it is that skill that has a session made home, so a new home is not told to load it a second time.
 - Each refusal says to make the call again word for word, so a reworded brief is not refused once more.
 

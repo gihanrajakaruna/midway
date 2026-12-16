@@ -32,15 +32,17 @@ import json
 import os
 import re
 import tempfile
+import time
 from pathlib import Path
 
 from . import memory
 from .home import HOME, ROOT, settings
 
 MARK = HOME / "cache" / "home-session.json"  # written by homesession.mark
-TURN = HOME / "cache" / "home-turn.json"  # {"session", "principal", "stops": {"work" or "ask": {"calls", "tool", "ahead"}}}
+TURN = HOME / "cache" / "home-turn.json"  # {"session", "principal", "at", "stops": {"work", "ask" or "slow": {"calls", "tool", "ahead"}}}
 SKILL = HOME / "cache" / "home-skill.json"  # {"session", "skill"}: the sessions skill home last loaded
 LONGEST = 20000  # characters of a shell command that are read; a longer one counts as work
+QUIET = 300  # seconds with no call after which a turn with no Stop is taken to be over, when something else starts one
 
 # A prompt that is not the principal's own words: a session's or agent's note, a wake-up, a typed command.
 NOTES = re.compile(r"Another Claude session sent a message:\s*<|Your response above was cut off|# /[a-z]"
@@ -124,6 +126,7 @@ def turn(session: str):
         if state.get("session") != session or not isinstance(state.get("stops"), dict):
             state = {"session": session, "stops": {}}
         yield state
+        state["at"] = time.time()
         _write(TURN, state)
 
 
@@ -141,14 +144,16 @@ def principals(prompt: str) -> bool:
 
 
 def prompt(event: dict) -> str:
-    """The reminder beside the principal's message; "" beside anything else. A new message is a new reason to stop work, and
-    anything else that starts a turn (a session's note, a wake-up) starts one the principal is not waiting in: a turn that
-    ended with no Stop (interrupted, or cut short by an error) leaves nothing behind for it."""
+    """The reminder beside the principal's message; "" beside anything else. A new message is a new reason to stop work.
+    Anything else (a session's note, a wake-up) leaves a turn that is going on as it is, but one quiet for QUIET seconds is
+    taken to have ended with no Stop (interrupted, or cut short by an error), and leaves nothing behind."""
     theirs = principals(str(event.get("prompt") or ""))
     session = event["session_id"]
+    stops: dict = {}
     with turn(session) as state:
-        stops = state["stops"]  # of a turn this message arrived in, or one that was interrupted
-        state.update(principal=theirs, stops={})
+        if theirs or not state.get("principal") or time.time() - float(state.get("at") or 0) > QUIET:
+            stops = state["stops"]  # of a turn this message arrived in, or one that was interrupted
+            state.update(principal=theirs, stops={})
     note(stops)
     if not theirs:
         return ""
@@ -236,8 +241,9 @@ def heredocs(command: str) -> str:
 
 
 def slow(command: str) -> bool:
-    """It runs a `midway know` action that checks the whole ontology. Only the first LONGEST characters are read."""
-    return any(SLOW.search(text) for text in plain(command[:LONGEST]))
+    """It runs a `midway know` action that checks the whole ontology. Here-documents are left out first, then only the first
+    LONGEST characters are read."""
+    return any(SLOW.search(text) for text in plain(heredocs(command)[:LONGEST]))
 
 
 def own_path(path, event: dict, write: bool = False) -> bool:
@@ -348,8 +354,9 @@ def refuse(event: dict) -> str:
     args = event.get("tool_input") if isinstance(event.get("tool_input"), dict) else {}
     if tool == "Skill" and str(args.get("skill") or "") == "midway:sessions":
         noted(session)
-    if tool == "Bash" and not args.get("run_in_background") and slow(str(args.get("command") or "")):
-        return WAIT if once(session, "slow", tool, args) else ""
+    if tool == "Bash" and not args.get("run_in_background") and slow(str(args.get("command") or "")) \
+            and once(session, "slow", tool, args):
+        return WAIT  # made again, it is still asked about as work below
     if card(tool, args):
         return ASK if once(session, "ask", tool, args) else ""
     return WORK if work(tool, args, event) and once(session, "work", tool, args) else ""
