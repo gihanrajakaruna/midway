@@ -2398,7 +2398,9 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
                 "for way, path in (a.split(':') for a in sys.argv[2:]): print(int(h.own_path(path, {}, write=way == 'w')), end='')")
         root = MIDWAY.parents[1]
         own = [f"w:/opt/who/midway/{f}/x.md" for f in ("memory", "records", "restart", "cache")] + [f"r:{root}/skills/ask/SKILL.md", "r:/opt/who/claude/projects/p/out.txt"]
-        other = [f"w:{root}/skills/ask/SKILL.md", "r:/opt/who/midway/ontology.trig", "r:/opt/who/midway/records-old/x", "r:/opt/who/claude/settings.json",
+        # a checkout in a temporary folder is home's to write, so the plugin's own files are tried only elsewhere
+        under_tmp = any(str(root.resolve()).startswith(os.path.realpath(t) + os.sep) for t in (tempfile.gettempdir(), "/tmp"))
+        other = [f"w:{root}/skills/ask/SKILL.md"] * (not under_tmp) + ["r:/opt/who/midway/ontology.trig", "r:/opt/who/midway/records-old/x", "r:/opt/who/claude/settings.json",
                  "r:/opt/who/midway/records/../ontology.trig"]
         done = subprocess.run([sys.executable, "-c", code, str(root / "lib"), *own, *other], capture_output=True, text=True,
                               env={**self.env, "MIDWAY_HOME": "/opt/who/midway", "CLAUDE_CONFIG_DIR": "/opt/who/claude"})

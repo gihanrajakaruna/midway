@@ -18,6 +18,16 @@ Home answers first, hands work over and asks only what is needed, and a check th
 
 Pull request: #32.
 
+### Known follow-ups
+
+Found in the review of #32 and left for a later release:
+
+- A turn that ends with no Stop event (the principal interrupts, or an error ends it) leaves the principal's message standing, so the next turn, even one a session's note starts, can be held at work once. Clear it when a turn starts from anything but the principal's words.
+- The slow-command check reads the whole command, with no length cap, and its patterns backtrack: a command with two dozen `midway know` options, or tens of kilobytes of `<<`, takes the rule hook past its five-second timeout, so that call goes through without the principal's rules beside it. Cap the length first, as the work check does, and make the option pattern unambiguous.
+- A slow `midway know` command has no repeat to go through, only the background: where background runs are off, home cannot change the ontology until `home_check` is false. Let it through when made again, as work is.
+- A session made home loads the sessions skill before it is marked, so that load is not noted and its first message from the principal asks it to load the skill again.
+- A refused call goes through only when made again word for word, so a brief home rewords is refused once more.
+
 ## 0.10.1
 
 - `midway approve` also refuses the session that made any of a change's commits, with or without a run record. Session start gives the session's shell commands a git hook, in their environment only, and git itself then notes each commit the session makes; the repository's own hooks still run. A commit someone rebases later is still known while its author time and subject stay. A reviewer that works in the author's folder, rebases or commits in a clone of its own still approves; one that changes the author's commit or commits it again (an amend, a fixup, `git commit` to end a rebase conflict), even in a clone, is taken for an author, and a fresh session approves.
