@@ -119,6 +119,11 @@ def main(args) -> None:
         if not session:
             raise SystemExit("Not marked: this shell does not say which session it is (no CLAUDE_CODE_SESSION_ID). Run it as a "
                              "shell call of the home session itself.")
+        try:  # the sessions skill is what has a session made home, so it holds the skill as it is now
+            from . import homecheck
+            homecheck.noted(home_session())
+        except Exception:  # noqa: BLE001 - home is told to load it again at the principal's next message instead
+            pass
         print(f"This session is home ({session}).")
     elif args.action == "unmark":
         MARK.unlink(missing_ok=True)

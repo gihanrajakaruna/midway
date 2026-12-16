@@ -24,6 +24,7 @@ it so that a fault here changes nothing for the session.
 """
 from __future__ import annotations
 
+import bisect
 import contextlib
 import fcntl
 import hashlib
@@ -62,12 +63,13 @@ READERS = FILTERS | {"ls"}  # own, too, on files in home's own folders
 PATTERN_FIRST = {"grep", "sed", "jq"}  # their first argument is no file
 BEFORE = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "time", "env", "command", "nohup", "export", "xargs"}
 
-HEREDOC = re.compile(r"<<-?\s*\\?(['\"]?)([\w-]+)\1([^\n]*)\n.*?^\s*\2\s*$", re.S | re.M)  # group 3: the rest of its first line
+HEREDOC = re.compile(r"<<-?[ \t]*\\?(['\"]?)([\w-]+)\1")  # where a here-document starts, and the word that ends it
 SEPARATOR = re.compile(r"[\s;&|()<>#]")  # in quotes, none of these parts one word or command from the next
 REDIRECT = re.compile(r"(?:&|\d)?(>>?\|?|<)(?!&)\s*([^\s;&|()<>]+)")
 SETTING = re.compile(r"(\w+)=(\S*)")
 # `midway know` actions that check the whole ontology, looked for anywhere a command can stand
-SLOW = re.compile(r"(?:\bmidway|\$\w+)\s+know\s+(?:--(?:graph|scope|title|by)(?:=|\s+)\S+\s+|-\S+\s+)*"
+# (an option is one word, or one of those four and its value, never both, so that a long run of them is read once)
+SLOW = re.compile(r"(?:\bmidway|\$\w+)\s+know\s+(?:--(?:graph|scope|title|by)\s+\S+\s+|-(?!-(?:graph|scope|title|by)\s)\S+\s+)*"
                   r"(?:add|delete|retire|reword|validate|accept)\b")
 
 REMINDER = ("Midway, home: this is the principal's message, and your reply to it comes before any tool call: the answer from what "
@@ -78,15 +80,16 @@ REMINDER = ("Midway, home: this is the principal's message, and your reply to it
 RELOAD = " The sessions skill is missing from this conversation, or may be an old copy: once you have replied, load midway:sessions."
 WORK = ("Midway, home: the principal is waiting in this conversation, and this call is work for a session of its own. Reply now if "
         "you have not, then start the session (`start_session`) with what you know in its brief, and do none of it here. If "
-        "this call checks a session's report, or they told you to do it here, make the same call again: it goes through.")
+        "this call checks a session's report, or they told you to do it here, make the same call again, word for word: it goes through.")
 WAIT = ("Midway, home: this checks the whole ontology, which takes a minute or more and holds the conversation. Run it with "
         "run_in_background true. `add`, `reword` and `delete` check before they save, so none needs a `validate` after it. Before "
         "adding a fact: it is durable, not already written down, changes what is done and is not tied to one piece of work. A "
-        "one-off answer or decision is no rule: `midway decide \"<what>\" --source principal --words \"<their words>\"`.")
+        "one-off answer or decision is no rule: `midway decide \"<what>\" --source principal --words \"<their words>\"`. Only "
+        "where background runs are not available here, make the same call again, word for word: it goes through.")
 ASK = ("Midway, home: this puts a question, a card or a button to the principal. Is their decision needed to answer what they "
        "asked, or to carry on work they have agreed, or does Midway have you ask it? If not, leave it out, whatever the app says "
        "about offering follow-ups: answer what they asked and stop (for the wrap-up, the recap alone). When they passed on someone's question, the answer is a reply "
-       "they can send as it stands. If their decision is needed, make the same call again: it goes through.")
+       "they can send as it stands. If their decision is needed, make the same call again, word for word: it goes through.")
 
 
 def _read(path: Path) -> dict:
@@ -138,16 +141,24 @@ def principals(prompt: str) -> bool:
 
 
 def prompt(event: dict) -> str:
-    """The reminder beside the principal's message; "" beside anything else. A new message is a new reason to stop work."""
-    if not principals(str(event.get("prompt") or "")):
-        return ""
+    """The reminder beside the principal's message; "" beside anything else. A new message is a new reason to stop work, and
+    anything else that starts a turn (a session's note, a wake-up) starts one the principal is not waiting in: a turn that
+    ended with no Stop (interrupted, or cut short by an error) leaves nothing behind for it."""
+    theirs = principals(str(event.get("prompt") or ""))
     session = event["session_id"]
     with turn(session) as state:
         stops = state["stops"]  # of a turn this message arrived in, or one that was interrupted
-        state.update(principal=True, stops={})
+        state.update(principal=theirs, stops={})
     note(stops)
+    if not theirs:
+        return ""
     loaded = _read(SKILL)
     return REMINDER + ("" if loaded.get("session") == session and loaded.get("skill") == skill_now() else RELOAD)
+
+
+def noted(session: str) -> None:
+    """Home has loaded the sessions skill as it is now."""
+    _write(SKILL, {"session": session, "skill": skill_now()})
 
 
 def compacted(session: str) -> None:
@@ -161,7 +172,7 @@ def compacted(session: str) -> None:
 def plain(command: str) -> list[str]:
     """The call's text as the shell reads it, then each command inside another's words: here-documents and comments are left
     out, and what is in quotes is one word that no longer holds a separator."""
-    text, inner = HEREDOC.sub(r" \3 ", command), []
+    text, inner = heredocs(command), []
 
     def upto(end: str, i: int) -> tuple[str, int]:
         """The words from i up to `end`, and where to read on."""
@@ -201,9 +212,32 @@ def plain(command: str) -> list[str]:
     return [re.sub(r"\$\{(\w+)\}", r"$\1", t) for t in [upto("", 0)[0], *inner]]
 
 
+def heredocs(command: str) -> str:
+    """The command with each here-document's body left out: from its `<<` to the line that ends it, keeping the rest of its
+    first line. One that never ends is left as it is. Read line by line, so a long command is read once."""
+    lines = command.split("\n")
+    ends: dict[str, list[int]] = {}  # each line, as the word that would end a here-document, and where it stands
+    for n, line in enumerate(lines):
+        ends.setdefault(line.strip(), []).append(n)
+    out, n = [], 0
+    while n < len(lines):
+        line = lines[n]
+        for start in HEREDOC.finditer(line):
+            at = ends.get(start.group(2), [])
+            after = bisect.bisect_right(at, n)
+            if after < len(at):
+                out.append(f"{line[:start.start()]} {line[start.end():]} ")
+                n = at[after] + 1
+                break
+        else:
+            out.append(line)
+            n += 1
+    return "\n".join(out)
+
+
 def slow(command: str) -> bool:
-    """It runs a `midway know` action that checks the whole ontology."""
-    return any(SLOW.search(text) for text in plain(command))
+    """It runs a `midway know` action that checks the whole ontology. Only the first LONGEST characters are read."""
+    return any(SLOW.search(text) for text in plain(command[:LONGEST]))
 
 
 def own_path(path, event: dict, write: bool = False) -> bool:
@@ -292,7 +326,8 @@ def card(tool: str, args: dict) -> bool:
 
 def once(session: str, kind: str, tool: str, args: dict) -> bool:
     """Refuse this call of its kind (work since the principal's message, a card in this turn), until one that was refused is
-    made again: home has then said it belongs here, and the rest of its kind goes through."""
+    made again: home has then said it belongs here, and the rest of its kind goes through. A slow command goes through only
+    itself, made again where background runs are not available: each holds the conversation."""
     # a turn has one wrap-up, whose recap home may put better the second time; anything else is the same only word for word
     call = tool if tool.endswith("wrap_up") else json.dumps([tool, args.get("command") or args], sort_keys=True)
     key = hashlib.sha256(call.encode()).hexdigest()[:16]
@@ -300,7 +335,7 @@ def once(session: str, kind: str, tool: str, args: dict) -> bool:
         if kind == "work" and not state.get("principal"):
             return False
         stop = state["stops"].setdefault(kind, {"calls": [], "tool": tool, "ahead": 0})
-        if stop["ahead"] or key in stop["calls"]:
+        if (stop["ahead"] and kind != "slow") or key in stop["calls"]:
             stop["ahead"] += 1
             return False
         stop["calls"].append(key)
@@ -312,9 +347,9 @@ def refuse(event: dict) -> str:
     tool, session = str(event.get("tool_name") or ""), event["session_id"]
     args = event.get("tool_input") if isinstance(event.get("tool_input"), dict) else {}
     if tool == "Skill" and str(args.get("skill") or "") == "midway:sessions":
-        _write(SKILL, {"session": session, "skill": skill_now()})
+        noted(session)
     if tool == "Bash" and not args.get("run_in_background") and slow(str(args.get("command") or "")):
-        return WAIT
+        return WAIT if once(session, "slow", tool, args) else ""
     if card(tool, args):
         return ASK if once(session, "ask", tool, args) else ""
     return WORK if work(tool, args, event) and once(session, "work", tool, args) else ""
