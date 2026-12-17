@@ -414,6 +414,9 @@ def session_note(o) -> str:
     return out + "".join(f"- {line}\n" for line in behind)
 
 
+LOST = "The desktop app can lose a task and leave its folder: `list_scheduled_tasks`, in the app, shows those it has."
+
+
 def told(r: dict) -> str:
     """The state as the principal and the orchestrator read it: of a desktop task, only what its folder shows."""
     by_folder = r["state"] == "present" and (r["kind"] == "desktop" or r.get("via"))
@@ -426,7 +429,7 @@ def table(found: list[dict]):
     for r in found:
         print(f"{r['id']:{width}}  {r['kind']:7}  {r['schedule'][:12]:12}  {told(r)}")
     if any(told(r).startswith(FOLDER) for r in found):
-        print("\nThe desktop app can lose a task and leave its folder: `list_scheduled_tasks`, in the app, shows those it has.")
+        print("\n" + LOST)
 
 
 def show(found: list[dict], task_id: str):
@@ -435,6 +438,8 @@ def show(found: list[dict], task_id: str):
         raise SystemExit(f"No routine {task_id}. One of: {', '.join(r['id'] for r in found)}")
     r = match[0]
     print(f"id: {r['id']}\ntitle: {r['title']}\nkind: {r['kind']}\nschedule: {r['schedule']}\nstate: {told(r)}")
+    if told(r).startswith(FOLDER):
+        print(LOST)
     if r.get("description"):
         print(f"description: {r['description']}")
     if r.get("model"):

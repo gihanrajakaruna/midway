@@ -173,7 +173,7 @@ Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.
 
 - Built-in pull request approval and merge support GitHub and GitLab.
 - Refresh jobs are scheduled with launchd on macOS and systemd user timers on Linux. Windows is not supported yet.
-- Desktop scheduled tasks (the watchdog, the restart task, an install's own routines) are made only by a session in the Claude desktop app; the command line sees which exist and their prompts, not their schedule or whether they are on. A terminal-only install has the refresh jobs but no home to wake.
+- Desktop scheduled tasks (the watchdog, the restart task, an install's own routines) are made only by a session in the Claude desktop app; the command line finds each one's folder and prompt, not whether the app still has it, its schedule or whether it is on. A terminal-only install has the refresh jobs but no home to wake.
 - Journeys expect a Playwright suite whose tests carry journey codes such as `J01`.
 
 ## Feedback

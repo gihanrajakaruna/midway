@@ -3960,15 +3960,29 @@ sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}
         states, listed = self.states(), self.midway("routines")
         for task in ("alex-checkin-watchdog", "alex-restart"):
             self.assertEqual(states[task], FOLDER)
-            self.assertIn(f"state: {FOLDER}", self.midway("routines", "show", task))
+            shown = self.midway("routines", "show", task)
+            self.assertIn(f"state: {FOLDER}", shown)
+            self.assertIn("list_scheduled_tasks", shown, "show, which home runs for each task, says where the answer is too")
         self.assertIn("list_scheduled_tasks", listed, "says where the answer is")
         skill = (MIDWAY.parents[1] / "skills" / "sessions" / "SKILL.md").read_text()
         steps = skill.split("## Home's context")[1].split("## The watchdog")[0]
         self.assertLess(steps.index("list_scheduled_tasks"), steps.index("1. `midway restart handover`"),
                         "home sees the restart task in the app's list before it hands over")
+        self.assertIn("do not clear", steps.split("1. `midway restart handover`")[0], "and does not clear until it is there")
+        self.assertIn("move that folder to `restart/lost-tasks/", skill, "a lost task's folder is moved aside")
+        self.assertIn("never delete it", skill)
+        root = MIDWAY.parents[1]
+        refresh = (root / "skills" / "refresh" / "SKILL.md").read_text()
+        self.assertNotIn("present through", refresh)
+        self.assertIn("`midway routines install` takes it off this machine's schedule", refresh,
+                      "as jobs.install does to a job a desktop task runs")
+        self.assertNotIn("Every routine is in place", (root / "setup" / "app.js").read_text(), "the setup page sees folders too")
+        self.assertNotIn("sees which exist", (root / "README.md").read_text())
         sys.path.insert(0, str(MIDWAY.parents[1] / "lib"))
         from midway.homecheck import FULL
         self.assertIn("list_scheduled_tasks", FULL.split("`midway restart handover`")[0], "so do the steps Midway gives at the limit")
+        self.assertIn("restart/lost-tasks/", FULL.split("`midway restart handover`")[0], "with how to make a lost one again")
+        self.assertIn("make the refused move again, word for word", FULL, "the home check refuses the move once; it is not a step that ends the hand-over")
 
     def test_a_task_made_before_midway_named_it_is_kept_not_doubled(self):
         tasks = self.scheduler()
