@@ -68,6 +68,16 @@ def listed() -> str:
             + ". Archive each now, after `midway memory sweep --live` with the app's own list has settled those already gone.")
 
 
+def untold_blocks() -> int:
+    """How many refusals no check-in has printed."""
+    try:
+        count = sum(1 for line in BLOCKS.read_text(encoding="utf-8").splitlines() if line.strip())
+    except (OSError, ValueError):
+        return 0
+    told = int(_read(BLOCKS_TOLD).get("count") or 0)
+    return count - told if told <= count else count
+
+
 def new_blocks() -> list[dict]:
     try:
         lines = [json.loads(line) for line in BLOCKS.read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -125,6 +135,9 @@ def main(args) -> None:
         except Exception:  # noqa: BLE001 - home is told to load it again at the principal's next message instead
             pass
         print(f"This session is home ({session}).")
+    elif args.action == "wait":
+        from . import homewatch
+        homewatch.wait(args.until, args.every, args.once)
     elif args.action == "unmark":
         MARK.unlink(missing_ok=True)
         print("No session is marked as home now.")

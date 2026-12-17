@@ -706,11 +706,20 @@ def main():
                                         "through hooks/folder-hook; reads the event on stdin)").set_defaults(
         fn=lambda a: __import__("midway.folderguard", fromlist=["hook"]).hook(sys.stdin.read()))
     hm = sub.add_parser("home", help="the home session: mark this session as home, and the finished sessions still listed")
-    hm.add_argument("action", choices=["mark", "unmark", "status", "archived"],
+    hm.add_argument("action", choices=["mark", "unmark", "status", "archived", "wait"],
                     help="mark: this session is home (run it as a shell call of the home session); unmark; status; "
-                         "archived <local_ id>...: settle a finished session that the app no longer lists")
+                         "archived <local_ id>...: settle a finished session that the app no longer lists; wait: watch the "
+                         "sessions and threads with no model, and end only when something needs home (run it in the background)")
     hm.add_argument("sessions", nargs="*")
+    hm.add_argument("--until", metavar="HH:MM", help="wait: end at this time too")
+    hm.add_argument("--every", type=int, default=60, help="wait: seconds between looks (default 60)")
+    hm.add_argument("--once", action="store_true", help="wait: look once, print what is new, and end")
     hm.set_defaults(fn=lambda a: __import__("midway.homesession", fromlist=["main"]).main(a))
+
+    lm = sub.add_parser("limits", help="the prompt cache lifetime Midway puts in Claude Code's settings, so a session that rests does "
+                                       "not write its whole context again")
+    lm.add_argument("--apply", action="store_true", help="write it, with a dated backup")
+    lm.set_defaults(fn=lambda a: __import__("midway.limits", fromlist=["main"]).main(a))
 
     mem = sub.add_parser("memory", help="the orchestrator's log and open threads").add_subparsers(dest="memory", required=True)
     o = mem.add_parser("open", help="open a thread of work")

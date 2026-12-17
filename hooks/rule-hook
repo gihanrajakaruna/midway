@@ -18,7 +18,8 @@ run record keeps its gates in records/<name>.d/state.json (lib/midway/records.py
   after three runs in which the failing count did not fall, or three blocks in a row with no new contract run, so a
   stuck session reaches the orchestrator instead of looping.
 - In the home session, the home check (lib/midway/homecheck.py) adds its reminder to the principal's messages, refuses
-  work, slow commands and needless questions, and notes at the end of a turn what it stopped.
+  work, slow commands, polling and needless questions, and holds the end of a turn that leaves open work unwatched or home's
+  context past its limit (lib/midway/homewatch.py).
 
 It fails open: an event or file it cannot read changes nothing for the session.
 """
@@ -214,7 +215,9 @@ def main() -> None:
     kind = str(event.get("hook_event_name") or "")
     if kind == "Stop":
         if not stop(event):  # a turn the run record holds goes on, so home's is not over
-            home(event, kind)
+            held_home = home(event, kind)
+            if held_home:
+                print(json.dumps({"decision": "block", "reason": held_home}))
         return
     said_home = home(event, kind) if kind in ("UserPromptSubmit", "PreToolUse") else ""
     if kind == "PreToolUse" and said_home:

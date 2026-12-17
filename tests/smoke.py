@@ -2403,7 +2403,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
                         f"midway memory threads > {home}/restart/handover.md", f"{m} memory log 'Check-in: quiet next 14:30'"):
             self.assertEqual(self.call("Bash", command=command), "", command)
         for tool, given in (("Read", {"file_path": str(home / "restart" / "handover.md")}), ("Write", {"file_path": str(home / "restart" / "handover.md")}),
-                            ("SendMessage", {"to": "local_a"}), ("ToolSearch", {"query": "x"}), ("ScheduleWakeup", {"delaySeconds": 60}),
+                            ("SendMessage", {"to": "local_a"}), ("ToolSearch", {"query": "x"}), ("ScheduleWakeup", {"stop": True}),
                             ("mcp__ccd_session_mgmt__list_sessions", {}), ("mcp__ccd_session_mgmt__list_events", {"session_id": "local_a"}),
                             ("mcp__ccd_session__start_session", {"initiation": "user_asked", "prompt": "x"}), ("mcp__scheduled-tasks__list_scheduled_tasks", {}),
                             ("mcp__ccd_turn__wrap_up", {"recap": "Nothing is waiting."}), ("mcp__ccd_turn__update_plan", {"items": []}),
@@ -2726,6 +2726,173 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertTrue(text.rstrip().splitlines()[-2] == "## Entries" and " · monitor · note · V2 proved" in text.splitlines()[-1])
         self.assertEqual(text.count("## Intent"), 1)
 
+    # ----- the home watch: home is woken only when something needs it, and kept small -----
+
+    def sessions(self, **status) -> Path:
+        """Claude Code's own notes of its running sessions: local_<name>=(status, minutes in it, minutes since it wrote)."""
+        config = Path(self.tmp.name) / "claude"
+        shutil.rmtree(config, ignore_errors=True)
+        (config / "sessions").mkdir(parents=True)
+        (config / "projects" / "-repo").mkdir(parents=True)
+        for name, (state, minutes, wrote) in status.items():
+            at = time.time()
+            (config / "sessions" / f"{name}.json").write_text(json.dumps({
+                "pid": os.getpid(), "sessionId": f"cc-{name}", "hostSessionId": f"local_{name}", "status": state,
+                "statusUpdatedAt": int((at - minutes * 60) * 1000)}))
+            transcript = config / "projects" / "-repo" / f"cc-{name}.jsonl"
+            transcript.write_text("{}\n")
+            os.utime(transcript, (at - wrote * 60, at - wrote * 60))
+        self.env["CLAUDE_CONFIG_DIR"] = str(config)
+        return config
+
+    def look(self) -> str:
+        """One look by the watch, as its background command takes every minute."""
+        return self.midway("home", "wait", "--once", env={"CLAUDE_CODE_SESSION_ID": "cc-home", "CLAUDE_CODE_HOST_SESSION_ID": "local_home"}).strip()
+
+    def test_the_home_watch_wakes_home_only_for_what_needs_it_and_once(self):
+        cache = self.home()
+        self.midway("memory", "open", "--title", "A change", "--session", "local_work")
+        self.sessions(home=("idle", 30, 30), work=("busy", 90, 1))
+        self.assertEqual(self.look(), "", "a session that is working needs nothing")
+        self.sessions(home=("idle", 30, 30), work=("busy", 90, 45))
+        self.assertIn("local_work", self.look())
+        self.assertEqual(self.look(), "", "told once, not at every look")
+        self.sessions(home=("idle", 60, 60), work=("idle", 12, 12))
+        self.assertIn("ended its turn", self.look(), "its note never reached home")
+        self.sessions(home=("idle", 5, 5), work=("idle", 13, 13))
+        self.assertEqual(self.look(), "", "home has been at work since, so it has the note")
+        self.sessions(home=("idle", 5, 5), work=("idle", 200, 200))
+        self.assertIn("idle", self.look(), "a quiet session with its thread open is named in the end")
+        self.sessions(home=("idle", 5, 5), work=("waiting", 4, 4))
+        self.assertIn("waiting", self.look(), "a session that waits at a prompt")
+        self.sessions(home=("idle", 5, 5))
+        self.assertIn("not running", self.look())
+        self.assertEqual(self.look(), "")
+        self.midway("memory", "update", "t-001", "--state", "waiting on the principal")
+        self.sessions(home=("idle", 5, 5), work=("idle", 500, 500))
+        self.assertEqual(self.look(), "", "a thread only the principal can move wakes nobody")
+        with (cache / "blocks.jsonl").open("a") as fh:
+            fh.write(json.dumps({"at": "2026-01-01 10:00", "session": "cc-work", "tool": "Bash", "reason": "no"}) + "\n")
+        self.assertIn("refused", self.look())
+        self.assertEqual(self.look(), "")
+
+    def test_the_home_watch_ends_at_a_set_time_and_says_how_to_go_on(self):
+        self.home()
+        self.sessions(home=("idle", 5, 5))
+        mine = {"CLAUDE_CODE_SESSION_ID": "cc-home"}
+        past = (datetime.now() - timedelta(minutes=1)).strftime("%H:%M")
+        out = self.midway("home", "wait", "--until", past, "--every", "1", env=mine)
+        self.assertIn(past, out)
+        self.assertIn("home wait", out, "it names the command that watches again")
+        self.assertIn("not a time", self.midway("home", "wait", "--until", "soon", ok=False, env=mine))
+        self.assertEqual(self.look(), "", "said once")
+        cache = Path(self.env["MIDWAY_HOME"]) / "cache"
+        (cache / "home-watch.json").write_text(json.dumps({"session": "cc-home", "pid": os.getpid(), "at": time.time()}))
+        self.assertIn("already running", self.midway("home", "wait", "--until", past, env=mine), "one watch, which takes the time on")
+        self.assertIn(past, self.look())
+        self.assertIn("not home", self.midway("home", "wait", ok=False, env={"CLAUDE_CODE_SESSION_ID": "cc-work"}))
+
+    def test_the_watchdog_trusts_a_live_watch_and_wakes_home_when_it_has_died(self):
+        cache = self.home()
+        self.midway("memory", "open", "--title", "A change in progress")
+        now = datetime.now().replace(microsecond=0)
+        check = lambda at: self.midway("watchdog", "check", "--now", at.isoformat()).strip()  # noqa: E731
+        self.assertTrue(check(now).startswith("WAKE"))
+        beat = lambda pid, ago: (cache / "home-watch.json").write_text(json.dumps(  # noqa: E731
+            {"session": "cc-home", "pid": pid, "at": (now - timedelta(minutes=ago)).timestamp()}))
+        beat(os.getpid(), 1)
+        self.assertTrue(check(now).startswith("OK the home watch"))
+        beat(os.getpid(), 30)
+        self.assertTrue(check(now).startswith("WAKE the home watch"), "a watch that stopped looking")
+        beat(0, 5)
+        self.assertTrue(check(now).startswith("OK the home watch"), "it has just ended, and home is at work on what it said")
+        beat(0, 11)
+        self.assertTrue(check(now).startswith("WAKE the home watch"))
+        self.midway("memory", "log", f"Check-in: by hand next {now + timedelta(minutes=30):%H:%M}")
+        self.assertTrue(check(now).startswith("OK the next check-in"), "a check-in since still counts")
+
+    def test_home_may_not_poll_and_is_told_the_watch(self):
+        self.home()
+        for tool, given in (("ScheduleWakeup", {"delaySeconds": 1200, "prompt": "x", "reason": "x", "noop": True}),
+                            ("CronCreate", {"cron": "*/30 * * * *", "prompt": "x"}), ("Skill", {"skill": "loop"})):
+            for _ in range(2):  # never let through for being made again
+                self.assertIn("home wait", self.call(tool, **given), tool)
+            self.assertEqual(self.call(tool, session="cc-work", **given), "", tool)
+        self.assertIn("run_in_background", self.call("Bash", command="~/.midway/bin/midway home wait"))
+        self.assertEqual(self.call("Bash", command="~/.midway/bin/midway home wait", run_in_background=True), "")
+        self.settings(home_limits={"watch": False})
+        self.assertEqual(self.call("ScheduleWakeup", delaySeconds=1200), "", "an install can switch it off")
+
+    def settings(self, **given) -> None:
+        file = Path(self.env["MIDWAY_HOME"]) / "settings.json"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps(given))
+
+    def finish(self, tokens: int, session: str = "cc-home") -> str:
+        """The end of a turn whose last request held this many tokens: why it is held, or ""."""
+        transcript = Path(self.tmp.name) / "home.jsonl"
+        use = lambda n: {"input_tokens": 2, "cache_creation_input_tokens": 1000, "cache_read_input_tokens": n - 1002, "output_tokens": 5}  # noqa: E731
+        transcript.write_text("\n".join(json.dumps(x) for x in (
+            {"type": "assistant", "message": {"id": "a", "usage": use(900000)}}, {"type": "assistant", "message": {"id": "b", "usage": use(tokens)}},
+            {"type": "assistant", "isSidechain": True, "message": {"id": "c", "usage": use(990000)}}, {"type": "user", "message": {"content": "x" * 300000}})) + "\n")
+        return self.rule_hook({"hook_event_name": "Stop", "session_id": session, "transcript_path": str(transcript)}).get("reason", "")
+
+    def test_home_is_held_to_its_context_limit_with_a_hand_over(self):
+        cache = self.home()
+        self.say("<side-sessions-event>x")
+        self.assertEqual(self.finish(249000), "")
+        said = self.finish(251000)
+        for words in ("251,000", "250,000", "handover.md", "restart arm", "clear_session"):
+            self.assertIn(words, said)
+        self.assertEqual(self.finish(251000, session="cc-work"), "", "home's alone")
+        self.midway("restart", "arm")
+        self.assertEqual(self.finish(252000), "", "the hand-over is done, and the clear waits for the turn to end")
+        self.midway("restart", "running", env={"CLAUDE_CODE_SESSION_ID": "cc-home"})
+        self.assertEqual([bool(self.finish(260000)) for _ in range(4)], [True, True, False, False], "it gives way, so home is never stuck")
+        self.assertIn("over its limit", "".join(p.read_text() for p in (cache.parent / "memory" / "log").glob("*.md")))
+        self.say("What is left?")  # the principal is talking here: not now, unless it has gone far past
+        self.assertEqual(self.finish(260000), "")
+        self.assertIn("handover.md", self.finish(355000))
+        self.settings(home_limits={"context": 300000})
+        self.say("<side-sessions-event>x")
+        self.assertEqual(self.finish(295000), "")
+        self.settings(home_limits={"context": 0})
+        self.assertEqual(self.finish(390000), "", "an install can switch it off")
+
+    def test_home_does_not_end_a_turn_with_open_work_and_no_watch(self):
+        cache = self.home()
+        self.assertEqual(self.finish(90000), "", "nothing is open")
+        self.midway("memory", "open", "--title", "A change", "--session", "local_work")
+        self.assertIn("home wait", self.finish(90000))
+        self.assertEqual(self.call("Bash", command="midway home wait", run_in_background=True), "")
+        self.assertEqual(self.finish(90000), "", "it is starting")
+        (cache / "home-watch.json").write_text(json.dumps({"session": "cc-home", "pid": os.getpid(), "at": time.time()}))
+        turn = json.loads((cache / "home-turn.json").read_text())
+        (cache / "home-turn.json").write_text(json.dumps({**turn, "starting": 0}))
+        self.assertEqual(self.finish(90000), "", "it is running")
+        (cache / "home-watch.json").write_text(json.dumps({"session": "cc-home", "pid": 0, "at": time.time()}))
+        self.assertEqual([bool(self.finish(90000)) for _ in range(3)], [True, True, False], "it gives way")
+
+    def test_the_cache_limit_is_put_in_claude_codes_settings_and_nothing_else_is_touched(self):
+        config = self.sessions()
+        file, mine = config / "settings.json", {"env": {"A": "b"}, "permissions": {"allow": ["Bash(ls)"]}}
+        file.write_text(json.dumps(mine))
+        self.assertIn("not set", self.midway("limits"))
+        self.assertEqual(json.loads(file.read_text()), mine, "showing changes nothing")
+        self.midway("limits", "--apply")
+        self.assertEqual(json.loads(file.read_text()), {**mine, "promptCacheTtl": "1h"})
+        self.assertEqual(json.loads(next(config.glob("settings.json.*")).read_text()), mine, "a backup first")
+        self.assertIn("Nothing to change", self.midway("limits", "--apply"))
+        file.write_text(json.dumps({"promptCacheTtl": "5m"}))
+        self.assertIn("Nothing to change", self.midway("limits", "--apply"), "one the principal chose stays")
+        file.write_text("{}")
+        self.settings(limits={"cache": ""})
+        self.assertIn("Nothing to change", self.midway("limits", "--apply"))
+        self.settings()
+        file.write_text("{ not json")
+        self.midway("limits", "--apply", ok=False)
+        self.assertEqual(file.read_text(), "{ not json", "a file it cannot read is left alone")
+
     # ----- clearing home, and the watchdog -----
 
     def test_a_restart_is_confirmed_only_by_running_after_the_arming(self):
@@ -2818,7 +2985,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         before = self.midway("compact-hook", "before", stdin='{"trigger": "auto"}')
         for kept in ("exact words", "approval", "head", "waiting", "next step"):
             self.assertIn(kept, before)
-        reminder = "Check-in:"
+        reminder = "home wait"
         empty = self.midway("compact-hook", "after", stdin="{}")
         self.assertIn("No open thread has a session", empty)
         self.assertIn(reminder, empty, "a home that runs check-ins is told to make sure its loop survived")
