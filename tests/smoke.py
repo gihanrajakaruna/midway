@@ -3112,19 +3112,45 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertNotIn("Never release before Friday", file.read_text(), "this one marks whose each message is")
 
     def test_a_session_past_its_size_is_told_once_to_clear_where_a_stage_ends(self):
-        self.home()
+        cache = self.home()
         mine = {"CLAUDE_CODE_SESSION_ID": "cc-work", "CLAUDE_CODE_HOST_SESSION_ID": "local_work"}
         ended = lambda env=mine: subprocess.run([sys.executable, "-c", "from midway import stage; stage.ended('Merging example/app 7')"],  # noqa: E731
                                                 env={**{k: v for k, v in self.env.items() if not k.startswith("CLAUDE_CODE_")}, **env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib")}, check=True)
         self.record()
         self.midway("record", "bind", "fix-export", env=mine)
         self.assertEqual(self.finish(300000, session="cc-work"), "", "no stage has ended")
+        watched = lambda ago: (cache / "home-watch.json").write_text(json.dumps({"session": "cc-home", "pid": os.getpid(), "at": time.time() - ago}))  # noqa: E731
+        ended()
+        watched(60)
+        self.assertEqual(self.finish(300000, session="cc-work"), "", "no open thread is its own, so nothing would start it again")
+        self.midway("memory", "open", "--title", "Fix the export", "--session", "local_work")
+        ended()
+        watched(3600)
+        self.assertEqual(self.finish(300000, session="cc-work"), "", "no home watch looks")
+        watched(60)
+        ended()
+        state = Path(self.env["MIDWAY_HOME"]) / "records" / "fix-export.d" / "state.json"
+        state.parent.mkdir(exist_ok=True)
+        state.write_text(json.dumps({"contract": {"runs": [{"exit": 1, "failing": 2}]}}))
+        self.midway("record", "add", "fix-export", "contract", "The checks (run 1). red")
+        self.midway("record", "add", "fix-export", "release", "May I deploy?", "--mark", "question")
+        self.assertEqual(self.finish(300000, session="cc-work"), "", "its contract is red: the work goes on here")
+        state.unlink()
         ended()
         self.assertEqual(self.finish(300000, session="cc-other"), "", "another session's stage")
         said = self.finish(300000, session="cc-work")
         for words in ("Merging example/app 7", "300,000", "record add fix-export state", "clear_session"):
             self.assertIn(words, said)
         self.assertEqual(self.finish(300000, session="cc-work"), "", "asked once")
+        note = cache / "stages" / "local_work.json"
+        event = {"session_id": "cc-work", "tool_name": "mcp__ccd_session_mgmt__clear_session", "tool_input": {"session_id": "self"}}
+        noted = lambda **more: self.rule_hook({**event, **more}) and None or json.loads(note.read_text()).get("clearing", False)  # noqa: E731
+        self.assertFalse(noted(hook_event_name="UserPromptSubmit", prompt="Go on"), "it was asked and went on: a later clear is no stage's")
+        self.assertTrue(noted(hook_event_name="PreToolUse"))
+        self.assertFalse(noted(hook_event_name="UserPromptSubmit", prompt="Wait"), "a message that comes first drops the clear")
+        self.assertTrue(noted(hook_event_name="PreToolUse"))
+        self.assertFalse(noted(hook_event_name="PermissionDenied", reason="no"), "refused")
+        self.assertFalse(noted(hook_event_name="PreToolUse", tool_input={"session_id": "local_x"}), "another session's clear")
         ended()
         self.assertEqual(self.finish(200000, session="cc-work"), "", "small enough to carry on")
         self.assertEqual(self.finish(300000, session="cc-work"), "", "and that stage is over")
@@ -3144,11 +3170,15 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.add(INSTALL, graph="install")
         stages = Path(self.env["MIDWAY_HOME"]) / "cache" / "stages"
         stages.mkdir(parents=True)
-        (stages / "local_work.json").write_text(json.dumps({"session": "cc-before", "what": "Merging example/app 7", "record": "fix-export"}))
+        (stages / "local_work.json").write_text(json.dumps({"session": "cc-before", "what": "Merging example/app 7", "record": "fix-export", "clearing": True}))
         start = lambda source, session="cc-after", host="local_work": self.midway("context", stdin=json.dumps(  # noqa: E731
             {"hook_event_name": "SessionStart", "source": source, "session_id": session, "cwd": self.tmp.name}), env={"CLAUDE_CODE_HOST_SESSION_ID": host})
         self.assertNotIn("record show fix-export", start("clear", host="local_other"))
         self.assertNotIn("record show fix-export", start("resume", session="cc-before"), "it did not clear")
+        note = stages / "local_work.json"
+        note.write_text(note.read_text().replace("true", "false"))
+        self.assertNotIn("record show fix-export", start("clear"), "asked, and cleared later for another reason")
+        note.write_text(note.read_text().replace("false", "true"))
         said = start("clear")
         self.assertIn("cleared after Merging example/app 7", said)
         self.assertIn("record show fix-export", said)
@@ -3161,7 +3191,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         cache = self.home()
         self.midway("memory", "open", "--title", "Fix the export", "--session", "local_work")
         (cache / "stages").mkdir()
-        (cache / "stages" / "local_work.json").write_text(json.dumps({"session": "cc-before", "what": "Merging example/app 7", "record": "fix-export"}))
+        (cache / "stages" / "local_work.json").write_text(json.dumps({"session": "cc-before", "what": "Merging example/app 7", "record": "fix-export", "clearing": True}))
         config = self.sessions(home=("idle", 1, 1), work=("idle", 1, 1))
         said = self.look()
         for words in ("cleared after Merging example/app 7", "record show fix-export"):
@@ -3182,7 +3212,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         stage.write_text(json.dumps({**json.loads(stage.read_text()), "started": "cc-between"}))
         self.told(0, by="cc-before")
         self.assertEqual(self.look(), "", "this clear is a later one, for another reason")
-        (cache / "stages" / "local_work.json").write_text(json.dumps({"session": "cc-work", "what": "Merging example/app 7", "record": "fix-export"}))
+        (cache / "stages" / "local_work.json").write_text(json.dumps({"session": "cc-work", "what": "Merging example/app 7", "record": "fix-export", "clearing": True}))
         self.sessions(home=("idle", 1, 1), work=("idle", 1, 1))
         self.assertEqual(self.look(), "", "it was asked, and did not clear")
 
