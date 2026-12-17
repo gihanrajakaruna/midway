@@ -1318,6 +1318,8 @@ id:account-group-a a mw:TestAccount ; mw:forEnvironment id:environment-test ; mw
 import json, os, sys
 d, args = {str(d)!r}, sys.argv[1:]
 who = "review-bot" if os.environ.get("GITLAB_TOKEN") == "bot-token" else "principal"
+if args[:2] == ["mr", "merge"]:
+    sys.exit()
 if args[:2] == ["mr", "approve"]:
     open(d + "/posted", "a").write(json.dumps({{"by": who, "approved": args[2]}}) + "\\n")
     sys.exit()
@@ -1333,7 +1335,7 @@ elif fields.get("state_event") == "close":
     open(d + "/posted", "a").write(json.dumps({{"by": who, "closed": True}}) + "\\n")
     print(json.dumps({{"state": "closed"}}))
 elif path.endswith("/approvals"):
-    print(json.dumps({{"approved_by": [], "approvals_left": 1}}))
+    print(open(d + "/approvals.json").read() if os.path.exists(d + "/approvals.json") else json.dumps({{"approved_by": [], "approvals_left": 1}}))
 elif any(x in path for x in ("/notes?", "/statuses?", "/versions")):
     name = d + "/" + next(x for x in ("notes", "statuses", "versions") if "/" + x in path) + ".json"
     if not os.path.exists(name):
@@ -2914,6 +2916,10 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertIn("midway limits --apply", self.midway("context", env=ids("home")))
         (config / "settings.json").write_text(json.dumps({"promptCacheTtl": "5m"}))
         self.assertNotIn("midway limits", self.midway("context", env=ids("home")), "someone chose")
+        (config / "settings.json").write_text("{}")
+        (Path(self.env["MIDWAY_HOME"]) / "cache" / "home-session.json").unlink()
+        self.assertIn("midway limits --apply", self.midway("context", env=ids("work")), "with no home, every session is told")
+        self.assertNotIn("midway limits", self.midway("context", env={**ids("work"), "MIDWAY_JOB": "wiki"}), "but never a refresh job, where nobody answers")
 
     def told(self, hours: float, **also) -> None:
         """As if home had been told what it was told this many hours ago."""
@@ -3119,6 +3125,11 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertEqual(self.look(), "", "told once")
         self.settings(home_limits={"rest": 4})
         self.assertIn("200,000", self.quiet(5, 200000), "an install whose cache lasts five minutes")
+        self.settings(home_limits={"rest": 0})
+        self.assertEqual(self.quiet(1, 200000, status="busy"), "", "0 is off, and a busy home is never quiet")
+        self.settings()
+        self.quiet(1, 200000, status="busy")
+        self.assertIn("home wait", self.finish(200000), "with nothing open, a home this large is watched, to be told when to clear")
         self.settings(home_limits={"fresh": 0})
         self.assertEqual(self.quiet(51, 200000), "", "an install can switch it off")
 
@@ -3153,8 +3164,9 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertLess(text.index("before Friday"), text.index("Is it out?"), "in the order they were said")
         with transcript.open("a") as fh:
             fh.write(json.dumps(entry("Go ahead. " + "y" * 4000, "human")) + "\n")
-        self.assertIn("2 older left out", self.midway("restart", "handover", stdin="As before.", env=mine))
-        self.assertIn("2 earlier ones left out", file.read_text())
+        self.assertIn("1 older left out", self.midway("restart", "handover", stdin="As before.", env=mine))
+        self.assertIn("1 earlier one left out", file.read_text())
+        self.assertIn("before Friday", file.read_text(), "a short instruction is kept, however long what came after it")
         self.assertIn("Merge waits on CI", (file.parent / "handover.md.prev").read_text())
         transcript.write_text("\n".join(json.dumps(x) for x in (  # a Claude Code that marks no message
             entry("Never release before Friday"), reply({"type": "tool_use", "id": "q2", "name": "AskUserQuestion", "input": {}}),
@@ -3164,6 +3176,34 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertIn("Never release before Friday", text)
         self.assertIn("Use B", text)
         self.assertNotIn("NOTE", text)
+        home = Path(self.env["MIDWAY_HOME"])
+        subprocess.run(["git", "init", "-q"], cwd=home, check=True)  # a home that committed an earlier hand-over
+        subprocess.run(["git", "add", "-f", "restart/handover.md"], cwd=home, check=True)
+        token, key = "ghp_" + "A1b2" * 9, "-----BEGIN RSA PRIVATE KEY-----\nMIIEkeybody\n-----END RSA PRIVATE KEY-----"
+        pgp = "-----BEGIN PGP PRIVATE KEY BLOCK-----\nPGPkeybody\n-----END PGP PRIVATE KEY BLOCK-----"
+        jwt = "eyJ" + "a" * 30 + "." + "b" * 30 + "." + "SIGNATURE"
+        transcript.write_text("\n".join(json.dumps(x) for x in (
+            entry(f"Use this token: {token}, then github_pat_11ABCrest and {jwt}\n{key}\n{pgp}", "human"), reply({"type": "text", "text": "CI is red on a flaky test. Shall I re-run it, or wait for you?"}),
+            entry([{"type": "text", "text": "Base directory for this skill: SKILL TEXT"}], isMeta=True), reply({"type": "text", "text": "Shall I wait, then?"}),
+            entry("Another Claude session sent a message: NOTE", "peer"), reply({"type": "text", "text": "Noted the reviewer's report."}),
+            entry("<task-notification>the watch ended</task-notification>", "task-notification"), reply({"type": "text", "text": "Quiet for 50 minutes: handing over."}),
+            entry("This session is being continued from a previous conversation. SUMMARY", isCompactSummary=True))) + "\n")
+        self.midway("restart", "handover", stdin="As before.", env=mine)
+        text = file.read_text()
+        for secret in (token[-12:], "11ABCrest", "SIGNATURE", "MIIEkeybody", "PGPkeybody"):
+            self.assertNotIn(secret, text, "a secret is left out whole")
+        self.assertIn("Use this token", text)
+        self.assertIn("Shall I re-run it", text, "the last replies are the ones to the principal")
+        self.assertNotIn("Noted the reviewer's report", text)
+        transcript.write_text("\n".join(json.dumps(x) for x in (  # unmarked, after a compaction
+            entry("Never release before Friday"), entry("This session is being continued from a previous conversation. SUMMARY", isCompactSummary=True),
+            entry("[Request interrupted by user]"))) + "\n")
+        self.midway("restart", "handover", stdin="As before.", env=mine)
+        self.assertNotIn("SUMMARY", file.read_text(), "a compaction's summary is no one's words")
+        self.assertNotIn("Request interrupted", file.read_text())
+        self.assertIn("Shall I wait, then?", text, "a skill loaded in their turn leaves it theirs")
+        self.assertIn("restart/handover.md*", (home / ".gitignore").read_text(), "the home's git keeps none of the principal's words")
+        self.assertEqual(subprocess.run(["git", "ls-files", "restart"], cwd=home, capture_output=True, text=True).stdout, "", "nor the one it kept before")
         with transcript.open("a") as fh:
             fh.write(json.dumps(entry("Is it done?", "peer")) + "\n")
         self.midway("restart", "handover", stdin="As before.", env=mine)
@@ -3197,18 +3237,25 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         ended()
         self.assertEqual(self.finish(300000, session="cc-other"), "", "another session's stage")
         said = self.finish(300000, session="cc-work")
-        for words in ("Merging example/app 7", "300,000", "record add fix-export state", "clear_session"):
+        for words in ("Merging example/app 7", "300,000", "record add fix-export state", "clear_session", "wait in this turn"):
             self.assertIn(words, said)
-        self.assertEqual(self.finish(300000, session="cc-work"), "", "asked once")
         note = cache / "stages" / "local_work.json"
+        held = note.read_text()
         event = {"session_id": "cc-work", "tool_name": "mcp__ccd_session_mgmt__clear_session", "tool_input": {"session_id": "self"}}
         noted = lambda **more: self.rule_hook({**event, **more}) and None or json.loads(note.read_text()).get("clearing", False)  # noqa: E731
-        self.assertFalse(noted(hook_event_name="UserPromptSubmit", prompt="Go on"), "it was asked and went on: a later clear is no stage's")
-        self.assertTrue(noted(hook_event_name="PreToolUse"))
-        self.assertFalse(noted(hook_event_name="UserPromptSubmit", prompt="Wait"), "a message that comes first drops the clear")
-        self.assertTrue(noted(hook_event_name="PreToolUse"))
-        self.assertFalse(noted(hook_event_name="PermissionDenied", reason="no"), "refused")
+        self.assertTrue(noted(hook_event_name="PreToolUse"), "the clear it was asked for")
+        self.assertEqual(self.finish(300000, session="cc-work"), "", "asked once")
+        self.assertTrue(json.loads(note.read_text())["clearing"], "its turn ends with the clear made")
+        for first, why in (({"hook_event_name": "UserPromptSubmit", "prompt": "Wait"}, "a message that comes first drops the clear"),
+                           ({"hook_event_name": "PermissionDenied", "reason": "no"}, "refused"),
+                           ({"hook_event_name": "PostToolUseFailure", "error": "failed"}, "failed")):
+            note.write_text(held)
+            self.assertFalse(noted(**first), why)
+            self.assertFalse(noted(hook_event_name="PreToolUse"), f"{why}, so a clear after it is for another reason")
+        note.write_text(held)
         self.assertFalse(noted(hook_event_name="PreToolUse", tool_input={"session_id": "local_x"}), "another session's clear")
+        self.assertEqual(self.finish(300000, session="cc-work"), "", "asked once")
+        self.assertFalse(noted(hook_event_name="PreToolUse"), "its turn ended without the clear: a later clear, days on, is no stage's")
         ended()
         self.assertEqual(self.finish(200000, session="cc-work"), "", "small enough to carry on")
         self.assertEqual(self.finish(300000, session="cc-work"), "", "and that stage is over")
@@ -3218,10 +3265,22 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.settings(stage_clear=100000)
         ended()
         self.assertIn("150,000", self.finish(150000, session="cc-work"))
+        self.midway("record", "bind", "fix-export", env={"CLAUDE_CODE_SESSION_ID": "cc-term"})
         ended({"CLAUDE_CODE_SESSION_ID": "cc-term"})
         self.assertEqual(self.finish(300000, session="cc-term"), "", "nothing starts a terminal's session again")
         ended({"CLAUDE_CODE_SESSION_ID": "cc-free", "CLAUDE_CODE_HOST_SESSION_ID": "local_free"})
         self.assertEqual(self.finish(300000, session="cc-free"), "", "no record to start again from")
+
+    def test_a_merge_ends_a_stage_only_once_it_is_merged(self):
+        host = self.merge_request_host({"head_pipeline": {"status": "running"}, "has_conflicts": False, "detailed_merge_status": "mergeable"})
+        (host / "approvals.json").write_text(json.dumps({"approved_by": [], "approvals_left": 0}))
+        mine = {"CLAUDE_CODE_SESSION_ID": "cc-work", "CLAUDE_CODE_HOST_SESSION_ID": "local_work"}
+        stage = Path(self.env["MIDWAY_HOME"]) / "cache" / "stages" / "local_work.json"
+        self.assertIn("pipeline is running", self.midway("merge", "example/app", "7", "--sha", "a" * 40, env=mine, ok=False))
+        self.assertFalse(stage.exists(), "a merge that was refused ends nothing")
+        (host / "mr.json").write_text(json.dumps({**json.loads((host / "mr.json").read_text()), "head_pipeline": {"status": "success"}}))
+        self.assertIn("Merged", self.midway("merge", "example/app", "7", "--sha", "a" * 40, env=mine))
+        self.assertIn("Merging example/app 7", stage.read_text())
 
     def test_a_session_that_cleared_after_its_stage_knows_its_record_whatever_reaches_it_first(self):
         self.record()
@@ -3241,7 +3300,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertIn("cleared after Merging example/app 7", said)
         self.assertIn("record show fix-export", said)
         self.assertIn("wait for.\n\n", said)
-        self.assertLess(len(said), 9600, "session start still fits")
+        self.assertLess(len(said), 9500, "session start still fits")
         self.assertEqual(json.loads((stages.parent / "record-bindings.json").read_text())["cc-after"], "fix-export", "so its contract still holds its turns")
         self.assertNotIn("record show fix-export", start("clear", session="cc-later"), "a later clear is for other reasons")
 
@@ -3249,12 +3308,21 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         cache = self.home()
         self.midway("memory", "open", "--title", "Fix the export", "--session", "local_work")
         (cache / "stages").mkdir()
-        (cache / "stages" / "local_work.json").write_text(json.dumps({"session": "cc-before", "what": "Merging example/app 7", "record": "fix-export", "clearing": True}))
+        (cache / "stages" / "local_work.json").write_text(json.dumps({"session": "cc-before", "what": "Merging example/app 7", "record": "fix-export", "clearing": False, "spent": True}))
         config = self.sessions(home=("idle", 1, 1), work=("idle", 1, 1))
+        self.assertEqual(self.look(), "", "it was asked and did not clear: this clear is for another reason, and home starts nothing")
+        (cache / "home-watch.json").unlink()
+        (cache / "stages" / "local_work.json").write_text(json.dumps({"session": "cc-before", "what": "Merging example/app 7", "record": "fix-export", "clearing": True}))
         said = self.look()
-        for words in ("cleared after Merging example/app 7", "record show fix-export"):
-            self.assertIn(words, said)
+        for words in ("cleared after Merging example/app 7", "record bind fix-export", "record show fix-export"):
+            self.assertIn(words, said, "session start did not bind it, so home's message does")
         self.assertEqual(self.look(), "", "told once")
+        told = (cache / "home-watch.json").read_text()
+        self.sessions(home=("idle", 1, 1), work=("busy", 1, 1))
+        (cache / "home-watch.json").write_text(json.dumps({**json.loads(told), "told": {}}))
+        self.assertEqual(self.look(), "", "a session at work is not started again")
+        (cache / "home-watch.json").write_text(told)
+        config = self.sessions(home=("idle", 1, 1), work=("idle", 1, 1))
         (config / "projects" / "-repo" / "cc-work.jsonl").write_text(json.dumps({"type": "assistant", "message": {"usage": {"input_tokens": 90000}}}) + "\n")
         self.told(9)
         self.assertEqual(self.look(), "", "it is at work again")
@@ -3449,6 +3517,13 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
                      f"Review MR 7 at {head[:10]}", f"Please review PR #7 at {head[:10]}",
                      f"Review !7 at {head[:10]}. Do not review the generated files.", f"Review !7 at {head[:10]}. Don't review the lockfile until the end."):
             self.assertIn("midway ready <project> 7", ask(text), text)
+        for text in (f"Re-review !7 at {head[:10]}: the fix doesn't change the API.", f"Review !7 at {head[:10]}, which does not touch the schema.",
+                     f"Please review !7 at {head[:10]} and approve it if nothing blocks.", f"Re-review !7 at {head[:10]} now that !6 is merged",
+                     f"Thanks! Please review !7 at {head[:10]}", f"Review !7 at {head[:10]}, the dropdown fix", f"Re-review !7 at {head[:10]}: I fixed the skipped tests",
+                     f"Review !7 at {head[:10]} and post nothing until I say", f"Review !7 at {head[:10]}. Do not review the files it moved from !5.",
+                     f"Thanks for the fix. Review !7 at {head[:10]} without the generated files"):
+            self.assertIn("midway ready <project> ", ask(text), f"a request, whatever its note of what changed says: {text}")
+        self.assertNotIn("<project> 45 ", ask(f"Review the fix for issue #45 at {head[:10]}"), "an issue's number is no merge request's")
         self.assertEqual(self.call("mcp__other__send_message", session="cc-work", session_id="local_rev", message=f"Review !7 at {head[:10]}")[:6], "Midway",
                          "the app's message tool under another name")
         self.assertIn("--sha <head>", ask(f"Re-review !7: main at c3d4e5f6a7 is merged in, new head {head[:10]}"), "it cannot tell which is the head")
@@ -3594,6 +3669,11 @@ sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}
         self.midway("memory", "open", "--title", "Waiting on the principal")
         self.midway("memory", "update", "t-001", "--state", "waiting on the principal's approval")
         self.assertTrue(check(now).startswith("OK nothing open"), "a thread only the principal can move needs no check-ins")
+        watch = home / "cache" / "home-watch.json"
+        watch.parent.mkdir(parents=True, exist_ok=True)
+        watch.write_text(json.dumps({"at": (now - timedelta(minutes=20)).timestamp()}))
+        self.assertTrue(check(now).startswith("WAKE"), "once a watch has run, it follows a thread the principal may answer in its own session")
+        watch.unlink()
         self.midway("memory", "open", "--title", "A change in progress")
         self.assertEqual(check(now), "WAKE no check-in in the last 48 hours")
         log = home / "memory" / "log" / f"{now:%Y-%m-%d}.md"

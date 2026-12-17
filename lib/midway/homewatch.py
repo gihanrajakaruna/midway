@@ -113,8 +113,12 @@ def waits(thread: dict) -> bool:
 
 def needed() -> bool:
     """Something is left that a watch must look for: an open thread, one that waits on the principal too (they may answer it in
-    its own session, and calls are refused and routines late whatever waits), or a time home set."""
-    return any(memory.is_open(t) for t in memory.threads()) or bool(limits()["watch"] and times())
+    its own session, and calls are refused and routines late whatever waits), a time home set, or a home large enough to be told
+    to clear when it is quiet."""
+    if any(memory.is_open(t) for t in memory.threads()):
+        return True
+    limit = limits()
+    return bool(limit["watch"] and (times() or (limit["fresh"] and limit["rest"] and context(home(sessions()).get("transcript") or "") > limit["fresh"])))
 
 
 def restarts(live: dict) -> dict[str, tuple[dict, str]]:
@@ -240,7 +244,8 @@ def look(now: float) -> dict[str, tuple[str, str]]:
     except Exception:  # noqa: BLE001 - the rest is watched whatever the routines can say
         pass
     rested = (now - here["since"]) / 60 if here.get("status") in RESTING else 0
-    if limit["fresh"] and limit["rest"] <= rested < limit["rest"] + LAPSES and context(here["transcript"]) > limit["fresh"]:
+    if limit["fresh"] and limit["rest"] and here.get("transcript") and limit["rest"] <= rested < limit["rest"] + LAPSES \
+            and context(here["transcript"]) > limit["fresh"]:
         out["clear"] = (f"{here['since']:.0f}", f"You have been quiet since {clock(here['since'])} with {context(here['transcript']):,} tokens of context, and the "
                         "prompt cache is about to lapse: clear now, while it is cheap (sessions skill, Home's context). Pass on first any answer of the "
                         "principal's that a session still waits for. `midway restart handover` writes the hand-over.")

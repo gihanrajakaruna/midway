@@ -106,7 +106,7 @@ POLL = ("Midway, home: this would wake home to look, and every wake reads its wh
         "runs are not available, make the same call again, word for word.")
 FRONT = ("Midway, home: `midway home wait` watches for hours: run it with run_in_background true, so it wakes you when it ends. Only "
          "where background runs are not available, make the same call again, word for word.")
-UNWATCHED = ("Midway, home: work is open, or a time you set is still to come, and nothing watches for it. Run `{watch}` with run_in_background true, then end your turn. "
+UNWATCHED = ("Midway, home: work is open, a time you set is still to come, or your context is large enough to clear when you are quiet, and nothing watches for it. Run `{watch}` with run_in_background true, then end your turn. "
              "It wakes you only when something needs you, so start no loop and set no wake-up.")
 FULL = ("Midway, home: your context holds {now:,} tokens and its limit is {limit:,}, since every wake reads all of it. Nothing is "
         "lost by clearing: hand over now, in this turn. 1. `midway restart handover`, with what only you know on stdin, writes "

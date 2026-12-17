@@ -8,6 +8,9 @@ A session hears a rule with a note once, and what each session costs can be read
 
 - The rules that go with a prompt (the standing ones, and those its words call for) go in full with the principal's own words, every time, and with anything else that starts a turn (another session's note, a finished background task) once in a context: a clear or a compaction starts another. Rules beside a tool call or a failure are as before.
 - `midway status --cost` (`--days N`) shows what each session has cost, its helpers included, most first: counted from Claude Code's transcripts with no model, at list price in US dollars, with a session that cleared and the runs of one scheduled task each on one line (`lib/midway/costs.py`). `midway status` ends with one line naming the session past US$40 in the day. Settings `"cost": {"warn": 40, "prices": {}}`: the amount (0 is off), and prices for models Midway does not know, which it names rather than counts as free.
+- A session told to clear where a stage ended is told to wait for its background commands in that turn, since a turn that ends without the clear lets the ask go.
+
+Pull request: #37.
 
 ## 0.14.0
 
@@ -21,6 +24,10 @@ Sessions clear where it saves something, and lose nothing by it.
 
 Measured and left out: refusing a second review of one head. Of 12 such rounds in a week, 8 were the second independent review a change needs, and in the rest the code had changed.
 
+From its review: the hand-over leaves out anything that looks like a secret, and the Midway home's git ignores it; its last replies are home's last replies to the principal, so a question home asked them is kept; a short message of theirs is kept however long what came after it; a compaction's summary and an interruption are no one's words; a home past 160,000 tokens with nothing open is watched too, so it is still told to clear when quiet; and `rest` 0 switches the quiet clear off. A session that was asked to clear and got a message, a failed clear or the end of its turn first is not asked again, so a clear it makes later for another reason starts nothing. Where session start did not bind a cleared session, home's message to it does.
+
+Pull request: #36.
+
 ## 0.13.0
 
 Two more limits on what a session spends, checked at the call (`lib/midway/callguard.py`, run by the rule hook in every session):
@@ -31,7 +38,7 @@ Two more limits on what a session spends, checked at the call (`lib/midway/callg
 
 Two limits were measured and left out, since they would save little or cost more: compacting work sessions earlier (a session restarts from its summary at about 150,000 tokens, so it compacts more often and costs more), and refusing repeated looks at a pipeline (under 2% of calls, and most of what it would have refused was real reading).
 
-From its review: the review gate also reads a merge request named by its link or as MR or PR, lets through a message that puts a review off, says none is needed or gives thanks for one, is not put off by a sentence that only leaves some files out, and names no commit when the message names several; a helper's refusal puts the install's own model rules first; `midway ready` reads each page of results once; and the sessions skill has a reviewer's session titled "Review", which the gate reads.
+From its review: the review gate also reads a merge request named by its link or as MR or PR, lets through a message that puts a review off, says none is needed or gives thanks for one, is not put off by a sentence that only leaves some files out, and names no commit when the message names several; a helper's refusal puts the install's own model rules first; `midway ready` reads each page of results once; and the sessions skill has a reviewer's session titled "Review", which the gate reads. A sentence counts as putting a review off only by words about the review itself ("no review is needed", "cancel the review", "thanks for the review"), never a "not", "thanks" or merge anywhere in it, which a request's note of what changed often holds; and "issue #45" names no merge request.
 
 Pull request: #35.
 
@@ -45,7 +52,7 @@ Every time a session wakes, its whole context is read again, and written again o
 - The home check holds home to it. Wake-ups, cron jobs and the loop skill are refused in home, unless made again word for word where background runs are not available. An end of turn that leaves work open, or a set time still to come, with no watch running is held, twice at most in a turn.
 - Home's context has a limit, 250,000 tokens. Past it, home's end of turn is held, twice at most in a turn, until it has written its hand-over and cleared. While the principal is talking to it, it waits, up to 1.4 times the limit. A compaction left home half full; a clear leaves it nearly empty.
 - The watchdog takes a watch that is looking as well, unless home has been busy and written nothing for 30 minutes, and says WAKE ten minutes after a watch has stopped. Installs with no watch are judged by their `Check-in:` lines as before. The watchdog task's prompt has changed, so session start asks home to update it.
-- `midway limits` shows, and with `--apply` writes, the one-hour prompt cache in Claude Code's settings (`promptCacheTtl`): a session drawing on usage credits otherwise gets five minutes. Session start offers it, to home, until it is set or turned down.
+- `midway limits` shows, and with `--apply` writes, the one-hour prompt cache in Claude Code's settings (`promptCacheTtl`): a session drawing on usage credits otherwise gets five minutes. Session start offers it, to home (or, where there is no home, to every session but a refresh job), until it is set or turned down.
 - settings.json: `"home_limits": {"watch": true, "context": 250000, "talking": 10, "stuck": 30, "quiet": 180}` (false or 0 switches the first two off) and `"limits": {"cache": "1h"}`. `"home_check": false` still turns off everything the home check does.
 
 From its review: a watch keeps looking through a read that fails as a file changes, and ends saying why after three in a row; a watch started with `--every` past five minutes is alive between its looks; a watch that was declined or ended at once no longer counts as starting after a few seconds; a time just before midnight, given just after it, has come; adding a time to a running watch may run in the foreground, so it wakes no one; `midway limits --apply` keeps a linked settings file a link; a thread "blocked on" something is still watched; the watchdog acts on a home that is busy and has written nothing; and the sessions skill keeps home keeping the machine awake. Every module of Midway's that uses `X | None` postpones its annotations, so the hooks, which run on the system's Python (3.9 on macOS), never fail to load one, and a test holds them to it.
