@@ -3585,6 +3585,9 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
                      f"Please don't review Core !7 at {head[:10]}: a new head is coming.\nOf the reviewers' points, three are not covered at {head[:10]}, and I'm fixing them now.",
                      f"Please wait: !7 moves past {head[:10]}. Review that one in full when Core sends it."):
             self.assertEqual(ask(text), "", text)
+        for text in (f"Review !7 at {head[:10]} when you can", f"Re-review !7 at {head[:10]} once more", f"Review !7 at {head[:10]} now that the tests do not fail",
+                     f"Review !7 at {head[:10]}. Do not review the lockfile in !7.", f"Do the review of !7 at {head[:10]}, which was rebased"):
+            self.assertIn("midway ready <project> 7 ", ask(text), f"a request, whatever its note of what changed or when: {text}")
         for text in (f"Thanks, please re-review !7 at {head[:10]}", f"The lint is not fixed yet, review the rest of !7 at {head[:10]}", f"Review !7 at {head[:10]}, not !6"):
             self.assertTrue(ask(text), text)
         for text in (f"!7 is merged as {head[:10]}, thanks for the review.", f"!7 was merged at {head[:10]}; no further review is needed.", f"No re-review of !7 at {head[:10]} is needed: only the changelog changed.",

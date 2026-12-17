@@ -41,16 +41,17 @@ SESSION = re.compile(r"\b(?:local_)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\
 # words that put a review off, so the message asks for none
 LATER = re.compile(r"\b(?:hold off|stand(?:ing)? by|wait (?:before|until|with)|not yet|(?:do not|don't) (?:start|review)(?: (?:it|this|any review|the (?:change|review|merge request|pull request)|[!#]\d+))?(?: at \S+)? (?:yet|until|before)|"
                    r"not (?:final|ready|green))\b", re.I)
-# the review of the one merge request named is put off, whatever else the message says of reviews
-OFF = re.compile(r"\b(?:do not|don['’]t) (?:start|review)(?: [\w'’-]+){0,5}? \S*?" + NAMED, re.I)
 # a sentence with the word review asks for one unless the review itself is stopped, put off, or said to be needed no longer, or
-# thanked for: words near it, never a "not" or "thanks" anywhere in the sentence, which a request's note of what changed often holds
+# thanked for: words about the review, never a "not", "when" or "thanks" anywhere in the sentence, which a request's note of what
+# changed, or of when it is wanted, often holds
+OFF = (r"(?:(?:is|was|are|has been)(?: no longer| not)?|isn['’]t|wasn['’]t|aren['’]t|no longer|not) "
+       r"(?:needed|necessary|required|cancell?ed|withdrawn|stopped|paused|skipped|done|over|finished|called off)\b")
 UNASKED = re.compile(r"\b(?:no|not|never|nothing|none|without|cannot|\w+n['’]t|skip\w*|stop\w*|paus\w+|hold(?: off)?|cancel\w*|withdr\w+|drop\w*|abandon\w*|"
                      r"(?:will|i'll|i will) ask for)(?: [\w'’-]+){0,3}? (?:re-?)?review|"
-                     r"\breview\w*\b[^,;:]{0,80}? (?:no longer|not|\w+n['’]t|cancell?ed|withdrawn|stopped|paused|skipped|done)\b|"
-                     r"\breview of [^,;:]{0,80}? was\b|\breview\w*\b[^,;:]{0,80}? (?:when|once)\b|"
+                     r"\breview\w*(?: (?:of|for) [^,;:]{0,60}?| \([^)]*\))? " + OFF + r"|\bthe review of [^,;:]{0,60}? was\b|"
+                     r"\breview\w*\b[^,;:.]{0,60}? (?:when|once) (?!you\b|more\b|again\b)[\w'’-]+(?: [\w'’-]+)? (?:sends|is|has|lands|arrives|comes|gets|passes|turns)\b|"
                      r"\bthank(?:s| you) for (?:[\w'’-]+ ){0,4}?(?:re-?)?review", re.I)
-REVIEW = re.compile(r"\b(?:re-?)?review", re.I)
+REVIEW = re.compile(r"\b(?:re-?)?review(?!ers?\b)", re.I)  # the reviewers' points are no request for a review
 TOOLS = {"Agent", "Task", "SendMessage", "start_session", "send_message"}  # by the name's last part, as hooks/rule-hook reads it
 
 HELPER = ("Midway: this helper would run on this session's own model. Make the same call with the `model` its work needs: the one "
@@ -93,7 +94,7 @@ def review(tool: str, args: dict) -> str:
         title = title_of(str(args.get("to") or args.get("session_id") or ""))
     commits, named = COMMIT.findall(text), {m.group(1) for m in REQUEST.finditer(text)}
     asked = any(REVIEW.search(part) and not UNASKED.search(part) for part in re.split(r"(?<=[.?;])\s|\n", text))
-    if not named or not commits or not asked or LATER.search(text) or (len(named) == 1 and OFF.search(text)) \
+    if not named or not commits or not asked or LATER.search(text) \
             or not re.match(str(given.get("reviewers") or REVIEWERS), title, re.I):
         return ""
     # Words do not settle which of the commits and merge requests named is asked about, and a review held up costs more than one
