@@ -3966,6 +3966,9 @@ sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}
         steps = skill.split("## Home's context")[1].split("## The watchdog")[0]
         self.assertLess(steps.index("list_scheduled_tasks"), steps.index("1. `midway restart handover`"),
                         "home sees the restart task in the app's list before it hands over")
+        sys.path.insert(0, str(MIDWAY.parents[1] / "lib"))
+        from midway.homecheck import FULL
+        self.assertIn("list_scheduled_tasks", FULL.split("`midway restart handover`")[0], "so do the steps Midway gives at the limit")
 
     def test_a_task_made_before_midway_named_it_is_kept_not_doubled(self):
         tasks = self.scheduler()
