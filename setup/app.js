@@ -522,7 +522,7 @@ function routinesLine(bot) { // the watchdog and the rest: only the desktop app'
   if (!s.desktop) return check("later", "Wake-ups and routines", `With the Claude desktop app, make a session ${bot}'s home: ${bot} creates its check-in watchdog and routines there`);
   if (s.routinesUnchecked) return check("later", "Wake-ups and routines", `Not checked (${s.routinesUnchecked}): ${bot} checks them again when its home session starts`);
   return left.length ? check("left", "Wake-ups and routines", `${bot} creates ${left.length} when you open its home session: ${left.join(", ")}`)
-    : check("done", "Wake-ups and routines", "Every routine is in place");
+    : check("done", "Wake-ups and routines", "Every desktop task's folder was found (the app's own list shows which tasks it has)");
 }
 
 function showEnd() {

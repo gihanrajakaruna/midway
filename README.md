@@ -126,7 +126,7 @@ Placeholders such as `{name}` are shell-quoted, secret values travel on stdin, a
 | `midway secret set <NAME>` / `pull` / `push` | Keep secrets in the keychain, shared through your store |
 | `midway org status` / `sync` / `publish` | The organisation's shared knowledge |
 | `midway jobs list` / `install` / `run <job>` | The refresh jobs |
-| `midway routines` / `show <id>` / `install` / `ran <id>` / `--check` | The scheduled routines the install depends on (watchdog, restart task, refresh jobs, its own from the ontology): present, missing or stale, each one's exact prompt, and scheduling the jobs (a job a desktop task runs instead is taken off this machine's schedule; any other disabled here by hand is left alone) |
+| `midway routines` / `show <id>` / `install` / `ran <id>` / `--check` | The scheduled routines the install depends on (watchdog, restart task, refresh jobs, its own from the ontology): present, missing or stale, or for a desktop task that its folder was found, each one's exact prompt, and scheduling the jobs (a job a desktop task runs instead is taken off this machine's schedule; any other disabled here by hand is left alone) |
 | `midway memory threads` | The orchestrator's open work |
 | `midway status` / `decisions` | Every open thread in two lists, and the decisions made lately with their sources; `status --cost` shows what each session has cost |
 | `midway record status <name>` | Where a run record's gates stand: inventory, contract, verifier |
@@ -173,7 +173,7 @@ Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.
 
 - Built-in pull request approval and merge support GitHub and GitLab.
 - Refresh jobs are scheduled with launchd on macOS and systemd user timers on Linux. Windows is not supported yet.
-- Desktop scheduled tasks (the watchdog, the restart task, an install's own routines) are made only by a session in the Claude desktop app; the command line sees which exist and their prompts, not their schedule or whether they are on. A terminal-only install has the refresh jobs but no home to wake.
+- Desktop scheduled tasks (the watchdog, the restart task, an install's own routines) are made only by a session in the Claude desktop app; the command line finds each one's folder and prompt, not whether the app still has it, its schedule or whether it is on. A terminal-only install has the refresh jobs but no home to wake.
 - Journeys expect a Playwright suite whose tests carry journey codes such as `J01`.
 
 ## Feedback

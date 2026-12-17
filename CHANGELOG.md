@@ -2,6 +2,18 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## 0.15.1
+
+`midway routines` no longer calls a desktop task present from its folder alone.
+
+- The desktop app can lose a scheduled task and leave its folder. A desktop task whose folder is right is now listed as "folder found, not confirmed in the app", with a line naming `list_scheduled_tasks`, which shows the tasks the app has. Nothing else about the check changes.
+- Home finds the restart task in that list before it hands over to clear, and the sessions skill says how to make a lost task again: the app refuses while the old folder is there, so it is moved aside first.
+
+From its review:
+
+- The steps Midway gives home at its context limit say how to move a lost restart task's folder aside, and to make that move again when the home check refuses it, rather than giving up the hand-over.
+- `midway routines show` names `list_scheduled_tasks` too, the setup page no longer says every routine is in place when a desktop task was only found by its folder, and the refresh skill and README say what `routines install` and the command line really do.
+
 ## 0.15.0
 
 A session hears a rule with a note once, and what each session costs can be read.

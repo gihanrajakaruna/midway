@@ -5,7 +5,8 @@ An install keeps three kinds:
   Only a session in the Claude desktop app can make them (its scheduled-task tools), so the command line names them and
   the orchestrator's home session creates them. The app keeps each as a folder `scheduled-tasks/<id>/` in Claude Code's
   configuration folder, with the prompt in `SKILL.md` after its front matter: so this module can tell which exist and
-  whether each prompt is the one Midway prints now, but not their schedule or whether they are switched on.
+  whether each prompt is the one Midway prints now, but not their schedule, whether they are switched on, or whether the
+  app still has them: it can lose a task and leave its folder. So one whose folder is right is listed as that, FOLDER.
 - The refresh jobs, which the command line schedules itself (launchd or systemd, `jobs.py`), unless a desktop task runs
   one instead: its prompt runs the launcher's `jobs run <job>`. One whose agent or timer someone disabled on this machine
   by hand is their choice, not missing.
@@ -41,6 +42,7 @@ INSTALLED = "Installed by Midway. "  # plain words: the app writes the descripti
 # Problems: what session start names. The other states are fine, or someone's choice.
 MISSING, STALE = "missing", "stale"
 PROBLEMS = (MISSING, STALE)
+FOLDER = "folder found, not confirmed in the app"  # how a desktop task is listed, which is "present" by its folder alone
 DECLARED = """SELECT ?r ?g ?id (SAMPLE(?l) AS ?label) (SAMPLE(?s) AS ?schedule) (SAMPLE(?p) AS ?prompt) (SAMPLE(?m) AS ?model)
   (SAMPLE(?d) AS ?deadline)
   WHERE { GRAPH ?g { ?r a mw:Routine } ?r mw:taskId ?id ; mw:prompt ?p .
@@ -412,11 +414,22 @@ def session_note(o) -> str:
     return out + "".join(f"- {line}\n" for line in behind)
 
 
+LOST = "The desktop app can lose a task and leave its folder: `list_scheduled_tasks`, in the app, shows those it has."
+
+
+def told(r: dict) -> str:
+    """The state as the principal and the orchestrator read it: of a desktop task, only what its folder shows."""
+    by_folder = r["state"] == "present" and (r["kind"] == "desktop" or r.get("via"))
+    return (FOLDER if by_folder else r["state"]) + (f" ({r['via']})" if r.get("via") else "")
+
+
 def table(found: list[dict]):
     width = max([len(r["id"]) for r in found] + [2])
     print(f"{'id':{width}}  {'kind':7}  {'schedule':12}  state")
     for r in found:
-        print(f"{r['id']:{width}}  {r['kind']:7}  {r['schedule'][:12]:12}  {r['state']}" + (f" ({r['via']})" if r.get("via") else ""))
+        print(f"{r['id']:{width}}  {r['kind']:7}  {r['schedule'][:12]:12}  {told(r)}")
+    if any(told(r).startswith(FOLDER) for r in found):
+        print("\n" + LOST)
 
 
 def show(found: list[dict], task_id: str):
@@ -424,8 +437,9 @@ def show(found: list[dict], task_id: str):
     if not match:
         raise SystemExit(f"No routine {task_id}. One of: {', '.join(r['id'] for r in found)}")
     r = match[0]
-    print(f"id: {r['id']}\ntitle: {r['title']}\nkind: {r['kind']}\nschedule: {r['schedule']}\nstate: {r['state']}"
-          + (f" ({r['via']})" if r.get("via") else ""))
+    print(f"id: {r['id']}\ntitle: {r['title']}\nkind: {r['kind']}\nschedule: {r['schedule']}\nstate: {told(r)}")
+    if told(r).startswith(FOLDER):
+        print(LOST)
     if r.get("description"):
         print(f"description: {r['description']}")
     if r.get("model"):
