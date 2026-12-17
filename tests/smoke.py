@@ -2037,6 +2037,40 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertIn("Answer first", told(note), "a compaction may have dropped them")
         self.assertNotIn("Answer first", told(note, "s2"))
 
+    def test_what_each_session_costs_is_read_from_claude_codes_transcripts(self):
+        config = self.sessions()
+        folder = config / "projects" / "-repo"
+        now = datetime.now().astimezone()
+        def said(ident, at=now, model="claude-opus-5-5", speed="standard", **usage):
+            return json.dumps({"type": "assistant", "timestamp": at.isoformat(), "message": {"id": ident, "model": model, "content": "SECRET",
+                               "usage": {"speed": speed, **usage}}}) + "\n"
+        title = lambda text: json.dumps({"type": "custom-title", "customTitle": text}) + "\n"  # noqa: E731
+        hour = {"cache_creation": {"ephemeral_1h_input_tokens": 1_000_000, "ephemeral_5m_input_tokens": 0}, "cache_creation_input_tokens": 1_000_000}
+        one = said("m1", input_tokens=1_000_000, output_tokens=1_000_000, cache_read_input_tokens=10_000_000, **hour)  # 4 + 20 + 2 + 8
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "a.jsonl").write_text(title("The export") + one + one + said("m0", now - timedelta(days=2), output_tokens=1_000_000) + "not json\n")
+        (folder / "b.jsonl").write_text(title("The export") + one + said("m2", output_tokens=100_000))  # cleared: m1 is copied, m2 is 2
+        (folder / "b" / "subagents").mkdir(parents=True)
+        (folder / "b" / "subagents" / "agent-1.jsonl").write_text(said("m3", model="claude-haiku-5-5", output_tokens=1_000_000)  # 0.50
+                                                                  + said("m4", speed="fast", output_tokens=100_000))  # 4
+        (folder / "c.jsonl").write_text(title("Small") + said("m5", model="claude-new-9", output_tokens=10) + said("m6", output_tokens=50_000))
+        out = self.midway("status", "--cost")
+        self.assertRegex(out, r"40\.50\s.*The export")
+        self.assertRegex(out, r"1\.00\s.*Small")
+        self.assertIn("41.50", out)
+        self.assertIn("claude-new-9", out, "a model with no price is named, never counted as free")
+        self.assertNotIn("SECRET", out)
+        self.assertEqual(out.count("has cost"), 1, "one warning")
+        self.assertRegex(self.midway("status", "--cost", "--days", "3"), r"60\.50\s.*The export")
+        self.assertIn("The export has cost", self.midway("status"))
+        self.settings(cost={"warn": 50, "prices": {"claude-new": [0, 100000, 0, 0, 0]}})
+        out = self.midway("status", "--cost")
+        self.assertNotIn("has cost", out)
+        self.assertRegex(out, r"2\.00\s.*Small", "an install's own price")
+        self.assertNotIn("has cost", self.midway("status"))
+        self.settings(cost={"warn": 0})
+        self.assertNotIn("has cost", self.midway("status"), "0 is off")
+
     def test_a_refusal_is_kept_for_the_next_check_in_and_the_record(self):
         self.gated()
         self.env["CLAUDE_CODE_SESSION_ID"] = "cc-work"
