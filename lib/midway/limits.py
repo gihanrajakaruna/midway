@@ -36,11 +36,11 @@ def load(path: Path) -> dict:
 
 
 def offer() -> str:
-    """Session start's line where the one-hour cache is not set: to home, or to every session of an install with no home."""
+    """Session start's line where the one-hour cache is not set: to home, or to every session of an install with no home, never a refresh job's."""
     try:
         from .homewatch import MARK, read
         home, ids = read(MARK), (os.environ.get("CLAUDE_CODE_SESSION_ID"), os.environ.get("CLAUDE_CODE_HOST_SESSION_ID"))
-        if not wanted() or home and not {home.get("session"), home.get("host")} & {i for i in ids if i}:
+        if not wanted() or os.environ.get("MIDWAY_JOB") or home and not {home.get("session"), home.get("host")} & {i for i in ids if i}:
             return ""
         file = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "settings.json"
         if KEY in (json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}):

@@ -2842,6 +2842,10 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertIn("midway limits --apply", self.midway("context", env=ids("home")))
         (config / "settings.json").write_text(json.dumps({"promptCacheTtl": "5m"}))
         self.assertNotIn("midway limits", self.midway("context", env=ids("home")), "someone chose")
+        (config / "settings.json").write_text("{}")
+        (Path(self.env["MIDWAY_HOME"]) / "cache" / "home-session.json").unlink()
+        self.assertIn("midway limits --apply", self.midway("context", env=ids("work")), "with no home, every session is told")
+        self.assertNotIn("midway limits", self.midway("context", env={**ids("work"), "MIDWAY_JOB": "wiki"}), "but never a refresh job, where nobody answers")
 
     def told(self, hours: float, **also) -> None:
         """As if home had been told what it was told this many hours ago."""
@@ -3128,6 +3132,11 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.midway("memory", "open", "--title", "Waiting on the principal")
         self.midway("memory", "update", "t-001", "--state", "waiting on the principal's approval")
         self.assertTrue(check(now).startswith("OK nothing open"), "a thread only the principal can move needs no check-ins")
+        watch = home / "cache" / "home-watch.json"
+        watch.parent.mkdir(parents=True, exist_ok=True)
+        watch.write_text(json.dumps({"at": (now - timedelta(minutes=20)).timestamp()}))
+        self.assertTrue(check(now).startswith("WAKE"), "once a watch has run, it follows a thread the principal may answer in its own session")
+        watch.unlink()
         self.midway("memory", "open", "--title", "A change in progress")
         self.assertEqual(check(now), "WAKE no check-in in the last 48 hours")
         log = home / "memory" / "log" / f"{now:%Y-%m-%d}.md"
