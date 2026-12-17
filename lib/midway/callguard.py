@@ -157,9 +157,13 @@ def review(tool: str, args: dict) -> str:
         return ""
     if not tool.endswith("start_session"):
         # where two sessions share the title (an old reviewer and the fresh one), the message may reach either: refuse only if both would be
-        stale = [worn(r, commits) for r in reviewers]
-        if stale and all(stale):
-            return stale[0]
+        stale = ""
+        for r in reviewers:
+            stale = worn(r, commits)
+            if not stale:
+                break
+        if stale:
+            return stale
     # Words do not settle which of the commits and merge requests named is asked about, and a review held up costs more than one
     # asked too early. So any head named that is ready lets the message through, and no number is guessed.
     fresh = {h: e for h, e in noted().items() if time.time() - e["time"] < FRESH}
