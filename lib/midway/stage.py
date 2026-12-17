@@ -4,8 +4,8 @@ Every call a session makes reads its whole context again, so what it read to bui
 release of it. Where `midway merge` or `midway change close` ends a stage, it is noted here for the session that ran it; at
 that session's next end of turn, if its context is past the limit and a run record holds its work, the rule hook holds the
 turn once and says how to clear. It never asks twice for one stage, and never in the middle of one: a release under way has
-no mark. A session that cleared wakes nobody, so the home watch (homewatch.py) sees it has done nothing since and tells home
-to start it again. Settings "stage_clear": 220000 (tokens; false switches it off). Standard library only, as the hook loads it.
+no mark. Session start binds a session that cleared to its record again and names it, so it knows its work whatever reaches it
+first; and since it wakes nobody, the home watch (homewatch.py) tells home to start it when nothing has. Settings "stage_clear": 220000 (tokens; false switches it off). Standard library only, as the hook loads it.
 """
 from __future__ import annotations
 
@@ -24,8 +24,8 @@ KEPT = 30 * 86400  # seconds a note is kept
 CLEAR = ("Midway: {what} ends a stage, and this session holds {now:,} tokens, which every further call reads again. What comes next "
          "is cheaper, and no less safe, from the run record. If work is left here: 1. `midway record add {record} state -` with the heads, links, "
          "approvals and open instructions (the principal's in their exact words), what you wait for and the next step. 2. `clear_session` on \"self\", then "
-         "end the turn with your report; home is told to start you again from the record. A clear stops this session's background commands, so "
-         "wait for one that still matters first. If nothing is left to do here, a deploy is under way, the principal is talking to you in this session, or the "
+         "end the turn with your report; you are then started again with the record named. A clear stops this session's background commands, so "
+         "wait for one that still matters first. If nothing is left to do here, a deploy is under way, an approval the principal gave in this session is still to be used, the principal is talking to you in this session, or the "
          "clear is refused, just end the turn: you are asked once.")
 
 
@@ -70,10 +70,24 @@ def hold(event: dict, record: str) -> str:
     return ""
 
 
+def again(event: dict) -> str:
+    """At session start: what a session that cleared after its stage is told, once, bound to its record again; or ""."""
+    host, session = os.environ.get("CLAUDE_CODE_HOST_SESSION_ID") or "", str(event.get("session_id") or "")
+    seen = homewatch.read(file(host)) if host and session and event.get("source") == "clear" else {}
+    if not seen.get("record") or seen.get("started") or session == seen.get("session"):
+        return ""
+    from . import records
+    with records.bindings() as current:
+        current[session] = seen["record"]
+    file(host).write_text(json.dumps({**seen, "started": session}), encoding="utf-8")
+    return (f"This session cleared after {seen.get('what')}. Its work is in the run record {seen['record']}, which it is bound to again. Before you "
+            f"act on any message, run `midway record show {seen['record']}`: its last state line says what is next and what you wait for.\n\n")
+
+
 def cleared(host: str, s: dict) -> str:
     """What home sends a session that cleared after a stage and has done nothing since, or ""."""
     seen = homewatch.read(file(host))
-    if not seen.get("record") or not s.get("id") or s["id"] == seen.get("session") or homewatch.context(s.get("transcript") or ""):
+    if not seen.get("record") or not s.get("id") or s["id"] == seen.get("session") or seen.get("started", s["id"]) != s["id"] or homewatch.context(s.get("transcript") or ""):
         return ""
-    return (f"it cleared after {seen.get('what')}. Send it: \"Carry on from your run record: `midway record bind {seen['record']}` as a call "
-            f"of its own, then `midway record show {seen['record']}`, and take the next step its last state line names.\"")
+    return (f"it cleared after {seen.get('what')} and nothing has started it since. Send it: \"Carry on: `midway record show {seen['record']}`, then "
+            "take the next step its last state line names.\" If that step waits on the principal, leave it until they answer.")

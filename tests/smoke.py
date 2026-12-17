@@ -3088,6 +3088,10 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertIn("Shall I wait, then?", text, "a skill loaded in their turn leaves it theirs")
         self.assertIn("restart/handover.md*", (home / ".gitignore").read_text(), "the home's git keeps none of the principal's words")
         self.assertEqual(subprocess.run(["git", "ls-files", "restart"], cwd=home, capture_output=True, text=True).stdout, "", "nor the one it kept before")
+        with transcript.open("a") as fh:
+            fh.write(json.dumps(entry("Is it done?", "peer")) + "\n")
+        self.midway("restart", "handover", stdin="As before.", env=mine)
+        self.assertNotIn("Never release before Friday", file.read_text(), "this one marks whose each message is")
 
     def test_a_session_past_its_size_is_told_once_to_clear_where_a_stage_ends(self):
         self.home()
@@ -3132,6 +3136,24 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertIn("Merged", self.midway("merge", "example/app", "7", "--sha", "a" * 40, env=mine))
         self.assertIn("Merging example/app 7", stage.read_text())
 
+    def test_a_session_that_cleared_after_its_stage_knows_its_record_whatever_reaches_it_first(self):
+        self.record()
+        self.add(INSTALL, graph="install")
+        stages = Path(self.env["MIDWAY_HOME"]) / "cache" / "stages"
+        stages.mkdir(parents=True)
+        (stages / "local_work.json").write_text(json.dumps({"session": "cc-before", "what": "Merging example/app 7", "record": "fix-export"}))
+        start = lambda source, session="cc-after", host="local_work": self.midway("context", stdin=json.dumps(  # noqa: E731
+            {"hook_event_name": "SessionStart", "source": source, "session_id": session, "cwd": self.tmp.name}), env={"CLAUDE_CODE_HOST_SESSION_ID": host})
+        self.assertNotIn("record show fix-export", start("clear", host="local_other"))
+        self.assertNotIn("record show fix-export", start("resume", session="cc-before"), "it did not clear")
+        said = start("clear")
+        self.assertIn("cleared after Merging example/app 7", said)
+        self.assertIn("record show fix-export", said)
+        self.assertIn("wait for.\n\n", said)
+        self.assertLess(len(said), 9600, "session start still fits")
+        self.assertEqual(json.loads((stages.parent / "record-bindings.json").read_text())["cc-after"], "fix-export", "so its contract still holds its turns")
+        self.assertNotIn("record show fix-export", start("clear", session="cc-later"), "a later clear is for other reasons")
+
     def test_home_is_told_to_start_a_session_that_cleared_after_its_stage(self):
         cache = self.home()
         self.midway("memory", "open", "--title", "Fix the export", "--session", "local_work")
@@ -3139,7 +3161,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         (cache / "stages" / "local_work.json").write_text(json.dumps({"session": "cc-before", "what": "Merging example/app 7", "record": "fix-export"}))
         config = self.sessions(home=("idle", 1, 1), work=("idle", 1, 1))
         said = self.look()
-        for words in ("cleared after Merging example/app 7", "record bind fix-export", "record show fix-export"):
+        for words in ("cleared after Merging example/app 7", "record show fix-export"):
             self.assertIn(words, said)
         self.assertEqual(self.look(), "", "told once")
         told = (cache / "home-watch.json").read_text()
@@ -3154,8 +3176,15 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.sessions(home=("idle", 1, 1), work=("idle", 1, 1))
         self.midway("memory", "update", "t-001", "--state", "waiting on an approval")
         self.assertIn("home wait", self.finish(1000), "a watch is needed for it")
-        self.assertIn("record bind fix-export", self.look(), "its thread still says it waits")
+        self.assertIn("record show fix-export", self.look(), "its thread still says it waits")
         self.midway("memory", "update", "t-001", "--state", "open")
+        stage = cache / "stages" / "local_work.json"
+        stage.write_text(json.dumps({**json.loads(stage.read_text()), "started": "cc-work"}))
+        self.told(0, by="cc-before")
+        self.assertIn("record show fix-export", self.look(), "session start gave it its record, and nothing has started it")
+        stage.write_text(json.dumps({**json.loads(stage.read_text()), "started": "cc-between"}))
+        self.told(0, by="cc-before")
+        self.assertEqual(self.look(), "", "this clear is a later one, for another reason")
         (cache / "stages" / "local_work.json").write_text(json.dumps({"session": "cc-work", "what": "Merging example/app 7", "record": "fix-export"}))
         self.sessions(home=("idle", 1, 1), work=("idle", 1, 1))
         self.assertEqual(self.look(), "", "it was asked, and did not clear")

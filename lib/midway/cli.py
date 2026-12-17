@@ -445,17 +445,35 @@ def context(_):
     except Exception:
         pass
     from . import updates  # a newer Midway waiting in its marketplace; never fails or slows the session
-    print(session_context(o, synced, updates.session_note(), folder=folder_note(o))[0])
+    event = hook_event()
+    print(session_context(o, synced, updates.session_note(), folder=started_again(event) + folder_note(o, event))[0])
 
 
-def folder_note(o) -> str:
-    """Session start's word on the session's folder (folderguard), from the hook's event on stdin; "" run by hand."""
+def hook_event() -> dict:
+    """The hook's event on stdin; {} run by hand."""
     try:
         event = json.loads(sys.stdin.read() or "{}") if not sys.stdin.isatty() else {}
+        return event if isinstance(event, dict) else {}
+    except Exception:  # never fail the session for it
+        return {}
+
+
+def folder_note(o, event: dict) -> str:
+    """Session start's word on the session's folder (folderguard)."""
+    try:
         who = o.run("principal")
         from . import folderguard
-        return folderguard.session_note(event if isinstance(event, dict) else {},
+        return folderguard.session_note(event,
                                         (who[0].get("orchestratorName") if who else None) or "the orchestrator")
+    except Exception:  # never fail the session for it
+        return ""
+
+
+def started_again(event: dict) -> str:
+    """Session start's word to a session that cleared where a stage of its work ended (stage.py); "" for any other."""
+    try:
+        from . import stage
+        return stage.again(event)
     except Exception:  # never fail the session for it
         return ""
 
