@@ -394,7 +394,7 @@ id:account-group-a a mw:TestAccount ; mw:forEnvironment id:environment-test ; mw
 
     def python(self, code: str):
         """Run Python with Midway's library against this test's home; the JSON its last line prints."""
-        done = subprocess.run(["uv", "run", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
+        done = subprocess.run(["uv", "run", "--python", ">=3.11", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
                                "python", "-c", code], capture_output=True, text=True, timeout=300,
                               env={**self.env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib")})
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -423,7 +423,7 @@ id:account-group-a a mw:TestAccount ; mw:forEnvironment id:environment-test ; mw
         Path(self.env["MIDWAY_HOME"]).mkdir(parents=True)
         code = "from midway import org\nfor i in range(40): org.propose({'title': '%s' + str(i), 'things': []})"
         env = {**self.env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib")}
-        both = [subprocess.Popen(["uv", "run", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
+        both = [subprocess.Popen(["uv", "run", "--python", ">=3.11", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
                                   "python", "-c", code % who], env=env) for who in ("a", "b")]
         self.assertEqual([p.wait(timeout=300) for p in both], [0, 0])
         self.assertEqual(len(json.loads((Path(self.env["MIDWAY_HOME"]) / "proposals.json").read_text())), 80)
@@ -1530,7 +1530,7 @@ rows = [{{"sha": f"{{page}}-{{n}}", "commit": {{"author": {{"date": "1970-01-01T
 print(json.dumps(rows if sys.argv[2].startswith("repos/example/app/pulls/7/commits?") else None))
 """)
         gh.chmod(0o755)
-        done = subprocess.run(["uv", "run", "--with", "pyoxigraph", "--with", "pyshacl", "--with", "keyring", "python", "-c",
+        done = subprocess.run(["uv", "run", "--python", ">=3.11", "--with", "pyoxigraph", "--with", "pyshacl", "--with", "keyring", "python", "-c",
                                "from midway.merges import commits_of; r = commits_of('example/app', '7'); print(len(r), r[-1])"],
                               capture_output=True, text=True, timeout=120, env={**self.env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib")})
         self.assertEqual(done.stdout.strip(), "101 {'sha': '2-0', 'at': 60, 'subject': 'Subject'}", done.stderr)
@@ -2801,6 +2801,8 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertIn("waited at a permission prompt", self.look())
         self.sessions(home=("idle", 5, 5), other=("idle", 5, 5))
         self.assertEqual(self.look(), "", "one that is not running waits as well as one that is")
+        self.sessions(home=("idle", 60, 60), work=("idle", 20, 20))
+        self.assertIn("ended its turn", self.look(), "they answered it there while home rested, and the app sends home no note of it")
         (cache / "home-watch.json").unlink()
         self.assertEqual(self.midway("watchdog", "check").strip(), "OK nothing open that needs check-ins", "no watch has run here: the log is judged as before")
         self.assertIn("home wait", self.rule_hook({"hook_event_name": "Stop", "session_id": "cc-home"}).get("reason", ""), "refusals and late routines are still looked for")
@@ -2822,6 +2824,13 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.sessions(home=("idle", 5, 5))
         self.midway("home", "archived", "local_work")
         self.assertEqual(self.look(), "")
+        self.sessions(home=("idle", 5, 5), work=("idle", 200, 200))
+        self.assertIn("idle since", self.look(), "it runs again")
+        self.sessions(home=("idle", 5, 5), other=("idle", 5, 5))
+        for session in ("local_work", "local_fix"):  # unarchived and sent its next steps, or another put on the thread
+            self.midway("memory", "update", "t-001", "--session", session)
+            self.assertIn(f"({session}): its session is not running", self.look())
+            self.midway("home", "archived", session)
 
     def test_session_start_offers_the_one_hour_cache_where_it_is_not_set(self):
         self.add(INSTALL, graph="install")
@@ -2910,6 +2919,12 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertIn(past, out)
         self.assertIn("home wait", out, "it names the command that watches again")
         self.assertIn("not a time", self.midway("home", "wait", "--until", "soon", ok=False, env=mine))
+        after_midnight = "from datetime import datetime\nfrom midway.homewatch import moment\nnow = datetime(2026, 1, 2, 0, 0, 0)\n" \
+            "print([round((moment(t, now) - now.timestamp()) / 60) for t in ('23:59', '00:00', '00:30', '22:30')])"
+        self.assertEqual(self.python(after_midnight), [-1, 0, 30, 1350], "a time just before midnight has come, just after it")
+        (Path(self.env["MIDWAY_HOME"]) / "settings.json").write_text("{ not json")
+        self.assertIn("could not look 3 times", self.midway("home", "wait", "--every", "1", env=mine))
+        self.settings()
         self.assertEqual(self.look(), "", "said once")
         cache = Path(self.env["MIDWAY_HOME"]) / "cache"
         (cache / "home-watch.json").write_text(json.dumps({"session": "cc-home", "pid": os.getpid(), "at": time.time()}))
@@ -2944,15 +2959,36 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.midway("memory", "log", f"Check-in: by hand next {now + timedelta(minutes=30):%H:%M}")
         self.assertTrue(check(datetime.now()).startswith("OK the next check-in"), "a check-in since still counts")  # it was logged after `now`
 
+    def test_every_module_runs_on_python_3_9(self):
+        """The hooks run on the system's python3, 3.9 on macOS, and load more of Midway than their own modules (the home watch's
+        command, the launcher), where `X | None` in an annotation fails unless annotations are postponed; a fault in a hook lets
+        everything through, so it would fail silently."""
+        import ast
+        root = MIDWAY.parents[1]
+        for file in [*sorted((root / "lib" / "midway").glob("*.py")), root / "hooks" / "rule-hook"]:
+            tree = ast.parse(file.read_text())
+            postponed = any(isinstance(n, ast.ImportFrom) and n.module == "__future__" and any(a.name == "annotations" for a in n.names) for n in tree.body)
+            unions = [n.lineno for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.AnnAssign)) for x in
+                      ([n.returns, *[a.annotation for a in n.args.posonlyargs + n.args.args + n.args.kwonlyargs + [n.args.vararg, n.args.kwarg] if a]]
+                       if not isinstance(n, ast.AnnAssign) else [n.annotation])
+                      if x is not None and any(isinstance(y, ast.BinOp) and isinstance(y.op, ast.BitOr) for y in ast.walk(x))]
+            self.assertTrue(postponed or not unions, f"{file.relative_to(root)}:{unions[:1]}: `from __future__ import annotations`")
+
     def test_home_may_not_poll_and_is_told_the_watch(self):
         self.home()
         for tool, given in (("ScheduleWakeup", {"delaySeconds": 1200, "prompt": "x", "reason": "x", "noop": True}),
                             ("CronCreate", {"cron": "*/30 * * * *", "prompt": "x"}), ("Skill", {"skill": "loop"})):
-            for _ in range(2):  # never let through for being made again
-                self.assertIn("home wait", self.call(tool, **given), tool)
+            self.say("What is left?")  # each turn is held afresh
+            self.assertIn("home wait", self.call(tool, **given), tool)
+            self.assertEqual(self.call(tool, **given), "", "made again word for word, where background runs are not available")
             self.assertEqual(self.call(tool, session="cc-work", **given), "", tool)
         self.assertIn("run_in_background", self.call("Bash", command="~/.midway/bin/midway home wait"))
         self.assertEqual(self.call("Bash", command="~/.midway/bin/midway home wait", run_in_background=True), "")
+        self.assertEqual(self.call("Bash", command="~/.midway/bin/midway home wait --once"), "", "one look ends at once")
+        cache = Path(self.env["MIDWAY_HOME"]) / "cache"
+        (cache / "home-watch.json").write_text(json.dumps({"session": "cc-home", "pid": os.getpid(), "at": time.time()}))
+        self.assertEqual(self.call("Bash", command="~/.midway/bin/midway home wait --until 18:00"), "",
+                         "with a watch running it only adds the time, so run in the background it would wake home for nothing")
         self.settings(home_limits={"watch": False})
         self.assertEqual(self.call("ScheduleWakeup", delaySeconds=1200), "", "an install can switch it off")
 
@@ -2999,6 +3035,11 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertIn("home wait", self.finish(90000))
         self.assertEqual(self.call("Bash", command="midway home wait", run_in_background=True), "")
         self.assertEqual(self.finish(90000), "", "it is starting")
+        turn = json.loads((cache / "home-turn.json").read_text())
+        (cache / "home-turn.json").write_text(json.dumps({**turn, "starting": time.time() - 20}))
+        self.assertIn("home wait", self.finish(90000), "a watch declined in a prompt, or ended at once, has noted nothing seconds on")
+        (cache / "home-watch.json").write_text(json.dumps({"session": "cc-home", "pid": os.getpid(), "at": time.time() - 400, "every": 600}))
+        self.assertEqual(self.finish(90000), "", "a watch that looks every ten minutes is alive between its looks")
         (cache / "home-watch.json").write_text(json.dumps({"session": "cc-home", "pid": os.getpid(), "at": time.time()}))
         turn = json.loads((cache / "home-turn.json").read_text())
         (cache / "home-turn.json").write_text(json.dumps({**turn, "starting": 0}))
@@ -3014,7 +3055,10 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.rule_hook({"hook_event_name": "PermissionDenied", "session_id": "cc-home", "tool_name": "Bash", "reason": "no",
                         "tool_input": {"command": "midway home wait"}})
         self.assertIn("home wait", self.finish(90000), "a watch that was refused is not starting")
+        self.midway("memory", "update", "t-001", "--state", "blocked on CI")
+        self.assertIn("home wait", self.finish(90000), "a pipeline moves it, not the principal")
         self.midway("memory", "update", "t-001", "--state", "parked")
+        self.say("<side-sessions-event>x")
         self.assertIn("home wait", self.finish(90000), "they may move it in its own session, which home should hear of")
         self.midway("memory", "close", "t-001")
         self.assertEqual(self.finish(90000), "", "nothing is open")
@@ -3045,6 +3089,13 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         file.write_text("{ not json")
         self.midway("limits", "--apply", ok=False)
         self.assertEqual(file.read_text(), "{ not json", "a file it cannot read is left alone")
+        kept = config / "dotfiles.json"
+        kept.write_text("{}")
+        file.unlink()
+        file.symlink_to(kept)
+        self.midway("limits", "--apply")
+        self.assertTrue(file.is_symlink(), "a linked file stays a link")
+        self.assertIn("promptCacheTtl", kept.read_text())
 
     # ----- clearing home, and the watchdog -----
 
@@ -3161,6 +3212,8 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
             out = self.midway("compact-hook", "after", stdin="{}")  # a broken file never fails the session
             self.assertIn("could not be read", out)
             self.assertIn(reminder, out, "the reminder never depends on the threads")
+        self.settings(home_limits={"watch": False})
+        self.assertNotIn(reminder, self.midway("compact-hook", "after", stdin="{}"), "an install with no watch is not told to run one")
 
     def test_a_local_connector_installs_in_its_own_temp_folder(self):
         """bunx and npx install under TMPDIR and reuse that folder, and macOS empties the system's; a ${...} copied from a
@@ -3206,7 +3259,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
                 "print(sorted(r['server'] for r in o.select(tools.CONNECTORS))); "
                 "print(sorted(r['command'] for r in o.select(tools.PROGRAMS))); "
                 "from midway import merges; print(merges.token_for('review-bot'))")
-        done = subprocess.run(["uv", "run", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
+        done = subprocess.run(["uv", "run", "--python", ">=3.11", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
                                "python", "-c", code], capture_output=True, text=True, timeout=300,
                               env={**self.env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib"),
                                    "OLD_REVIEW_TOKEN": "old-value", "NEW_REVIEW_TOKEN": "new-value"})
@@ -3469,7 +3522,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         (Path(self.env["MIDWAY_HOME"]) / "settings.json").write_text(json.dumps({"jobs": {"run": "local", "off": ["wiki"]}}))
         code = ("from midway import setup_server as s, ontology; s.onto = ontology.Ontology(); "
                 "import json; print(json.dumps(s.finish({'run': 'local'})))")
-        done = subprocess.run(["uv", "run", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
+        done = subprocess.run(["uv", "run", "--python", ">=3.11", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
                                "python", "-c", code], capture_output=True, text=True, timeout=300,
                               env={**self.env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib")})
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -3566,7 +3619,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         code = ("from midway import setup_server as s, ontology, jobs; s.onto = ontology.Ontology(); "
                 "jobs.uninstall = lambda *a, **k: None; "  # the jobs stay scheduled, so the check asks the hanging scheduler
                 "import json; print(json.dumps(s.finish({'run': 'off'})))")
-        done = subprocess.run(["uv", "run", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
+        done = subprocess.run(["uv", "run", "--python", ">=3.11", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
                                "python", "-c", code], capture_output=True, text=True, timeout=300,
                               env={**self.env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib")})
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -3574,7 +3627,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertEqual(finished["routines"], [], "an error is never counted as a routine")
         self.assertIn("scheduler did not answer", finished["routinesUnchecked"])
         del self.env["FAKE_SCHEDULER_HANGS"]
-        done = subprocess.run(["uv", "run", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
+        done = subprocess.run(["uv", "run", "--python", ">=3.11", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
                                "python", "-c", code], capture_output=True, text=True, timeout=300,
                               env={**self.env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib")})
         saved = json.loads((Path(self.env["MIDWAY_HOME"]) / "settings.json").read_text())["setup"]

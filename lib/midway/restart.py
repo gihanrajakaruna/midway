@@ -9,6 +9,8 @@ by how home looks: both read the state file in the Midway home (`restart/state`)
 has armed its restart and `RUNNING <time>` once it has picked up, and the watchdog also reads the open threads, the home
 watch's last look and the `Check-in:` lines of the orchestrator's log. The tasks start with no context, so their prompts are printed here, filled
 in from the ontology and the launcher, for the orchestrator to give the scheduled-task tools."""
+from __future__ import annotations
+
 import json
 import re
 import sys
@@ -182,7 +184,12 @@ def compact_hook(when: str) -> None:
         followed = followed_sessions()
     except Exception:  # noqa: BLE001 - unreadable threads still leave the reminder
         followed = "Midway's open threads could not be read: run `midway memory threads`."
-    print(f"This session's context was just compacted. {followed}\n{REMINDER}")
+    try:
+        from . import homewatch
+        watching = homewatch.limits()["watch"]
+    except Exception:  # noqa: BLE001
+        watching = True
+    print(f"This session's context was just compacted. {followed}" + (f"\n{REMINDER}" if watching else ""))
 
 
 def followed_sessions() -> str:

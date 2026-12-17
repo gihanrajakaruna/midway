@@ -14,6 +14,8 @@ graphs are shared and read-only here: a fact added to one is held in the install
 author can use it at once, then shared by merge request. The repository's approvers decide what becomes shared; every
 install has it after its next sync, and the held copy goes.
 """
+from __future__ import annotations
+
 import getpass
 import json
 import re

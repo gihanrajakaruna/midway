@@ -1,4 +1,6 @@
 """midway: the command line for an install. `midway -h` lists the commands."""
+from __future__ import annotations
+
 import argparse
 import getpass
 import json

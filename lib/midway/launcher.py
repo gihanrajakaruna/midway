@@ -5,6 +5,8 @@ session may name the plugin's folder: MCP connectors, scheduled jobs and the pri
 instead. It finds the plugin, in order, from MIDWAY_ROOT, a checkout pinned in settings.json (`midway launcher
 --pin`), Claude Code's record of installed plugins, then the folder that last wrote it.
 """
+from __future__ import annotations
+
 import os
 import shutil
 import subprocess
