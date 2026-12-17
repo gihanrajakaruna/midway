@@ -30,13 +30,15 @@ READY = HOME / "cache" / "review-ready.json"
 ASKING = 3  # seconds the code host has to answer, inside the hook's five
 FRESH = 12 * 3600  # seconds a head stays ready: its target moves on
 KEPT = 200
+BESIDE = 60  # characters after the word review within which a merge request is the one it asks about
 REVIEWERS = r"(re-?)?review(er|ing)?\b"
 # a merge request, as "!7", a link or in words
 REQUEST = re.compile(r"(?:[!#]|/(?:merge_requests|pull)/|\b(?:MR|PR|merge request|pull request)\s*[!#]?)(\d+)\b", re.I)
 COMMIT = re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,40}\b")
 SESSION = re.compile(r"\b(?:local_)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b")  # an id, whose parts are no commits
 # words that put a review off, so the message asks for none
-LATER = re.compile(r"\b(?:hold off|stand(?:ing)? by|wait (?:before|until|with)|not yet|(?:do not|don't) (?:start|review)(?: (?:it|this|any review|the (?:change|review|merge request|pull request)|[!#]\d+))?(?: at \S+)? (?:yet|until|before)|not (?:final|ready|green))\b", re.I)
+LATER = re.compile(r"\b(?:hold off|stand(?:ing)? by|wait (?:before|until|with)|not yet|(?:do not|don't) (?:start|review)(?: (?:it|this|any review|the (?:change|review|merge request|pull request)|[!#]\d+))?(?: at \S+)? (?:yet|until|before)|"
+                   r"(?:do not|don't) (?:start|review)(?: [\w'-]+){0,5} (?:[!#]|MR |PR )\d+|not (?:final|ready|green))\b", re.I)
 TOOLS = {"Agent", "Task", "SendMessage", "start_session", "send_message"}  # by the name's last part, as hooks/rule-hook reads it
 
 HELPER = ("Midway: this helper would run on this session's own model. Make the same call with the `model` its work needs: the one "
@@ -79,8 +81,8 @@ def review(tool: str, args: dict) -> str:
         title = title_of(str(args.get("to") or args.get("session_id") or ""))
     asked = re.search(r"\b(?:re-?)?review\b", text, re.I) or re.search(r"\b(?:re-?)?review", text, re.I)  # "review" before "reviewer"
     commits = COMMIT.findall(text)
-    # the merge request asked about is the first named after the word review, else the last before it: "on !6, review !7" asks about 7
-    named = sorted(REQUEST.finditer(text), key=lambda m: (m.start() < asked.start(), abs(m.start() - asked.start()))) if asked else []
+    # the merge request asked about is the one named just after the word review, else the nearest: "on !6, review !7" asks about 7
+    named = sorted(REQUEST.finditer(text), key=lambda m: (not 0 <= m.start() - asked.start() <= BESIDE, abs(m.start() - asked.start()))) if asked else []
     number = named[0].group(1) if named else ""
     if not number or not commits or not asked or LATER.search(text) \
             or not re.match(str(given.get("reviewers") or REVIEWERS), title, re.I):

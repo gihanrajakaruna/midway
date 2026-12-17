@@ -3217,7 +3217,10 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertEqual(self.call("mcp__other__send_message", session="cc-work", session_id="local_rev", message=f"Review !7 at {head[:10]}")[:6], "Midway",
                          "the app's message tool under another name")
         self.assertIn("--sha <head>", ask(f"Re-review !7: main at c3d4e5f6a7 is merged in, new head {head[:10]}"), "it cannot tell which is the head")
-        for text in (f"Do not review !7 yet: {head[:10]} is still building", f"Don't start until !7 at {head[:10]} is green",
+        self.assertIn("<project> 7 ", ask(f"!7's new head {head[:10]} is for you to review, as you did before. Its pipeline is green and nothing else has changed; !8 comes next"),
+                      "named just before the word, not far after it")
+        for text in (f"Please don't review the app's !7 at {head[:10]}: a new head is coming", f"Don't start a review round on !7 at {head[:10]}. An answer is due",
+                     f"Do not review !7 yet: {head[:10]} is still building", f"Don't start until !7 at {head[:10]} is green",
                      f"Don't review the change yet: !7 at {head[:10]} is building", f"Do not start any review until CI passes on !7 at {head[:10]}"):
             self.assertEqual(ask(text), "", text)
         self.assertIn("not found", self.midway("ready", "example/app", "77", "--sha", head, ok=False))
