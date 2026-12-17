@@ -394,7 +394,7 @@ id:account-group-a a mw:TestAccount ; mw:forEnvironment id:environment-test ; mw
 
     def python(self, code: str):
         """Run Python with Midway's library against this test's home; the JSON its last line prints."""
-        done = subprocess.run(["uv", "run", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
+        done = subprocess.run(["uv", "run", "--python", ">=3.11", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
                                "python", "-c", code], capture_output=True, text=True, timeout=300,
                               env={**self.env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib")})
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -423,7 +423,7 @@ id:account-group-a a mw:TestAccount ; mw:forEnvironment id:environment-test ; mw
         Path(self.env["MIDWAY_HOME"]).mkdir(parents=True)
         code = "from midway import org\nfor i in range(40): org.propose({'title': '%s' + str(i), 'things': []})"
         env = {**self.env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib")}
-        both = [subprocess.Popen(["uv", "run", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
+        both = [subprocess.Popen(["uv", "run", "--python", ">=3.11", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
                                   "python", "-c", code % who], env=env) for who in ("a", "b")]
         self.assertEqual([p.wait(timeout=300) for p in both], [0, 0])
         self.assertEqual(len(json.loads((Path(self.env["MIDWAY_HOME"]) / "proposals.json").read_text())), 80)
@@ -1539,7 +1539,7 @@ rows = [{{"sha": f"{{page}}-{{n}}", "commit": {{"author": {{"date": "1970-01-01T
 print(json.dumps(rows if sys.argv[2].startswith("repos/example/app/pulls/7/commits?") else None))
 """)
         gh.chmod(0o755)
-        done = subprocess.run(["uv", "run", "--with", "pyoxigraph", "--with", "pyshacl", "--with", "keyring", "python", "-c",
+        done = subprocess.run(["uv", "run", "--python", ">=3.11", "--with", "pyoxigraph", "--with", "pyshacl", "--with", "keyring", "python", "-c",
                                "from midway.merges import commits_of; r = commits_of('example/app', '7'); print(len(r), r[-1])"],
                               capture_output=True, text=True, timeout=120, env={**self.env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib")})
         self.assertEqual(done.stdout.strip(), "101 {'sha': '2-0', 'at': 60, 'subject': 'Subject'}", done.stderr)
@@ -2914,6 +2914,29 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.midway("memory", "log", f"Check-in: by hand next {now + timedelta(minutes=30):%H:%M}")
         self.assertTrue(check(datetime.now()).startswith("OK the next check-in"), "a check-in since still counts")  # it was logged after `now`
 
+    def test_every_module_the_rule_hook_loads_runs_on_python_3_9(self):
+        """The hooks run on the system's python3, 3.9 on macOS, where `X | None` in an annotation fails unless annotations are
+        postponed; a fault in a hook lets everything through, so it would fail silently."""
+        import ast
+        lib, hook = MIDWAY.parents[1] / "lib" / "midway", MIDWAY.parents[1] / "hooks" / "rule-hook"
+        # what the hook loads, everything they load, and what those load as they are imported (later imports are the command line's)
+        direct = {n.names[0].name for n in ast.walk(ast.parse(hook.read_text())) if isinstance(n, ast.ImportFrom) and n.module == "midway"}
+        todo, seen = list(direct), set()
+        while todo:
+            name = todo.pop()
+            if name in seen or not (lib / f"{name}.py").exists():
+                continue
+            seen.add(name)
+            tree = ast.parse((lib / f"{name}.py").read_text())
+            found = [n for n in (ast.walk(tree) if name in direct else tree.body) if isinstance(n, ast.ImportFrom) and n.level == 1]
+            todo += [n.module or a.name for n in found for a in n.names]
+            postponed = any(isinstance(n, ast.ImportFrom) and n.module == "__future__" and any(a.name == "annotations" for a in n.names) for n in tree.body)
+            unions = [n.lineno for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AnnAssign)) for x in
+                      ([n.returns, *[a.annotation for a in n.args.args + n.args.kwonlyargs]] if isinstance(n, ast.FunctionDef) else [n.annotation])
+                      if x is not None and any(isinstance(y, ast.BinOp) and isinstance(y.op, ast.BitOr) for y in ast.walk(x))]
+            self.assertTrue(postponed or not unions, f"lib/midway/{name}.py:{unions[:1]} is loaded by the rule hook")
+        self.assertIn("homecheck", seen)
+
     def test_home_may_not_poll_and_is_told_the_watch(self):
         self.home()
         for tool, given in (("ScheduleWakeup", {"delaySeconds": 1200, "prompt": "x", "reason": "x", "noop": True}),
@@ -3375,7 +3398,7 @@ sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}
                 "print(sorted(r['server'] for r in o.select(tools.CONNECTORS))); "
                 "print(sorted(r['command'] for r in o.select(tools.PROGRAMS))); "
                 "from midway import merges; print(merges.token_for('review-bot'))")
-        done = subprocess.run(["uv", "run", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
+        done = subprocess.run(["uv", "run", "--python", ">=3.11", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
                                "python", "-c", code], capture_output=True, text=True, timeout=300,
                               env={**self.env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib"),
                                    "OLD_REVIEW_TOKEN": "old-value", "NEW_REVIEW_TOKEN": "new-value"})
@@ -3638,7 +3661,7 @@ sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}
         (Path(self.env["MIDWAY_HOME"]) / "settings.json").write_text(json.dumps({"jobs": {"run": "local", "off": ["wiki"]}}))
         code = ("from midway import setup_server as s, ontology; s.onto = ontology.Ontology(); "
                 "import json; print(json.dumps(s.finish({'run': 'local'})))")
-        done = subprocess.run(["uv", "run", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
+        done = subprocess.run(["uv", "run", "--python", ">=3.11", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
                                "python", "-c", code], capture_output=True, text=True, timeout=300,
                               env={**self.env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib")})
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -3735,7 +3758,7 @@ sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}
         code = ("from midway import setup_server as s, ontology, jobs; s.onto = ontology.Ontology(); "
                 "jobs.uninstall = lambda *a, **k: None; "  # the jobs stay scheduled, so the check asks the hanging scheduler
                 "import json; print(json.dumps(s.finish({'run': 'off'})))")
-        done = subprocess.run(["uv", "run", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
+        done = subprocess.run(["uv", "run", "--python", ">=3.11", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
                                "python", "-c", code], capture_output=True, text=True, timeout=300,
                               env={**self.env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib")})
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -3743,7 +3766,7 @@ sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}
         self.assertEqual(finished["routines"], [], "an error is never counted as a routine")
         self.assertIn("scheduler did not answer", finished["routinesUnchecked"])
         del self.env["FAKE_SCHEDULER_HANGS"]
-        done = subprocess.run(["uv", "run", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
+        done = subprocess.run(["uv", "run", "--python", ">=3.11", "--quiet", "--with", "pyoxigraph>=0.5", "--with", "pyshacl>=0.30", "--with", "keyring>=25",
                                "python", "-c", code], capture_output=True, text=True, timeout=300,
                               env={**self.env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib")})
         saved = json.loads((Path(self.env["MIDWAY_HOME"]) / "settings.json").read_text())["setup"]

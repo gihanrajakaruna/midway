@@ -405,8 +405,7 @@ def note(stops: dict) -> None:
 def end(event: dict) -> str:
     """The turn is over: why it is held, or "" when it may end. Then where home went ahead is logged, and nothing is left for a
     turn the principal did not begin."""
-    from .restart import state as restart_state
-    armed = restart_state()[0] == "ARMED"
+    armed = _read_state() == "ARMED"
     with turn(event["session_id"]) as state:
         holds = state.get("holds") if isinstance(state.get("holds"), dict) else {}
         spent = []  # the reasons this turn has been held for often enough
@@ -430,6 +429,14 @@ def denied(event: dict) -> None:
     if WATCHING.search(str((event.get("tool_input") or {}).get("command") or "")):
         with turn(event["session_id"]) as state:
             state["starting"] = 0
+
+
+def _read_state() -> str:
+    """ARMED once home has handed over and waits to be cleared (restart.state, which the hook cannot load on Python 3.9)."""
+    try:
+        return (HOME / "restart" / "state").read_text(encoding="utf-8").split()[0]
+    except (OSError, IndexError):
+        return ""
 
 
 def starting(state: dict) -> bool:
