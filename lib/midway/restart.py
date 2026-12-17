@@ -135,8 +135,8 @@ def said(transcript: str) -> tuple[list[tuple[str, str]], list[str]]:
         elif text and not kind and not entry.get("isMeta") and homecheck.principals(text):
             found.append((at, text, "guessed"))
             theirs = True
-        elif text and not entry.get("isMeta") and not any(b.get("type") == "tool_result" for b in blocks):  # a skill's text is meta
-            theirs = False  # a session's note, a wake-up: what home says next is not to the principal
+        elif text and entry.get("type") == "user" and not entry.get("isMeta") and not any(b.get("type") == "tool_result" for b in blocks):  # a skill's text is meta
+            theirs = False  # a turn a session's note or a wake-up began is not the principal's; one that arrives in their turn (an attachment) leaves it theirs
     kept = [(at, text) for at, text, how in found if how != "guessed" or not marks]
     return kept, ([r for r, to in replies if to] or [r for r, _ in replies])[-2:]
 

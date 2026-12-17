@@ -3188,7 +3188,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         entry = lambda content, origin=None, **more: {"type": "user", "timestamp": at, "message": {"content": content}, **({"origin": {"kind": origin}} if origin else {}), **more}  # noqa: E731
         reply = lambda *blocks: {"type": "assistant", "timestamp": at, "message": {"content": list(blocks)}}  # noqa: E731
         transcript.write_text("\n".join(json.dumps(x) for x in (
-            entry("Don't release it before Friday, whatever CI says.", "human"), entry("OLD " + "x" * 9000, "human"),
+            entry("Don't release it before Friday, whatever CI says.", "human"), reply({"type": "text", "text": "I will not."}), entry("OLD " + "x" * 9000, "human"),
             entry("Another Claude session sent a message: NOTE", "peer"), entry("A command's output", None),
             reply({"type": "tool_use", "id": "q1", "name": "AskUserQuestion", "input": {}}, {"type": "tool_use", "id": "b1", "name": "Bash", "input": {}},
                   {"type": "tool_use", "id": "q0", "name": "AskUserQuestion", "input": {}}),
@@ -3196,6 +3196,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
             entry([{"type": "tool_result", "tool_use_id": "q1", "content": "Use the second one"}, ]), entry([{"type": "tool_result", "tool_use_id": "b1", "content": "BASH OUTPUT"}]),
             {"type": "attachment", "timestamp": at, "attachment": {"type": "queued_command", "prompt": "And tell me first.", "origin": {"kind": "human"}}},
             entry([{"type": "text", "text": "<system-reminder>APP NOTE</system-reminder>Is it out?"}], "human"),
+            {"type": "attachment", "timestamp": at, "attachment": {"type": "queued_command", "prompt": "A NOTE that arrives in the middle of their turn", "origin": {"kind": "peer"}}},
             reply({"type": "text", "text": "Not yet. Shall I merge it?"}))) + "\n")
         mine = {"CLAUDE_CODE_SESSION_ID": "cc-home"}
         self.assertIn("what only you know", self.midway("restart", "handover", stdin=" \n", env=mine, ok=False))
@@ -3578,6 +3579,14 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
                      f"Review the fix for #45, merge request !7, at {head[:10]}."):
             self.assertIn("<project> <number> ", ask(text), "it does not guess which is meant")
         self.assertEqual(ask(f"Review !7 at {head[:10]}, stacked on !6 at d1dddddddd"), "", "a head it names is ready: words do not say which is asked about")
+        for text in (f"Thanks for the thorough review of !7 at {head[:10]}.", f"Thank you for your careful review of !7 at {head[:10]}.", f"Thanks, the review of !7 at {head[:10]} was very useful.",
+                     f"Review no longer needed for !7 at {head[:10]}.", f"The review of !7 at {head[:10]} isn't needed.", f"The review of !7 at {head[:10]} is cancelled.",
+                     f"The review of !7 ({head[:10]}) is no longer needed.",
+                     f"Please don't review Core !7 at {head[:10]}: a new head is coming.\nOf the reviewers' points, three are not covered at {head[:10]}, and I'm fixing them now.",
+                     f"Please wait: !7 moves past {head[:10]}. Review that one in full when Core sends it."):
+            self.assertEqual(ask(text), "", text)
+        for text in (f"Thanks, please re-review !7 at {head[:10]}", f"The lint is not fixed yet, review the rest of !7 at {head[:10]}", f"Review !7 at {head[:10]}, not !6"):
+            self.assertTrue(ask(text), text)
         for text in (f"!7 is merged as {head[:10]}, thanks for the review.", f"!7 was merged at {head[:10]}; no further review is needed.", f"No re-review of !7 at {head[:10]} is needed: only the changelog changed.",
                      f"I will ask for a review of !7 at {head[:10]} once the pipeline is green.", f"Cancel the review of !7 at {head[:10]}",
                      f"Stop reviewing !7 at {head[:10]}: a new head is coming.", f"Pause the review of !7 at {head[:10]}, I am pushing a fix.", f"The review of !7 at {head[:10]} is no longer needed.",
