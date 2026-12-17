@@ -81,19 +81,20 @@ def review(tool: str, args: dict) -> str:
             return ""
         title = title_of(str(args.get("to") or args.get("session_id") or ""))
     asked = re.search(r"\b(?:re-?)?review\b", text, re.I) or re.search(r"\b(?:re-?)?review", text, re.I)  # "review" before "reviewer"
-    commits = COMMIT.findall(text)
-    # the merge request asked about is the one named just after the word review, else the nearest: "on !6, review !7" asks about 7;
-    # a bare #45 is an issue where anything else is named
-    named = sorted(REQUEST.finditer(text), key=lambda m: (m.group(0)[0] == "#", not 0 <= m.start() - asked.start() <= BESIDE, abs(m.start() - asked.start()))) if asked else []
-    number = named[0].group(1) if named else ""
-    if not number or not commits or not asked or LATER.search(text) \
+    commits, named = list(COMMIT.finditer(text)), list(REQUEST.finditer(text))
+    if not named or not commits or not asked or LATER.search(text) \
             or not re.match(str(given.get("reviewers") or REVIEWERS), title, re.I):
         return ""
+    # the merge request asked about is the one named just after the word review, else the nearest ("on !6, review !7" asks about 7).
+    # Each commit goes with the last one named before it, so where none goes with the one asked about ("the fix for #45, !7 at
+    # <head>", "!6 has merged, so !7 at <head>"), it is the first that has one. Words cannot settle every message: a ready head
+    # for either lets it through, since a review too early costs less than one that is held up
+    nearest = min(named, key=lambda m: (not 0 <= m.start() - asked.start() <= BESIDE, abs(m.start() - asked.start()))).group(1)
+    owners = [next((m for m in reversed(named) if m.start() < c.start()), named[0]).group(1) for c in commits]
+    number = nearest if nearest in owners else owners[0]
+    commits = [c.group(0) for c in commits]
     fresh = {h: e for h, e in noted().items() if time.time() - e["time"] < FRESH}
-    of = lambda c, iids: [e for h, e in fresh.items() if (h.startswith(c) or c.startswith(h)) and str(e.get("iid") or number) in iids]  # noqa: E731
-    ready, named = [e for c in commits for e in of(c, {number})], {m.group(1) for m in named}
-    if not ready and all(of(c, named) for c in commits):  # the words were misread: all it names is ready
-        ready = [e for c in commits for e in of(c, named)]
+    ready = [e for h, e in fresh.items() if str(e.get("iid") or number) in (number, nearest) and any(h.startswith(c) or c.startswith(h) for c in commits)]
     if not ready:  # where it names more than one commit, words do not say which is the head
         return NOT_READY.format(sha=commits[0] if len(set(commits)) == 1 else "<head>", iid=number)
     # a second request often names the head before, the target or a fix as well, and words do not tell which is which: the host does

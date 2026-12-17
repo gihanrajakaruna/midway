@@ -3434,7 +3434,13 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         for text in (f"Review the fix for #45, merge request !7, at {head[:10]}.", f"Re-review: !6 has merged, so !7 at {head[:10]} is now level with main.",
                      f"Review the change for issue #45: https://gitlab.example.com/example/app/-/merge_requests/7 at {head[:10]}"):
             self.assertEqual(ask(text), "", text)
-        ready.write_text(kept)
+        for text in (f"Review #7 at {head[:10]}. It follows PR 6. Base is d9e8f7a6b5", f"Review head {head[:10]} of !7, not !6",
+                     f"Your review of !6 is done. Now please do !7 at {head[:10]}; main is at d9e8f7a6b5", f"Review !7. Issue #45 was fixed at {head[:10]}"):
+            self.assertEqual(ask(text), "", text)
+        ready.write_text(kept)  # !6 is ready, !7 is not
+        for text in (f"Review #7 at {head[:10]}. It builds on PR 6 at d1dddddddd", f"Review #7 at {head[:10]}; PR 6 merged",
+                     f"!6 is merged, so !7 is for review at {head[:10]}"):
+            self.assertIn("<project> 7 ", ask(text), text)
         self.assertIn("not found", self.midway("ready", "example/app", "77", "--sha", head, ok=False))
         self.assertNotIn(head, ready.read_text(), "a merge request that is not there notes nothing")
         # the host is asked for the head for at most three seconds, on GitLab and on GitHub
