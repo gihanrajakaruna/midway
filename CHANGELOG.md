@@ -2,6 +2,12 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## 0.15.0
+
+A session hears a rule with a note once, and what each session costs can be read.
+
+- The rules that go with a prompt (the standing ones, and those its words call for) go in full with the principal's own words, every time, and with anything else that starts a turn (another session's note, a finished background task) once in a context: a clear or a compaction starts another. Rules beside a tool call or a failure are as before.
+
 ## 0.14.0
 
 Sessions clear where it saves something, and lose nothing by it.

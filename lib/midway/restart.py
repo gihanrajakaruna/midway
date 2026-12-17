@@ -261,6 +261,11 @@ def compact_hook(when: str) -> None:
     if when == "before":
         print(KEEP)
         return
+    if session:  # the rules it heard may be gone from its context, so hooks/rule-hook says them again
+        try:
+            (HOME / "cache" / "rules-shown" / (re.sub(r"[^A-Za-z0-9_-]", "_", session)[:120] + ".json")).unlink(missing_ok=True)
+        except OSError:
+            pass
     try:
         from . import homecheck
         homecheck.compacted(session)

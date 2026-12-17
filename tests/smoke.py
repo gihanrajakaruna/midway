@@ -2018,6 +2018,25 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         broken.write_text("{not json")
         self.assertEqual(self.rule_hook(push), {})  # fails open
 
+    def test_a_prompts_rules_go_with_a_note_once_in_a_context(self):
+        self.add(INSTALL, graph="install")
+        self.add(self.RULES, graph="principal")
+        note = "<task-notification>\n<status>completed</status>\n</task-notification>"
+        told = lambda text, session="s1": json.dumps(self.rule_hook(  # noqa: E731
+            {"hook_event_name": "UserPromptSubmit", "session_id": session, "prompt": text}))
+        self.assertIn("Answer first", told(note), "a session that has not heard them hears them with whatever comes first")
+        self.assertNotIn("Answer first", told(note))
+        self.assertNotIn("Answer first", told("<agent-message from=\"local_a\">Done.</agent-message>"))
+        self.assertIn("Answer first", told("Fix the export"), "with the principal's own words every time")
+        self.assertIn("Answer first", told("Fix the import"))
+        self.assertNotIn("Two lists", told("<agent-message from=\"local_a\">A status update.</agent-message>"), "its first note said status too")
+        self.assertIn("Two lists", told("Give me an update"))
+        self.assertEqual(told(note), "{}")
+        self.assertIn("Answer first", told(note, "s2"), "a clear gives a session a new id, and nothing it heard")
+        self.midway("compact-hook", "after", stdin=json.dumps({"session_id": "s1"}))
+        self.assertIn("Answer first", told(note), "a compaction may have dropped them")
+        self.assertNotIn("Answer first", told(note, "s2"))
+
     def test_a_refusal_is_kept_for_the_next_check_in_and_the_record(self):
         self.gated()
         self.env["CLAUDE_CODE_SESSION_ID"] = "cc-work"

@@ -9,7 +9,7 @@ run record keeps its gates in records/<name>.d/state.json (lib/midway/records.py
   it, at most once every settings rules.repeat_minutes (20) in a session.
 - UserPromptSubmit: the standing rules (mw:appliesAt "every-prompt"), and each rule whose trigger is "prompt <pattern>"
   and matches the prompt, ride with the prompt. With what is not the principal's own words (a session's note, a finished
-  task) the standing rules are said once in a context: a clear or a compaction starts another.
+  task) each is said once in a context: a clear or a compaction starts another.
 - PostToolUseFailure: each rule whose trigger is "failure <name pattern>" is put beside the failure.
 - PermissionDenied (a refusal by the auto mode classifier, whose hooks Claude Code lets say nothing to the session): the
   refusal is kept in cache/blocks.jsonl for the next check-in, which pushes it to the principal, and in the run record the
@@ -42,7 +42,6 @@ HOME = Path(os.environ.get("MIDWAY_HOME") or Path.home() / ".midway")
 CACHE = HOME / "cache"
 RULES = CACHE / "rules.json"
 SHOWN = CACHE / "rules-shown"  # one file for each session, which a compaction removes (restart.compact_hook)
-STANDING = "every-prompt"  # the key there for the standing rules
 BLOCKS = CACHE / "blocks.jsonl"
 BINDINGS = CACHE / "record-bindings.json"
 RECORDS = HOME / "records"
@@ -90,22 +89,23 @@ def fresh(session: str, rules: list[dict], minutes: float) -> list[dict]:
     with (SHOWN / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         shown, now = read(file, {}), time.time()
-        out = [r for r in rules if now - shown.get(r["id"], 0) >= minutes * 60]
+        out = [r for r in rules if r["id"] not in shown or now - shown[r["id"]] >= minutes * 60]
         if out:
             shown.update({r["id"]: now for r in out})
             write(file, shown)
     return out
 
 
-def heard(session: str, prompt: str) -> bool:
-    """Whether this prompt is a note to a session, not the principal's words, whose context holds the standing rules already."""
+def unheard(session: str, prompt: str, rules: list[dict]) -> list[dict]:
+    """The rules to put with this prompt: all of them with the principal's own words; with a note to the session (another
+    session's, a finished task's), those its context does not hold yet."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
         from midway import homecheck
-        new = fresh(session, [{"id": STANDING}], float("inf"))
-        return not new and not homecheck.principals(prompt)
+        new = {r["id"] for r in fresh(session, [{"id": f"prompt {r.get('id')}"} for r in rules], float("inf"))}
+        return rules if homecheck.principals(prompt) else [r for r in rules if f"prompt {r.get('id')}" in new]
     except Exception:  # noqa: BLE001 - not known: the rules are said
-        return False
+        return rules
 
 
 def said(rules: list[dict], heading: str) -> str:
@@ -277,10 +277,10 @@ def main() -> None:
     elif kind == "UserPromptSubmit":
         prompt = str(event.get("prompt") or "")
         standing = compiled.get("standing") or []
-        standing = [] if standing and heard(session, prompt) else standing
         ids = {r.get("id") for r in standing}
         extra = [r for r in triggered(compiled, "prompt", given=prompt) if r.get("id") not in ids]
-        rules = said(standing + extra, "Midway: your principal's standing rules, with this prompt.") if standing or extra else ""
+        rules = unheard(session, prompt, standing + extra) if standing or extra else []
+        rules = said(rules, "Midway: your principal's standing rules, with this prompt.") if rules else ""
         if said_home or rules:  # home's own line first: it decides what the rest is applied to
             context(kind, "\n\n".join(t for t in (said_home, rules) if t))
     elif kind == "PermissionDenied":
