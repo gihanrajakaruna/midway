@@ -11,6 +11,8 @@ through `claude plugin update`, from the same marketplace and scope only, and ne
 declares (that stays the user's to accept in a terminal). Loading the new version is Claude Code's: `/reload-plugins`,
 which only the user can type, or a new session; until then a running session keeps the version it started with.
 """
+from __future__ import annotations
+
 import json
 import os
 import re

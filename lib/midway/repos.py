@@ -6,6 +6,8 @@ moving the workspace is one setting, not a fact per repository. An absolute or `
 into the workspace's `clone_into` folder (settings, default the workspace itself), and the checkout `midway repo` finds
 or makes is recorded in the install's own graph, which wins over a checkout the business's knowledge records.
 """
+from __future__ import annotations
+
 import os
 import shutil
 import subprocess
