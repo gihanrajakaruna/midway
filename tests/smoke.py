@@ -1329,9 +1329,18 @@ elif fields.get("state_event") == "close":
     print(json.dumps({{"state": "closed"}}))
 elif path.endswith("/approvals"):
     print(json.dumps({{"approved_by": [], "approvals_left": 1}}))
+elif any(x in path for x in ("/notes?", "/statuses?", "/versions")):
+    name = d + "/" + next(x for x in ("notes", "statuses", "versions") if "/" + x in path) + ".json"
+    if not os.path.exists(name):
+        sys.exit("503 try later")
+    print(open(name).read())
 elif "/commits?" in path:
     print(open(d + "/commits.json").read() if path.endswith("&page=1") and os.path.exists(d + "/commits.json") else "[]")
+elif path.split("/merge_requests/")[-1].split("?")[0].split("/")[0] not in ("7", path):
+    sys.exit("glab: 404 Not Found")
 else:
+    if os.path.exists(d + "/slow"):
+        __import__("time").sleep(10)
     print(open(d + "/mr.json").read())
 """)
         glab.chmod(0o755)
@@ -3100,6 +3109,233 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.midway("limits", "--apply")
         self.assertTrue(file.is_symlink(), "a linked file stays a link")
         self.assertIn("promptCacheTtl", kept.read_text())
+
+    # ----- limits on what a call may spend: a helper's model, and one review per final head -----
+
+    def test_a_general_helper_says_which_model_its_work_needs(self):
+        for kind in ("general-purpose", "claude", "Explore", ""):
+            said = self.call("Agent", session="cc-work", prompt="Run the suite", description="Run the suite", **({"subagent_type": kind} if kind else {}))
+            for words in ("sonnet", "haiku", "opus", "review", "security", "cause"):
+                self.assertIn(words, said, kind)
+        for given in ({"subagent_type": "general-purpose", "model": "sonnet"}, {"subagent_type": "general-purpose", "model": "opus"},
+                      {"subagent_type": "midway:reviewer"}, {"subagent_type": "Plan"}, {"subagent_type": "fork"}, {"subagent_type": "coach"}):
+            self.assertEqual(self.call("Agent", session="cc-work", prompt="x", **given), "", given)
+        self.assertIn("rules-for", self.call("Agent", session="cc-work", prompt="x"), "a rule of the install's comes first")
+        self.assertIn("sonnet", self.call("Task", session="cc-work", prompt="x", subagent_type="general-purpose"))
+        self.settings(helper_guard=False)
+        self.assertEqual(self.call("Agent", session="cc-work", prompt="x", subagent_type="general-purpose"), "")
+
+    def test_a_review_is_asked_for_only_once_the_heads_gates_are_read(self):
+        host = self.merge_request_host({"head_pipeline": {"status": "running", "sha": "a" * 40}})
+        config = self.sessions(rev=("idle", 1, 1), dev=("idle", 1, 1))
+        for name, title in (("rev", "Review App !7 as review-bot"), ("dev", "App: fix the export")):
+            file = config / "sessions" / f"{name}.json"
+            file.write_text(json.dumps({**json.loads(file.read_text()), "name": title}))
+        self.settings(review_gate={"results": [{"name": "Robot", "note": "ROBOT_REVIEW"}, {"name": "Scanner", "status": "^Scan: code"},
+                                               {"name": "Elsewhere", "note": "NEVER", "projects": "^other/"}]})
+        head = "a1" + "a" * 38
+        (host / "mr.json").write_text(json.dumps({**json.loads((host / "mr.json").read_text()), "sha": head, "head_pipeline": {"status": "running", "sha": head}}))
+        ask = lambda to="local_rev", text=f"!7 is ready for review at {head[:10]}": self.call("SendMessage", session="cc-work", to=to, message=text)  # noqa: E731
+        self.assertIn(f"midway ready <project> 7 --sha {head[:10]}", ask())
+        self.assertIn("midway ready", self.call("mcp__ccd_session__start_session", session="cc-work", title="Review App !7", prompt=f"Review !7 at {head}"))
+        for to in ("Review App !7 as review-bot", "Review App !7 as review-bot [3fa9c1]"):  # a session is told by name too
+            self.assertIn("midway ready", ask(to), to)
+        self.assertEqual(ask("reviewer"), "", "no session has this name: a helper of the session's own")
+        for named in ("https://host.example/g/app/-/merge_requests/7", "https://host.example/example/app/pull/7", "MR 7", "merge request 7", "pull request #7"):
+            self.assertIn("ready <project> 7", ask(text=f"Please review {named} at {head[:12]}"), named)
+        for to, text in (("local_dev", f"!7 is ready for review at {head}"), ("local_rev", "!7 is coming for review; stand by"), ("local_gone", f"review !7 at {head}"),
+                         ("local_rev", f"!7 moves once more, past {head}"),
+                         ("local_rev", "Review !7 when local_0a1b2c3d-57fe-4234-935d-633c13ef2407 sends its head")):
+            self.assertEqual(ask(to, text), "", text)
+        ready = lambda *more, ok=True: self.midway("ready", "example/app", "7", "--sha", head, *more, ok=ok)  # noqa: E731
+        (host / "versions.json").write_text(json.dumps([{"head_commit_sha": head, "created_at": "2026-01-02T10:00:00Z"}]))
+        (host / "notes.json").write_text(json.dumps([{"body": "<!-- ROBOT_REVIEW --> fine", "created_at": "2026-01-01T10:00:00Z", "system": False}]))
+        (host / "statuses.json").write_text("[]")
+        said = ready(ok=False)
+        for words in ("pipeline is running", "Robot", "Scanner"):
+            self.assertIn(words, said)
+        self.assertTrue(ask(), "a head that is not ready stays refused")
+        mr = {**json.loads((host / "mr.json").read_text()), "head_pipeline": {"status": "success", "sha": head}}
+        (host / "mr.json").write_text(json.dumps({**mr, "diverged_commits_count": 2}))
+        (host / "notes.json").write_text(json.dumps([{"body": "<!-- ROBOT_REVIEW --> fine", "created_at": "2026-01-02T10:20:00Z", "system": False}]))
+        (host / "statuses.json").write_text(json.dumps([{"name": "Scan: code", "status": "failed"}]))
+        said = ready(ok=False)
+        self.assertIn("2 commits behind", said)
+        self.assertIn("Scanner is failed", said)
+        self.assertNotIn("Robot", said)
+        (host / "mr.json").write_text(json.dumps(mr))
+        (host / "statuses.json").write_text(json.dumps([{"name": "Scan: code", "status": "success"}]))
+        self.assertIn("ready", ready())
+        self.assertEqual(ask(), "")
+        self.assertIn("head is now", self.midway("ready", "example/app", "7", "--sha", "b1" + "b" * 38, ok=False))
+        self.assertIn("ready", self.midway("ready", "example/app", "7", "--sha", head[:9]), "a short commit, as the refusal prints it")
+        self.assertEqual(ask(text=f"Review !7 at {head}"), "")
+        self.assertEqual(ask(text=f"Any news on the review of !7 at {head[:8]}?"), "", "the same head again")
+        # the host says which commit is the head, however the message names the others
+        file = Path(self.env["MIDWAY_HOME"]) / "cache" / "review-ready.json"
+        new = "b1" + "b" * 38
+        for told in (f"Review !7 at {head}. main is now at c3d4e5f6a7, merged in", f"Re-review !7: what you raised at c3d4e5f6a7 is fixed, new head {head[:9]}"):
+            self.assertEqual([ask(text=told), ask(text=told)], ["", ""], told)
+        (host / "mr.json").write_text(json.dumps({**mr, "sha": new}))
+        for told in (f"Please re-review !7: it moved from {head[:8]} to {new[:8]}", f"Findings fixed in {new[:8]}; re-review !7 (last reviewed {head[:8]})", f"Review !7 at {head}"):
+            self.assertIn(f"--sha {new[:12]}", ask(text=told), told)
+        for off in ("!7: hold off on the review, {} is still building", "Wait before you review !7 at {}: its pipeline is running", "Not yet, please: !7 is at {}. I will ask for the review"):
+            self.assertEqual(ask(text=off.format(new[:8])), "", off)
+        self.assertIn("midway ready", ask(text=f"Review !7 at {new[:10]}. Do not read the run record."))
+        noted = json.loads(file.read_text())
+        file.write_text(json.dumps({**noted, "d1" + "d" * 38: {"time": time.time() + 5, "host": "gitlab", "project": "example/other", "iid": "6"}, new: {"time": time.time()}}))
+        self.assertEqual(ask(text=f"Re-review !7: the finding at {head[:8]} is fixed and pushed"), "", "the new head is ready, though it is not named")
+        self.assertEqual(ask(text=f"Review !7 at {new[:8]}, stacked on !6, which was at d1ddddddd1"), "")
+        file.write_text(json.dumps(noted))
+        (host / "mr.json").write_text("not json")
+        self.assertEqual(ask(text=f"Re-review !7: it moved from {head[:8]} to {new[:8]}"), "", "the host does not say, so nothing is refused")
+        (host / "mr.json").write_text(json.dumps(mr))
+        # what was ready no longer is: its target moved on, or time passed
+        noted = json.loads(file.read_text())
+        file.write_text(json.dumps({"odd": "text", **{h: {**e, "time": e["time"] - 13 * 3600} for h, e in noted.items()}}))
+        self.assertTrue(ask())
+        ready()
+        self.assertEqual(ask(), "")
+        (host / "mr.json").write_text(json.dumps({**mr, "diverged_commits_count": 3}))
+        file.write_text(json.dumps({head[:10]: {"time": time.time()}}))  # noted by its short form while the host was down
+        ready(ok=False)
+        self.assertTrue(ask())
+
+    def test_the_review_gate_reads_which_request_is_asked_about_however_it_is_named(self):
+        host, head = self.merge_request_host({}), "a1" + "a" * 38
+        config = self.sessions(rev=("idle", 1, 1))
+        file = config / "sessions" / "rev.json"
+        file.write_text(json.dumps({**json.loads(file.read_text()), "name": "Review App !7"}))
+        (host / "mr.json").write_text(json.dumps({**json.loads((host / "mr.json").read_text()), "sha": head}))
+        ready = Path(self.env["MIDWAY_HOME"]) / "cache" / "review-ready.json"
+        ready.parent.mkdir(parents=True, exist_ok=True)
+        ready.write_text(json.dumps({"d1" + "d" * 38: {"time": time.time(), "host": "gitlab", "project": "example/app", "iid": "6"}}))
+        ask = lambda text: self.call("SendMessage", session="cc-work", to="local_rev", message=text)  # noqa: E731
+        for text in (f"Review https://gitlab.example.com/example/app/-/merge_requests/7 at {head[:10]}",
+                     f"Review https://github.com/example/app/pull/7 at {head[:10]}",
+                     f"Review MR 7 at {head[:10]}", f"Please review PR #7 at {head[:10]}",
+                     f"Review !7 at {head[:10]}. Do not review the generated files.", f"Review !7 at {head[:10]}. Don't review the lockfile until the end."):
+            self.assertIn("midway ready <project> 7", ask(text), text)
+        for text in (f"Re-review !7 at {head[:10]}: the fix doesn't change the API.", f"Review !7 at {head[:10]}, which does not touch the schema.",
+                     f"Please review !7 at {head[:10]} and approve it if nothing blocks.", f"Re-review !7 at {head[:10]} now that !6 is merged",
+                     f"Thanks! Please review !7 at {head[:10]}", f"Review !7 at {head[:10]}, the dropdown fix", f"Re-review !7 at {head[:10]}: I fixed the skipped tests",
+                     f"Review !7 at {head[:10]} and post nothing until I say", f"Review !7 at {head[:10]}. Do not review the files it moved from !5.",
+                     f"Thanks for the fix. Review !7 at {head[:10]} without the generated files"):
+            self.assertIn("midway ready <project> ", ask(text), f"a request, whatever its note of what changed says: {text}")
+        self.assertNotIn("<project> 45 ", ask(f"Review the fix for issue #45 at {head[:10]}"), "an issue's number is no merge request's")
+        self.assertEqual(self.call("mcp__other__send_message", session="cc-work", session_id="local_rev", message=f"Review !7 at {head[:10]}")[:6], "Midway",
+                         "the app's message tool under another name")
+        self.assertIn("--sha <head>", ask(f"Re-review !7: main at c3d4e5f6a7 is merged in, new head {head[:10]}"), "it cannot tell which is the head")
+        for text in (f"Stacked on !6. Review !7 at {head[:10]}", f"The reviewer flagged !6; please review !7 at {head[:10]}", f"!6 has merged. Please review {head[:10]} on !7.",
+                     f"Review the fix for #45, merge request !7, at {head[:10]}."):
+            self.assertIn("<project> <number> ", ask(text), "it does not guess which is meant")
+        self.assertEqual(ask(f"Review !7 at {head[:10]}, stacked on !6 at d1dddddddd"), "", "a head it names is ready: words do not say which is asked about")
+        for text in (f"!7 is merged as {head[:10]}, thanks for the review.", f"!7 was merged at {head[:10]}; no further review is needed.", f"No re-review of !7 at {head[:10]} is needed: only the changelog changed.",
+                     f"I will ask for a review of !7 at {head[:10]} once the pipeline is green.", f"Cancel the review of !7 at {head[:10]}",
+                     f"Stop reviewing !7 at {head[:10]}: a new head is coming.", f"Pause the review of !7 at {head[:10]}, I am pushing a fix.", f"The review of !7 at {head[:10]} is no longer needed.",
+                     f"!7 at {head[:10]} doesn't need a review.", f"No need for another review of !7 at {head[:10]}.", f"Hold the review of !7 at {head[:10]} until the pipeline is green.",
+                     f"Skip the review of !7 at {head[:10]}.", f"!7 is merged at {head[:10]}. Nothing more to review."):
+            self.assertEqual(ask(text), "", text)
+        for text in (f"Please don't review the app's !7 at {head[:10]}: a new head is coming", f"Don't start a review round on !7 at {head[:10]}. An answer is due",
+                     f"Do not review !7 yet: {head[:10]} is still building", f"Don't start until !7 at {head[:10]} is green",
+                     f"Don't review the change yet: !7 at {head[:10]} is building", f"Do not start any review until CI passes on !7 at {head[:10]}"):
+            self.assertEqual(ask(text), "", text)
+        for text in (f"Do not review merge request 7 at {head[:10]}: a fix is coming.", f"Don't review MR 7 at {head[:10]}, a fix is coming",
+                     f"Don't review https://gitlab.example.com/example/app/-/merge_requests/7 at {head[:10]}, a fix is coming."):
+            self.assertEqual(ask(text), "", text)
+        kept = ready.read_text()
+        ready.write_text(json.dumps({head: {"time": time.time(), "host": "gitlab", "project": "example/app", "iid": "7"}}))
+        for text in (f"Review the fix for #45, merge request !7, at {head[:10]}.", f"Re-review: !6 has merged, so !7 at {head[:10]} is now level with main.",
+                     f"Review the change for issue #45: https://gitlab.example.com/example/app/-/merge_requests/7 at {head[:10]}"):
+            self.assertEqual(ask(text), "", text)
+        for text in (f"Review #7 at {head[:10]}. It follows PR 6. Base is d9e8f7a6b5", f"Review head {head[:10]} of !7, not !6",
+                     f"Your review of !6 is done. Now please do !7 at {head[:10]}; main is at d9e8f7a6b5", f"Review !7. Issue #45 was fixed at {head[:10]}",
+                     f"Please review the fix for #45 (commit d9e8f7a6b5), !7 at {head[:10]}", f"Review again: #45 was fixed at d9e8f7a6b5. !7 at {head[:10]}",
+                     f"Re-review please: !6 merged as d9e8f7a6b5, so !7 is now at {head[:10]}"):
+            self.assertEqual(ask(text), "", text)
+        ready.write_text(kept)  # !6 is ready, !7 is not
+        self.assertIn("<project> <number> ", ask(f"Review #7 at {head[:10]}; PR 6 merged"))
+        both = {head: {"time": time.time() - 60, "host": "gitlab", "project": "example/app", "iid": "7"}, **json.loads(kept)}
+        ready.write_text(json.dumps(both))  # !6 was noted later, and the host gives another head for it
+        for text in (f"Review !7, head {head[:10]}. It is stacked on !6, which you reviewed at d1dddddddd.", f"Re-review !7\nHead: {head[:10]}\nStacked on: !6 (reviewed at d1dddddddd)",
+                     f"!7's new head {head[:10]} is for review. It is stacked on !8 at e1eeeeeeee.", f"Thanks for the review of !8 at e1eeeeeeee. Please review !7 at {head[:10]}."):
+            self.assertEqual(ask(text), "", text)
+        ready.write_text(kept)
+        self.assertIn("not found", self.midway("ready", "example/app", "77", "--sha", head, ok=False))
+        self.assertNotIn(head, ready.read_text(), "a merge request that is not there notes nothing")
+        # the host is asked for the head for at most three seconds, on GitLab and on GitHub
+        ready.write_text(json.dumps({head: {"time": time.time(), "host": "gitlab", "project": "example/app", "iid": "7"}}))
+        (host / "slow").write_text("")
+        began = time.time()
+        self.assertEqual(ask(f"Re-review !7: it moved from {head[:8]} to b1bbbbbbbb"), "", "no answer refuses nothing")
+        self.assertLess(time.time() - began, 5)
+        (host / "slow").unlink()
+        gh = Path(self.tmp.name) / "fakebin" / "gh"
+        gh.write_text(f"#!{sys.executable}\nimport json, sys\nprint(json.dumps({{'head': {{'sha': 'b1' + 'b' * 38}}}}) if sys.argv[2] == 'repos/example/app/pulls/7' else sys.exit(1))\n")
+        gh.chmod(0o755)
+        ready.write_text(json.dumps({head: {"time": time.time(), "host": "github", "project": "example/app", "iid": "7"}}))
+        self.assertIn("--sha b1bbbbbbbbbb", ask(f"Re-review #7: it moved from {head[:8]} to b1bbbbbbbb"))
+
+    def test_only_this_heads_own_pipeline_and_results_count(self):
+        host, head = self.merge_request_host({}), "a1" + "a" * 38
+        (host / "versions.json").write_text(json.dumps([{"head_commit_sha": head, "created_at": "2026-01-02T10:00:00Z"}]))
+        self.settings(review_gate={"results": [{"name": "Robot", "note": "ROBOT.*{sha}"}, {"name": "Scanner", "status": "^Scan"},
+                                               {"name": "Odd", "note": "x", "projects": "*app"}, "text"]})
+        def ready(pipeline: dict, notes: str, *scans: str, ok: bool = False) -> str:
+            (host / "mr.json").write_text(json.dumps({"sha": head, "state": "opened", "diverged_commits_count": 0, "head_pipeline": {"status": "success", **pipeline}}))
+            (host / "notes.json").write_text(json.dumps([{"body": notes, "created_at": "2026-01-02T10:05:00Z"}]))
+            (host / "statuses.json").write_text(json.dumps([{"name": f"Scan: {i}", "status": s} for i, s in enumerate(scans)]))
+            return self.midway("ready", "example/app", "7", "--sha", head, ok=ok)
+        self.assertIn("no pipeline has run on this head", ready({"sha": "c" * 40, "ref": "refs/merge-requests/7/head"}, f"ROBOT {head}", "success"))
+        merged = {"sha": "c" * 40, "ref": "refs/merge-requests/7/merge"}
+        self.assertIn("no pipeline has run", ready({**merged, "created_at": "2026-01-02T09:00:00Z"}, f"ROBOT {head}", "success"))
+        merged["created_at"] = "2026-01-02T10:01:00Z"
+        self.assertIn("Robot has not", ready(merged, "ROBOT " + "c" * 40, "success"), "late, but of the head before")
+        self.assertIn("Scanner is failed", ready(merged, f"ROBOT {head}", "success", "failed"))
+        said = ready(merged, f"ROBOT {head}", "success", "success", ok=True)
+        self.assertIn("ready for review", said)
+        self.assertEqual(said.count("settings review_gate.results"), 2, "an odd setting is said, and stops nothing")
+
+    def test_on_github_what_was_read_counts_though_the_rest_could_not_be(self):
+        self.add("""
+            id:tool-host a mw:Tool ; rdfs:label "Host" ; mw:provides mw:CodeHost ; mw:provider "github" ; mw:reachedBy id:binding-host .
+            id:binding-host a mw:Binding ; rdfs:label "Host CLI" ; mw:mode "cli" ; mw:command "gh" .
+        """, graph="tools")
+        gh, pr = Path(self.tmp.name) / "fakebin" / "gh", Path(self.tmp.name) / "pr.json"
+        gh.write_text(f"""#!{sys.executable}
+import sys
+sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}).read())
+""")
+        gh.chmod(0o755)
+        self.settings(review_gate={"results": [{"name": "Robot", "note": "ROBOT"}]})
+        for result, ok in (("FAILURE", False), ("SUCCESS", True)):
+            pr.write_text(json.dumps({"headRefOid": "a1" + "a" * 38, "baseRefName": "main", "statusCheckRollup": [{"name": "tests", "conclusion": result}]}))
+            said = self.midway("ready", "example/app", "7", "--sha", "a1aaaaaaaa", ok=ok)
+            self.assertIn("Robot", said)
+            self.assertIn("behind its target", said)
+        self.assertIn("as far as it could be read", said)
+        gh.write_text(f"#!{sys.executable}\nimport sys\nsys.exit('GraphQL: Could not resolve to a PullRequest with the number of 77.')\n")
+        self.assertIn("not found", self.midway("ready", "example/app", "77", "--sha", "a1aaaaaaaa", ok=False))
+
+    def test_with_no_code_host_known_a_head_can_still_be_noted(self):
+        self.assertIn("could not be read", self.midway("ready", "example/app", "7", "--sha", "a1" + "a" * 38, "--except", "no host is set up"))
+        self.assertIn("a1" + "a" * 38, (Path(self.env["MIDWAY_HOME"]) / "cache" / "review-ready.json").read_text())
+
+    def test_a_gate_that_cannot_be_read_lets_the_review_be_asked_for_and_says_so(self):
+        host = self.merge_request_host({"head_pipeline": {"status": "success"}})
+        self.settings(review_gate={"results": [{"name": "Robot", "note": "ROBOT_REVIEW"}]})
+        said = self.midway("ready", "example/app", "7", "--sha", "a" * 40)  # no notes are served
+        self.assertIn("could not be read", said)
+        self.assertIn("Robot", said)
+        (host / "mr.json").write_text("not json")
+        self.assertIn("could not be read", self.midway("ready", "example/app", "7", "--sha", "c1" + "c" * 38))
+        (host / "mr.json").write_text(json.dumps({"sha": "d" * 40, "state": "opened", "head_pipeline": {"status": "failed"}}))
+        self.midway("ready", "example/app", "7", "--sha", "d" * 40, ok=False)
+        said = self.midway("ready", "example/app", "7", "--sha", "d" * 40, "--except", "The review is of the failure itself")
+        self.assertIn("exception", said)
+        self.assertIn("The review is of the failure itself", "".join(p.read_text() for p in (Path(self.env["MIDWAY_HOME"]) / "memory" / "log").glob("*.md")))
+        self.settings(review_gate=False)
+        self.assertEqual(self.call("mcp__ccd_session__start_session", session="cc-work", title="Review App !7", prompt="Review !7 at e1e1e1e1e1"), "")
 
     # ----- clearing home, and the watchdog -----
 

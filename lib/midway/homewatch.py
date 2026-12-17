@@ -125,7 +125,7 @@ def sessions() -> dict[str, dict]:
         since = float(seen.get("statusUpdatedAt") or seen.get("updatedAt") or 0) / 1000
         wrote, path = max(((p.stat().st_mtime, str(p)) for p in (config / "projects").glob(f"*/{seen['sessionId']}.jsonl")), default=(since, ""))
         found = {"status": str(seen.get("status") or ""), "since": since, "wrote": max(since, wrote), "transcript": path, "pid": int(seen["pid"]),
-                 "for": str(seen.get("waitingFor") or ""), "host": str(seen.get("hostSessionId") or "")}
+                 "for": str(seen.get("waitingFor") or ""), "name": seen.get("name"), "host": str(seen.get("hostSessionId") or "")}
         for key in (seen["sessionId"], seen.get("hostSessionId")):
             if key and (key not in out or out[key]["since"] < since):
                 out[key] = found

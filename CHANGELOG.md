@@ -2,6 +2,20 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## 0.13.0
+
+Two more limits on what a session spends, checked at the call (`lib/midway/callguard.py`, run by the rule hook in every session):
+
+- A general helper (an Agent call with no type, or of type general-purpose, claude or Explore) that names no model would run on its session's own, so the call is refused until it names one; the refusal points first to the install's own model rules, then says which work needs which. Midway's own agents name theirs, and reviews, design, security work and finding a cause stay on the strongest.
+- A review is asked for once a head is final. `midway ready <project> <iid> --sha <head>` reads the head's pipeline, whether it is behind its target or in conflict, and the automatic reviews and scans that settings name; a message or brief that asks a reviewer's session (its title starts with "Review", as the sessions skill now says) to review a head of a merge request (by its number, "MR 7", "PR 7" or its link) is refused until it has said ready, in the last 12 hours, for a head the message names, and while that merge request's head, which the hook asks the code host for, is another. A message's words do not settle which of several heads is asked about, so any ready one lets it through and the refusal guesses no number: a review asked too early costs less than one held up. A gate that cannot be read is named and holds nothing up (a merge request the host does not find is refused, not noted), and `--except "<why>"` goes ahead with the reason logged. How many reviews a change gets, and what each covers, is as it was.
+- settings.json: `"review_gate": {"results": [{"name": "...", "note": "<pattern in a note, {sha} for the head it names>"}, {"name": "...", "status": "<pattern in a commit status's name>", "projects": "<pattern>"}], "reviewers": "<pattern of a reviewer's title>"}`; `"review_gate": false` and `"helper_guard": false` switch them off.
+
+Two limits were measured and left out, since they would save little or cost more: compacting work sessions earlier (a session restarts from its summary at about 150,000 tokens, so it compacts more often and costs more), and refusing repeated looks at a pipeline (under 2% of calls, and most of what it would have refused was real reading).
+
+From its review: the review gate also reads a merge request named by its link or as MR or PR, lets through a message that puts a review off, says none is needed or gives thanks for one, is not put off by a sentence that only leaves some files out, and names no commit when the message names several; a helper's refusal puts the install's own model rules first; `midway ready` reads each page of results once; and the sessions skill has a reviewer's session titled "Review", which the gate reads. A sentence counts as putting a review off only by words about the review itself ("no review is needed", "cancel the review", "thanks for the review"), never a "not", "thanks" or merge anywhere in it, which a request's note of what changed often holds; and "issue #45" names no merge request.
+
+Pull request: #35.
+
 ## 0.12.0
 
 Home is woken only when something needs it, and is kept small.

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime
@@ -127,6 +128,112 @@ def decline(project: str, iid: str, account: str, sha: str, path: str):
     if token in body:
         sys.exit("Nothing posted: the comment holds the review account's own token.")
     (decline_github if provider() == "github" else decline_gitlab)(project, iid, account, sha, token, body)
+
+
+def ready(project: str, iid: str, sha: str, why: str | None):
+    """Whether a review of this head may be asked for: it is the head, level with its target, its pipeline passed, and each
+    result settings review_gate.results names is in: {"name", "note": a pattern in a note made since the head came, which may
+    hold {sha} where the note names the head it read} or {"name", "status": a pattern in a commit status's name}, with
+    "projects", a pattern, where only some projects have it. A gate that cannot be read is said and holds nothing up."""
+    from . import callguard, memory
+    if not re.fullmatch(r"[0-9a-f]{8,40}", sha):
+        sys.exit("Give the head's commit, at least its first 8 characters.")
+    given = (callguard.gate() or {}).get("results")
+    wanted, unread, host = [], [], ""
+    for w in given if isinstance(given, list) else []:
+        try:
+            if re.search(w.get("projects") or "", project) and re.compile(w.get("status") or w["note"]):
+                wanted.append(w)
+        except (re.error, AttributeError, KeyError, TypeError) as e:
+            unread.append(f"a result in settings review_gate.results ({e!r})")
+    try:
+        host = provider()
+        head, problems, more = (ready_gitlab if host == "gitlab" else ready_github)(project, iid, sha, wanted)
+        unread += more
+    except (SystemExit, Exception) as e:  # noqa: BLE001 - the code host did not answer
+        if re.search(r"\b404\b|not found|could not resolve to a pullrequest", str(e), re.I):  # it answered: there is no such merge request
+            sys.exit(f"{project} {iid} was not found on the code host: check the project and the number. Nothing was noted.")
+        head, problems = sha, []
+        unread.append(f"the merge request ({str(e)[:160]})")
+    for u in unread:
+        print(f"Not checked, since it could not be read: {u}.")
+    if problems and not why:
+        callguard.failed(sha)
+        sys.exit(f"Not ready for review: {'; '.join(problems)}. Ask once these are settled, or give a reason: --except \"<why>\".")
+    if problems:
+        memory.log(f"Review of {project} {iid} at {head[:10]} asked for as an exception ({'; '.join(problems)}): {why}")
+    callguard.passed(head, why or ("not read: " + "; ".join(unread) if unread else "gates held"), host, project, iid)
+    print(f"{project} {iid} at {head[:10]}: " + (f"an exception, logged ({'; '.join(problems)})." if problems else
+                                                "ready for review" + (", as far as it could be read." if unread else ".")))
+
+
+def result_in(wanted: dict, found: list[dict], sha: str, since: str) -> str:
+    """"" once this result is in for the head; else what is missing."""
+    name = wanted.get("name") or "a result"
+    if wanted.get("status"):
+        newest: dict[str, str] = {}
+        for s in found:  # the newest first
+            if re.search(wanted["status"], s.get("name") or ""):
+                newest.setdefault(s["name"], s.get("status") or "unknown")
+        bad = [f"{name} is {state}" for state in newest.values() if state != "success"]
+        return bad[0] if bad else "" if newest else f"{name} has not reported on this head"
+    pattern = wanted["note"].replace("{sha}", sha)
+    return "" if any(re.search(pattern, n.get("body") or "") and (pattern != wanted["note"] or (n.get("created_at") or "") >= since) for n in found) \
+        else f"{name} has not reported on this head"
+
+
+def ready_gitlab(project: str, iid: str, sha: str, wanted: list[dict]) -> tuple[str, list[str], list[str]]:
+    base = f"projects/{quote(project, safe='')}/merge_requests/{iid}"
+    mr = api(base + "?include_diverged_commits_count=true")
+    head = mr["sha"]
+    if not head.startswith(sha):
+        return sha, [f"its head is now {head[:10]}, not {sha[:10]}"], []
+    pipeline, behind, unread = mr.get("head_pipeline") or {}, mr.get("diverged_commits_count"), []
+    status = pipeline.get("status")
+    try:
+        since = next(v["created_at"] for v in api(base + "/versions") if v["head_commit_sha"] == head)
+    except (SystemExit, Exception) as e:  # noqa: BLE001
+        since = ""
+        unread.append(f"when this head came ({str(e)[:120]})")
+    # a pipeline of the merged result runs on a commit of its own, so only its time ties it to the head
+    merged = str(pipeline.get("ref")).endswith(("/merge", "/train")) and (pipeline.get("created_at") or "") >= since
+    old = pipeline.get("sha") not in (None, head) and not merged
+    problems = [why for why, bad in (("no pipeline has run on this head", old),
+                                     (f"its pipeline is {status or 'not there'}", not old and status != "success"),
+                                     (f"it is {behind} commits behind its target", behind),
+                                     ("it has conflicts", mr.get("has_conflicts"))) if bad]
+    reads = {"note": base + "/notes?per_page=100&sort=desc",
+             "status": f"projects/{quote(project, safe='')}/repository/commits/{head}/statuses?per_page=100&order_by=id&sort=desc"}
+    pages: dict[str, list] = {}  # each page once, however many results read it
+    for w in wanted:
+        kind = "status" if w.get("status") else "note"
+        try:
+            if kind not in pages:
+                pages[kind] = api(reads[kind])
+            missing = result_in(w, pages[kind], head, since)
+        except (SystemExit, Exception) as e:  # noqa: BLE001 - one gate that cannot be read leaves the rest
+            unread.append(f"{w.get('name') or 'a result'} ({str(e)[:120]})")
+            continue
+        if missing:
+            problems.append(missing)
+    return head, problems, unread
+
+
+def ready_github(project: str, number: str, sha: str, wanted: list[dict]) -> tuple[str, list[str], list[str]]:
+    pr = pull(project, number)  # on GitHub each automatic review and scan is a check on the head
+    head = pr["headRefOid"]
+    if not head.startswith(sha):
+        return sha, [f"its head is now {head[:10]}, not {sha[:10]}"], []
+    names = [str(c.get("name") or c.get("context") or "") for c in pr.get("statusCheckRollup") or []]
+    problems = failing_checks(pr) + [f"{w.get('name')} has not reported on this head" for w in wanted
+                                     if w.get("status") and not any(re.search(w["status"], n) for n in names)]
+    unread = [f"{w.get('name')} (on GitHub a result is named by its check, with \"status\")" for w in wanted if not w.get("status")]
+    try:
+        behind = behind_github(project, pr)
+    except (SystemExit, Exception) as e:  # noqa: BLE001 - what was read still counts
+        behind = 0
+        unread.append(f"whether it is behind its target ({str(e)[:120]})")
+    return head, problems + ([f"it is {behind} commits behind its target"] if behind else []), unread
 
 
 def merge(project: str, iid: str, sha: str):

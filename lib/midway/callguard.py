@@ -1,0 +1,155 @@
+"""Limits on what a call may spend, checked before it is made (hooks/rule-hook asks, in every session).
+
+- A general helper (the Agent tool with no type of its own, or one that only searches) runs on its session's model unless the
+  call names one, and most of what such helpers do is mechanical. So the call says which model its work needs. The agents
+  Midway ships name their own.
+- A reviewer reads a whole change, so it is asked once, when the head is final: a message or a brief that asks a reviewer's
+  session to review a head is refused until `midway ready` (merges.ready) has read that head's gates and they hold, or has
+  taken a reason to go ahead. A reviewer's session is one whose title starts with "Review" (settings review_gate.reviewers);
+  what is asked is read from three things together: a merge request (its number, "MR 7", "merge request 7" or its link), a commit, and
+  the word review, in a sentence that does not stop one, say none is needed or give thanks for one. Words do not say which of the
+  heads named is asked about, so any of them made ready lets the message through; where all that is ready is one merge
+  request's, the code host says whether its head has moved since.
+
+Settings "helper_guard": false, and "review_gate": false, switch them off. Standard library only; a fault lets the call run.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import time
+from datetime import datetime
+from urllib.parse import quote
+
+from . import homewatch
+from .home import HOME, settings
+
+GENERAL = {"", "general-purpose", "claude", "Explore"}
+# {sha: {"at", "time", "why", "host", "project", "iid"}}: the heads whose gates held, or that were excepted
+READY = HOME / "cache" / "review-ready.json"
+ASKING = 3  # seconds the code host has to answer, inside the hook's five
+FRESH = 12 * 3600  # seconds a head stays ready: its target moves on
+KEPT = 200
+REVIEWERS = r"(re-?)?review(er|ing)?\b"
+# a merge request, as "!7", a link or in words
+NAMED = r"(?:(?<!\bissue )(?<!\bticket )(?<!\bbug )[!#]|/(?:merge_requests|pull)/|\b(?:MR|PR|merge request|pull request)\s*[!#]?)(\d+)\b"
+REQUEST = re.compile(NAMED, re.I)
+COMMIT = re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,40}\b")
+SESSION = re.compile(r"\b(?:local_)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b")  # an id, whose parts are no commits
+# words that put a review off, so the message asks for none
+LATER = re.compile(r"\b(?:hold off|stand(?:ing)? by|wait (?:before|until|with)|not yet|(?:do not|don't) (?:start|review)(?: (?:it|this|any review|the (?:change|review|merge request|pull request)|[!#]\d+))?(?: at \S+)? (?:yet|until|before)|"
+                   r"not (?:final|ready|green))\b", re.I)
+# a sentence with the word review asks for one unless the review itself is stopped, put off, or said to be needed no longer, or
+# thanked for: words near it, never a "not" or "thanks" anywhere in the sentence, which a request's note of what changed often holds
+UNASKED = re.compile(r"\b(?:no|not|never|nothing|none|without|cannot|\w+n['’]t|skip\w*|stop\w*|paus\w+|hold(?: off)?|cancel\w*|withdr\w+|drop\w*|abandon\w*|"
+                     r"(?:will|i'll|i will) ask for)(?: [\w'’-]+){0,3}? (?:re-?)?review|"
+                     r"\breview\w*(?: [\w'’!#-]+){0,6}? (?:is|are|was) (?:no longer|not) (?:needed|necessary|required)\b|"
+                     r"\bthanks?(?: you)? for (?:the |your |this |that )?(?:re-?)?review", re.I)
+REVIEW = re.compile(r"\b(?:re-?)?review", re.I)
+TOOLS = {"Agent", "Task", "SendMessage", "start_session", "send_message"}  # by the name's last part, as hooks/rule-hook reads it
+
+HELPER = ("Midway: this helper would run on this session's own model. Make the same call with the `model` its work needs: the one "
+          "a rule of this install's names, where one does (`midway know run rules-for text=model`), else \"haiku\" to run one command, count or wait; \"sonnet\" to run suites, collect results and evidence, search widely or "
+          "probe an environment; \"opus\" for a review, a design, security work or finding a cause. For a wide code search or a "
+          "pipeline, midway:explorer and midway:pipeline-watcher already run on a cheap one.")
+NOT_READY = ("Midway: a review is asked for once, when the head is final, since each one reads the whole change. Nothing says that {sha} "
+             "is: run `midway ready <project> {iid} --sha {sha}`, which reads its pipeline, the automatic reviews and scans, and "
+             "whether it is behind its target. When it says ready, send this again. Where the review must go ahead before that, "
+             "give it the reason: `--except \"<why>\"`.")
+
+
+def gate() -> dict | None:
+    given = settings().get("review_gate", {})
+    return None if given is False else given if isinstance(given, dict) else {}
+
+
+def helper(args: dict) -> str:
+    if settings().get("helper_guard", True) is False or args.get("model"):
+        return ""
+    return HELPER if str(args.get("subagent_type") or "") in GENERAL else ""
+
+
+def title_of(session: str) -> str:
+    """The title of a session Claude Code runs here, told by its id or by its title; "" when it is not known."""
+    live, name = homewatch.sessions(), re.sub(r" \[\w+\]$", "", session)
+    return str((live.get(session) or next((s for s in live.values() if s.get("name") == name), {})).get("name") or "")
+
+
+def review(tool: str, args: dict) -> str:
+    given = gate()
+    if given is None:
+        return ""
+    if tool.endswith("start_session"):
+        title, text = str(args.get("title") or ""), SESSION.sub("", str(args.get("prompt") or ""))
+    else:
+        text = SESSION.sub("", str(args.get("message") or ""))
+        if not COMMIT.search(text):
+            return ""
+        title = title_of(str(args.get("to") or args.get("session_id") or ""))
+    commits, named = COMMIT.findall(text), {m.group(1) for m in REQUEST.finditer(text)}
+    asked = any(REVIEW.search(part) and not UNASKED.search(part) for part in re.split(r"(?<=[.?;])\s|\n", text))
+    if not named or not commits or not asked or LATER.search(text) \
+            or not re.match(str(given.get("reviewers") or REVIEWERS), title, re.I):
+        return ""
+    # Words do not settle which of the commits and merge requests named is asked about, and a review held up costs more than one
+    # asked too early. So any head named that is ready lets the message through, and no number is guessed.
+    fresh = {h: e for h, e in noted().items() if time.time() - e["time"] < FRESH}
+    ready = [e for h, e in fresh.items() if any(h.startswith(c) or c.startswith(h) for c in commits)]
+    number = named.pop() if len(named) == 1 else "<number>"
+    if not ready:
+        return NOT_READY.format(sha=commits[0] if len(set(commits)) == 1 else "<head>", iid=number)
+    if len({(e.get("project"), e.get("iid")) for e in ready}) > 1:
+        return ""
+    # a second request often names the head before, the target or a fix as well: where all that is ready is one request's, the host
+    # says whether its head has moved since
+    newest = max(ready, key=lambda e: e["time"])
+    now = head_now(newest)
+    return "" if not now or any(now.startswith(h) for h in fresh) else NOT_READY.format(sha=now[:12], iid=newest.get("iid") or number)
+
+
+def head_now(entry: dict) -> str:
+    """The head of this merge request or pull request now; "" when the code host does not say in time, which refuses nothing."""
+    project, iid = str(entry.get("project") or ""), str(entry.get("iid") or "")
+    command, keys = (["gh", "api", f"repos/{project}/pulls/{iid}"], ("head", "sha")) if entry.get("host") == "github" else \
+        (["glab", "api", f"projects/{quote(project, safe='')}/merge_requests/{iid}"], ("sha",))
+    if not project or not iid:
+        return ""
+    try:
+        found = json.loads(subprocess.run(command, capture_output=True, text=True, timeout=ASKING, check=True).stdout)
+        for key in keys:
+            found = found[key]
+        return found if isinstance(found, str) else ""
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return ""
+
+
+def refuse(event: dict) -> str:
+    """Why this call is refused; "" to let it run."""
+    tool, args = str(event.get("tool_name") or ""), event.get("tool_input")
+    if tool.rsplit("__", 1)[-1] not in TOOLS or not isinstance(args, dict):
+        return ""
+    return helper(args) if tool in ("Agent", "Task") else review(tool, args)
+
+
+def noted() -> dict[str, dict]:
+    return {h: e for h, e in homewatch.read(READY).items() if isinstance(e, dict) and isinstance(e.get("time"), (int, float))}
+
+
+def passed(sha: str, why: str, host: str = "", project: str = "", iid: str = "") -> None:
+    """Note that a review of this head may be asked for, keeping the newest."""
+    keep({**noted(), sha: {"at": f"{datetime.now():%Y-%m-%d %H:%M}", "time": time.time(), "why": why, "host": host, "project": project, "iid": iid}})
+
+
+def failed(sha: str) -> None:
+    """This head is not ready, whatever an earlier reading said."""
+    keep({h: e for h, e in noted().items() if not (h.startswith(sha) or sha.startswith(h))})
+
+
+def keep(found: dict) -> None:
+    newest = sorted(found.items(), key=lambda x: x[1]["time"])[-KEPT:]
+    READY.parent.mkdir(parents=True, exist_ok=True)
+    tmp = READY.with_name(f"{READY.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(dict(newest), indent=1) + "\n", encoding="utf-8")
+    tmp.replace(READY)
