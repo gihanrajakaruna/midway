@@ -444,9 +444,9 @@ def context(_):
         commits.watch()
     except Exception:
         pass
-    from . import updates  # a newer Midway waiting in its marketplace; never fails or slows the session
+    from . import limits, updates  # a newer Midway waiting in its marketplace; never fails or slows the session
     event = hook_event()
-    print(session_context(o, synced, updates.session_note(), folder=started_again(event) + folder_note(o, event))[0])
+    print(session_context(o, synced, updates.session_note(), folder=started_again(event) + folder_note(o, event) + limits.offer())[0])
 
 
 def hook_event() -> dict:

@@ -103,20 +103,22 @@ def ended() -> datetime | None:
 
 def active() -> list[dict]:
     """The open threads that someone other than the principal can move."""
-    return [t for t in memory.threads() if memory.is_open(t) and not (str(t.get("state", "")).startswith("waiting") or t.get("state") in WAITING)]
+    return [t for t in memory.threads() if memory.is_open(t) and not waits(t)]
+
+
+def waits(thread: dict) -> bool:
+    """Only the principal can move it, as memory.status reads a thread's state."""
+    return str(thread.get("state", "")).startswith("waiting") or thread.get("state") in WAITING
 
 
 def needed() -> bool:
-    """Something is left that a watch must look for: work under way, a time home set (which only a watch can tell), a
-    session that cleared and waits to be started again, whatever its thread says, or a home large enough to be told to clear
-    when it is quiet."""
-    if active():
+    """Something is left that a watch must look for: an open thread, one that waits on the principal too (they may answer it in
+    its own session, and calls are refused and routines late whatever waits), a time home set, or a home large enough to be told
+    to clear when it is quiet."""
+    if any(memory.is_open(t) for t in memory.threads()):
         return True
     limit = limits()
-    if not limit["watch"]:
-        return False
-    live = sessions()
-    return bool(times() or restarts(live) or (limit["fresh"] and limit["rest"] and context(home(live).get("transcript") or "") > limit["fresh"]))
+    return bool(limit["watch"] and (times() or (limit["fresh"] and limit["rest"] and context(home(sessions()).get("transcript") or "") > limit["fresh"])))
 
 
 def restarts(live: dict) -> dict[str, tuple[dict, str]]:
@@ -145,7 +147,7 @@ def sessions() -> dict[str, dict]:
         since = float(seen.get("statusUpdatedAt") or seen.get("updatedAt") or 0) / 1000
         wrote, path = max(((p.stat().st_mtime, str(p)) for p in (config / "projects").glob(f"*/{seen['sessionId']}.jsonl")), default=(since, ""))
         found = {"id": seen["sessionId"], "status": str(seen.get("status") or ""), "since": since, "wrote": max(since, wrote), "transcript": path, "pid": int(seen["pid"]),
-                 "for": str(seen.get("waitingFor") or ""), "name": seen.get("name")}
+                 "for": str(seen.get("waitingFor") or ""), "name": seen.get("name"), "host": str(seen.get("hostSessionId") or "")}
         for key in (seen["sessionId"], seen.get("hostSessionId")):
             if key and (key not in out or out[key]["since"] < since):
                 out[key] = found
@@ -177,16 +179,21 @@ def clock(at: float) -> str:
     return f"{datetime.fromtimestamp(at):%H:%M}"
 
 
-def state(one: str, live: dict, here: dict, limit: dict, now: float, own: bool) -> tuple[str, str] | None:
-    """What is wrong with a thread's session: its own, or another its note names, which may well have finished."""
+def state(one: str, live: dict, here: dict, limit: dict, now: float, thread: dict | None) -> tuple[str, str] | None:
+    """What is wrong with a thread's session: its own (the thread is given), or another its note names, which may well have
+    finished. One that waits on the principal may rest or be gone, but home hears once that it ended a turn: they answered it
+    there, and the app sends home no note of a turn they drive. One archived while its thread stays open (a release that is
+    watched) may be gone. The principal sees the end of a turn in a conversation they started themselves."""
+    own = bool(thread) and not waits(thread)
+    noted = bool(thread) and not memory.started_by_principal(thread)
     s = live.get(one)
     if not s:  # with no note of any session, this Claude Code keeps none
-        return ("gone", "its session is not running, and its thread is open.") if own and live else None
+        return ("gone", "its session is not running, and its thread is open.") if own and live and thread.get("archive") != "done" else None
     rested, since = (now - s["since"]) / 60, f"{s['since']:.0f}"
     if s["status"] in RESTING:
         if rested >= MISSED and broke(s):
             return f"broke {since}", f"its last turn stopped on an error at {clock(s['since'])}."
-        if own and s["status"] == "idle" and rested >= MISSED and here.get("wrote", now) < s["since"]:
+        if noted and s["status"] == "idle" and rested >= MISSED and here.get("wrote", now) < s["since"]:
             return f"missed {since}", f"it ended its turn at {clock(s['since'])} and home has done nothing since."
         if own and limit["quiet"] and rested >= limit["quiet"]:
             return f"quiet {since}", f"idle since {clock(s['since'])}, and its thread is open."
@@ -201,7 +208,7 @@ def look(now: float) -> dict[str, tuple[str, str]]:
     """What needs home now: for each thing, which occurrence of it this is (so it is said once) and the line that says it."""
     out: dict[str, tuple[str, str]] = {}
     limit, live = limits(), sessions()
-    here, open_ = home(live), active()
+    here, open_ = home(live), [t for t in memory.threads() if memory.is_open(t)]
     named = {str(t.get("session") or "") for t in open_}  # each is looked at in full for its own thread, whoever else names it
     if here.get("status") in RESTING and (now - here["since"]) / 60 >= MISSED and broke(here):
         out["home"] = (f"broke {here['since']:.0f}", f"Your own last turn stopped on an error at {clock(here['since'])}: carry on from where it was.")
@@ -210,11 +217,13 @@ def look(now: float) -> dict[str, tuple[str, str]]:
         name = f"{t['id']} {str(t.get('title', ''))[:70]}"
         others = {i for i in LOCAL.findall(str(t.get("note") or "")) if i in live} - named
         named |= others
-        own = [session] if session.startswith("local_") else []  # a terminal's session is the principal's
+        if session.startswith("cli:"):  # a command the principal typed: the app's session is followed, a terminal's is theirs
+            session = (live.get(session[4:]) or {}).get("host") or ""
+        own = [session] if session.startswith("local_") else []
         for one in own + sorted(others):
             if live.get(one, {}) is here:
                 continue
-            found = state(one, live, here, limit, now, own=one == session)
+            found = state(one, live, here, limit, now, t if one == session else None)
             if found:
                 out[one] = (found[0], f"{name} ({one}): {found[1]}")
     for one, (t, again) in restarts(live).items():  # in place of anything else said of it

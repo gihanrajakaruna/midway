@@ -35,6 +35,23 @@ def load(path: Path) -> dict:
     return found
 
 
+def offer() -> str:
+    """Session start's line where the one-hour cache is not set: to home, or to every session of an install with no home."""
+    try:
+        from .homewatch import MARK, read
+        home, ids = read(MARK), (os.environ.get("CLAUDE_CODE_SESSION_ID"), os.environ.get("CLAUDE_CODE_HOST_SESSION_ID"))
+        if not wanted() or home and not {home.get("session"), home.get("host")} & {i for i in ids if i}:
+            return ""
+        file = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "settings.json"
+        if KEY in (json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}):
+            return ""
+    except Exception:  # noqa: BLE001 - settings that cannot be read are nobody's to change; session start goes on
+        return ""
+    return (f"**The one-hour prompt cache is not set**, so a session that rests over five minutes may be billed for writing its whole context again. "
+            f"Offer the principal `midway limits --apply`, which writes `{KEY}` in Claude Code's settings. If they say no, set "
+            "`\"limits\": {\"cache\": \"\"}` in Midway's settings.json, and it is not offered again.\n\n")
+
+
 def write(file: Path, key: str, value) -> None:
     file = file.resolve()  # a settings file linked from elsewhere is changed where it lives, and stays a link
     found = load(file)

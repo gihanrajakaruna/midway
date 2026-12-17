@@ -230,7 +230,7 @@ def stalled(now: datetime | None = None) -> str:
     if kind == "ARMED" and at and now - at > limit["pickup"]:
         return f"WAKE a restart was armed at {at:%H:%M} and not picked up"
     from . import homewatch
-    if not homewatch.needed():
+    if not (homewatch.needed() if homewatch.ended() else homewatch.active()):  # with no watch yet, the log of check-ins is judged as before
         return "OK nothing open that needs check-ins"
     if homewatch.alive(now.timestamp()):
         here = homewatch.home(homewatch.sessions())  # a live watch shows the watch is well, and cannot wake a home that hangs

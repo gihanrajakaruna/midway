@@ -159,10 +159,15 @@ def stop(event: dict) -> bool:
         return held(name, RECORDS / f"{name}.d" / "state.json")
 
 
+def red(state: dict) -> bool:
+    runs = (state.get("contract") or {}).get("runs") or []
+    return bool(runs) and (runs[-1].get("exit") != 0 or bool(runs[-1].get("failing")))
+
+
 def held(name: str, file: Path) -> bool:
     state = read(file, {})
     runs = (state.get("contract") or {}).get("runs") or []
-    if not runs or (runs[-1].get("exit") == 0 and not runs[-1].get("failing")) or released(name, len(runs)):
+    if not red(state) or released(name, len(runs)):
         return False
     blocks = state.get("blocks") or {}
     count = blocks.get("count", 0) if blocks.get("run") == len(runs) else 0
@@ -227,13 +232,17 @@ def spend(event: dict) -> str:
 
 
 def cleared(event: dict) -> str:
-    """Why a session that has just ended a stage of its work is held once, to clear (lib/midway/stage.py)."""
+    """Why a session that has just ended a stage of its work is held once, to clear, and the note of the clear it then makes
+    (lib/midway/stage.py)."""
     try:
         if not any((CACHE / "stages").glob("*.json")):
             return ""
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
         from midway import stage
-        return stage.hold(event, record_for(str(event.get("session_id") or "")))
+        if event.get("hook_event_name") != "Stop":
+            return stage.clearing(event) or ""
+        name = record_for(str(event.get("session_id") or ""))
+        return stage.hold(event, "" if name and red(read(RECORDS / f"{name}.d" / "state.json", {})) else name)
     except Exception:  # noqa: BLE001 - a fault in it ends the turn as usual
         return ""
 
@@ -248,6 +257,8 @@ def main() -> None:
             if held_home:
                 print(json.dumps({"decision": "block", "reason": held_home}))
         return
+    if kind == "UserPromptSubmit" or (str(event.get("tool_name") or "").endswith("clear_session") and (event.get("tool_input") or {}).get("session_id") == "self"):
+        cleared(event)  # the clear a session was asked for, or what came before it
     said_home = home(event, kind) if kind in ("UserPromptSubmit", "PreToolUse") else ""
     if kind == "PreToolUse" and not said_home:
         said_home = spend(event)

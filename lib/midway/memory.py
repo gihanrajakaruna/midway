@@ -6,6 +6,7 @@ kept apart. The log is one Markdown file a day, so the principal can read what h
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import datetime, timedelta
 
@@ -91,6 +92,8 @@ def update(thread_id: str, dropped: str | None = None, **fields: str | None) -> 
                     records.unbind(record)
             if started_by_principal(thread):
                 thread["principal"] = True  # kept when a new note replaces the one the prompt hook wrote
+            if changes.get("session") and thread.get("archive") == "done":
+                del thread["archive"]  # another session, or the same one brought back: the mark was of the one that was archived
             thread.update(changes, updated=now().isoformat(timespec="minutes"))
             if changes.get("state") == CLOSED:
                 if str(thread.get("session", "")).startswith("local_") and thread.get("archive") != "done" and not started_by_principal(thread):
@@ -241,7 +244,8 @@ def prompt_hook(event_json: str) -> None:
         if not match or match.group(1).lower() == "midway":
             return
         title = f"/{match.group(1)}:{match.group(2)} {' '.join(match.group(3).split())}".strip()[:100]
-        open_thread(title, session=f"cli:{event.get('session_id', 'unknown')}", principal=True,
+        session = os.environ.get("CLAUDE_CODE_HOST_SESSION_ID") or f"cli:{event.get('session_id', 'unknown')}"  # the app's own id for it
+        open_thread(title, session=session, principal=True,
                     note=f"{TYPED} in {event.get('cwd', 'an unknown folder')}; that session runs it.")
     except Exception:  # noqa: BLE001 - a broken note must never stop the principal's prompt
         return
