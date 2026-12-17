@@ -3157,10 +3157,13 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
                      f"Review https://gitlab.example.com/example/app/-/merge_requests/7 at {head[:10]}",
                      f"Review https://github.com/example/app/pull/7 at {head[:10]}",
                      f"Review MR 7 at {head[:10]}", f"Please review PR #7 at {head[:10]}",
-                     f"Review !7 at {head[:10]}. Do not review the generated files."):
-            self.assertIn("midway ready", ask(text), text)
+                     f"Review !7 at {head[:10]}. Do not review the generated files.", f"Stacked on !6. Review !7 at {head[:10]}"):
+            self.assertIn("midway ready <project> 7", ask(text), text)
+        self.assertEqual(self.call("mcp__other__send_message", session="cc-work", session_id="local_rev", message=f"Review !7 at {head[:10]}")[:6], "Midway",
+                         "the app's message tool under another name")
         self.assertIn("--sha <head>", ask(f"Re-review !7: main at c3d4e5f6a7 is merged in, new head {head[:10]}"), "it cannot tell which is the head")
-        for text in (f"Do not review !7 yet: {head[:10]} is still building", f"Don't start until !7 at {head[:10]} is green"):
+        for text in (f"Do not review !7 yet: {head[:10]} is still building", f"Don't start until !7 at {head[:10]} is green",
+                     f"Don't review the change yet: !7 at {head[:10]} is building", f"Do not start any review until CI passes on !7 at {head[:10]}"):
             self.assertEqual(ask(text), "", text)
         self.assertIn("not found", self.midway("ready", "example/app", "77", "--sha", head, ok=False))
         self.assertNotIn(head, ready.read_text(), "a merge request that is not there notes nothing")
@@ -3215,6 +3218,8 @@ sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}
             self.assertIn("Robot", said)
             self.assertIn("behind its target", said)
         self.assertIn("as far as it could be read", said)
+        gh.write_text(f"#!{sys.executable}\nimport sys\nsys.exit('GraphQL: Could not resolve to a PullRequest with the number of 77.')\n")
+        self.assertIn("not found", self.midway("ready", "example/app", "77", "--sha", "a1aaaaaaaa", ok=False))
 
     def test_with_no_code_host_known_a_head_can_still_be_noted(self):
         self.assertIn("could not be read", self.midway("ready", "example/app", "7", "--sha", "a1" + "a" * 38, "--except", "no host is set up"))

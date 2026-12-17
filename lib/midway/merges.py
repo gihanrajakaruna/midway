@@ -149,7 +149,7 @@ def ready(project: str, iid: str, sha: str, why: str | None):
         head, problems, more = (ready_gitlab if host == "gitlab" else ready_github)(project, iid, sha, wanted)
         unread += more
     except (SystemExit, Exception) as e:  # noqa: BLE001 - the code host did not answer
-        if re.search(r"\b404\b|not found", str(e), re.I):  # it answered: there is no such merge request
+        if re.search(r"\b404\b|not found|could not resolve to a pullrequest", str(e), re.I):  # it answered: there is no such merge request
             sys.exit(f"{project} {iid} was not found on the code host: check the project and the number. Nothing was noted.")
         head, problems = sha, []
         unread.append(f"the merge request ({str(e)[:160]})")
