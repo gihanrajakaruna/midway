@@ -445,17 +445,35 @@ def context(_):
     except Exception:
         pass
     from . import limits, updates  # a newer Midway waiting in its marketplace; never fails or slows the session
-    print(session_context(o, synced, updates.session_note(), folder=folder_note(o) + limits.offer())[0])
+    event = hook_event()
+    print(session_context(o, synced, updates.session_note(), folder=started_again(event) + folder_note(o, event) + limits.offer())[0])
 
 
-def folder_note(o) -> str:
-    """Session start's word on the session's folder (folderguard), from the hook's event on stdin; "" run by hand."""
+def hook_event() -> dict:
+    """The hook's event on stdin; {} run by hand."""
     try:
         event = json.loads(sys.stdin.read() or "{}") if not sys.stdin.isatty() else {}
+        return event if isinstance(event, dict) else {}
+    except Exception:  # never fail the session for it
+        return {}
+
+
+def folder_note(o, event: dict) -> str:
+    """Session start's word on the session's folder (folderguard)."""
+    try:
         who = o.run("principal")
         from . import folderguard
-        return folderguard.session_note(event if isinstance(event, dict) else {},
+        return folderguard.session_note(event,
                                         (who[0].get("orchestratorName") if who else None) or "the orchestrator")
+    except Exception:  # never fail the session for it
+        return ""
+
+
+def started_again(event: dict) -> str:
+    """Session start's word to a session that cleared where a stage of its work ended (stage.py); "" for any other."""
+    try:
+        from . import stage
+        return stage.again(event)
     except Exception:  # never fail the session for it
         return ""
 
@@ -934,8 +952,9 @@ def main():
                                              "(the hooks; read the event on stdin)")
     cp.add_argument("when", choices=("before", "after"))
     cp.set_defaults(fn=lambda a: __import__("midway.restart", fromlist=["compact_hook"]).compact_hook(a.when))
-    rst = sub.add_parser("restart", help="clear the home session to load a new version and make sure it comes back: the state "
+    rst = sub.add_parser("restart", help="clear the home session and make sure it comes back: the hand-over, the state "
                                          "file the restart task reads, and that task's prompt").add_subparsers(dest="restart", required=True)
+    ho = rst.add_parser("handover", help="write the hand-over: what only home knows on stdin, the rest from its transcript, threads and log")
     ar = rst.add_parser("arm", help="write ARMED to the state file and print the time to fire the restart task at")
     ar.add_argument("--ahead", type=int, default=20, help="seconds ahead (default 20)")
     rr = rst.add_parser("running", help="write RUNNING to the state file: home's first step after a clear; names the hand-over")
@@ -943,7 +962,7 @@ def main():
     ck.add_argument("--wait", type=int, default=0, help="seconds to wait for RESTARTED (default 0)")
     tk = rst.add_parser("task", help="the restart task's prompt, filled in for this install")
     tk.add_argument("--home", required=True, help="home's session id (local_...)")
-    for parser in (ar, rr, ck, tk):
+    for parser in (ho, ar, rr, ck, tk):
         parser.set_defaults(fn=lambda a: __import__("midway.restart", fromlist=["main"]).main(a))
     wd = sub.add_parser("watchdog", help="whether the home session has stalled, and the hourly watchdog task's prompt"
                         ).add_subparsers(dest="watchdog", required=True)

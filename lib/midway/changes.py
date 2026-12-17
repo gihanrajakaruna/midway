@@ -69,3 +69,6 @@ def main(action: str, change: str, status: str | None, reason: str | None, file:
     if done.returncode:
         sys.exit(f"{ops.tool} could not {action} {change}: {(done.stderr or done.stdout).strip()[:300]}")
     print(done.stdout.strip() or f"{change} closed as {status} in {ops.tool}.")
+    if action == "close":
+        from . import stage
+        stage.ended(f"Closing {change}")

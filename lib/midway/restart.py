@@ -1,8 +1,8 @@
-"""What a compaction keeps, clearing the orchestrator's home session to load a new version and making sure it comes back,
-and a watchdog for a home that has stalled.
+"""What a compaction keeps, clearing the orchestrator's home session (when it is quiet or full, or to load a new version) with
+a hand-over written by script, and making sure it comes back, and a watchdog for a home that has stalled.
 
 Claude Code compacts a session's context by itself when it fills: the compaction hooks tell the summary what a hand-over
-would keep, and name the open work after it. Home is cleared before that, at its own limit (homewatch.py), and to load a new
+would keep, and name the open work after it. Home is cleared before that, when it is quiet or at its limit (homewatch.py), and to load a new
 version of the plugin. A wake-up set inside a session dies with it, so a home that clears is brought back by a one-time scheduled
 task of the desktop app, and one that stops checking in (Claude Code restarted, say) by an hourly one. Neither judges
 by how home looks: both read the state file in the Midway home (`restart/state`), which says `ARMED <time>` once home
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import sys
 import time
 from datetime import datetime, timedelta
@@ -76,6 +77,116 @@ def arm(ahead: int = 20) -> str:
     STATE.write_text(f"ARMED {stamp(now)}\n")
     ARMED_AT.write_text(stamp(now) + "\n")
     return stamp((now + timedelta(seconds=ahead)).astimezone())
+
+
+WORDS = 12_000  # characters of the principal's own messages the hand-over holds, the newest kept
+SHORT = 600  # characters of a message of theirs that is kept whatever the budget: an instruction is short, a pasted page is not
+IGNORED = "restart/handover.md*"  # the hand-over quotes the principal word for word, so the Midway home's git keeps none of it
+LAST = 2_500  # characters of each of home's last replies, which hold the questions it asked
+
+
+def said(transcript: str) -> tuple[list[tuple[str, str]], list[str]]:
+    """From a session's transcript: what the principal wrote in it, each with its time, and the session's last replies.
+    Claude Code marks whose each message is; where it marks none, the home check's reading of how a message starts decides."""
+    from . import homecheck
+    marks, found, replies, asked = False, [], [], set()  # found: (time, text, whether Claude Code marked it, or it answers a card)
+    theirs = False  # whether the turn under way is one the principal began, whose replies are to them
+    try:
+        with open(transcript, encoding="utf-8", errors="replace") as fh:
+            lines = list(fh)
+    except (OSError, TypeError):
+        return [], []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+            message, queued = entry.get("message") or {}, entry.get("attachment") or {}
+            content = queued.get("prompt") if queued.get("type") == "queued_command" else message.get("content")
+        except (ValueError, AttributeError):
+            continue
+        if entry.get("isSidechain") or not content:
+            continue
+        blocks = [{"type": "text", "text": content}] if isinstance(content, str) else [b for b in content if isinstance(b, dict)]
+        text = "\n".join(str(b.get("text") or "") for b in blocks if b.get("type") == "text").strip()
+        if entry.get("type") == "assistant":
+            asked |= {b.get("id") for b in blocks if b.get("type") == "tool_use" and b.get("name") == "AskUserQuestion"}
+            if text:
+                replies.append((text, theirs))
+            continue
+        if entry.get("type") not in ("user", "attachment"):
+            continue
+        answers = [  # a card that was refused has an error, whose words are no one's
+            b.get("content") for b in blocks if b.get("type") == "tool_result" and b.get("tool_use_id") in asked and not b.get("is_error")]
+        if answers:  # the principal's answer to a question card
+            text = "\n".join(a if isinstance(a, str) else " ".join(str(x.get("text") or "") for x in a or [] if isinstance(x, dict)) for a in answers)
+        origin = entry.get("origin") or queued.get("origin")
+        kind = origin.get("kind") if isinstance(origin, dict) else origin
+        marks = marks or bool(kind)  # this Claude Code marks them, so one with no mark is its own
+        text = homecheck.REMINDERS.sub("", text).strip()
+        try:
+            at = datetime.fromisoformat(str(entry.get("timestamp")).replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d %H:%M")
+        except ValueError:
+            at = "?"
+        if entry.get("isCompactSummary") or text.startswith(("[Request interrupted", "<local-command-", "<command-name>")):
+            continue  # Claude Code's own words: a compaction's summary, an interruption, a typed command's echo
+        if text and (kind == "human" or answers):
+            found.append((at, text, "card" if answers else "marked"))
+            theirs = True
+        elif text and not kind and not entry.get("isMeta") and homecheck.principals(text):
+            found.append((at, text, "guessed"))
+            theirs = True
+        elif text and not entry.get("isMeta") and not any(b.get("type") == "tool_result" for b in blocks):  # a skill's text is meta
+            theirs = False  # a session's note, a wake-up: what home says next is not to the principal
+    kept = [(at, text) for at, text, how in found if how != "guessed" or not marks]
+    return kept, ([r for r, to in replies if to] or [r for r, _ in replies])[-2:]
+
+
+def handover(own: str) -> str:
+    """Write the hand-over: what Midway can read by itself, and what only home knows (`own`)."""
+    from . import homewatch
+    if not own.strip():
+        sys.exit("Give what only you know on stdin, in a few lines: the principal's earlier instructions and approvals that are still open, in their "
+                 "exact words; each head, gate and check in play; who waits on you and for what; what is only claimed; the next step. "
+                 "The principal's messages since the last clear, your last replies, the threads and the log are added for you.")
+    live = homewatch.sessions()
+    here = homewatch.home(live)
+    theirs, replies = said(here.get("transcript") or "")
+    kept, size = [], 0
+    for at, text in reversed(theirs):  # the newest first; a short one is kept however long the others were
+        if kept and size + len(text) > (WORDS if len(text) > SHORT else 3 * WORDS):
+            continue
+        kept.append(f"- {at}: \"{text}\"")
+        size += len(text)
+    left = len(theirs) - len(kept)
+    threads = [f"- {t['id']} [{t.get('state', 'open')}] {t.get('title', '')} · {t.get('session') or 'no session'}"
+               + (f" ({live[t['session']]['status']})" if t.get("session") in live else "") + (f"\n  {t['note']}" if t.get("note") else "")
+               for t in memory.threads() if memory.is_open(t)]
+    parts = [f"# Hand-over, written {datetime.now():%Y-%m-%d %H:%M}", "## What only you knew\n" + own.strip(),
+             "## The principal's messages since the last clear, in their exact words\n" + ("\n".join(reversed(kept)) or (
+                 "None." if here.get("transcript") else "Home's transcript could not be read: what they asked is only in the part above."))
+             + (f"\n{left} earlier one{'' if left == 1 else 's'} left out: {here['transcript']}" if left else ""),
+             "## Your last replies, with what they asked the principal\n" + ("\n---\n".join(r[-LAST:] for r in replies) or "None."),
+             "## Open threads\n" + ("\n".join(threads) or "None."),
+             "## Your log, the last day\n" + ("\n".join(f"- {line}" for line in memory.recent(24)[-40:]) or "Nothing.")]
+    from .org import SECRET  # it finds where a secret starts: what follows it, to the next space or the key's end, goes too
+    whole = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY[A-Z ]*-----.*?(?:-----END [A-Z ]*PRIVATE KEY[A-Z ]*-----|\Z)|(?:" + SECRET.pattern + r")[^\s\"'`<>]*", re.S)
+    parts = [whole.sub("[a secret, left out]", p) for p in parts]
+    ignore = HOME / ".gitignore"
+    try:
+        if (HOME / ".git").exists():
+            if IGNORED not in (ignore.read_text(encoding="utf-8") if ignore.exists() else "").split():
+                with ignore.open("a", encoding="utf-8") as fh:
+                    fh.write(f"{IGNORED}\n")
+            # a home that kept an earlier hand-over keeps it no longer, from its next commit on
+            subprocess.run(["git", "rm", "--cached", "-q", "--ignore-unmatch", "--", "restart/handover.md", "restart/handover.md.prev"],
+                           cwd=HOME, capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        pass  # a home with no .gitignore yet gets one with the line when the ontology first saves
+    FOLDER.mkdir(parents=True, exist_ok=True)
+    if HANDOVER.exists():
+        HANDOVER.replace(HANDOVER.with_name("handover.md.prev"))
+    HANDOVER.write_text("\n\n".join(parts) + "\n", encoding="utf-8")
+    return (f"Hand-over written: {HANDOVER} ({len(kept)} message{'' if len(kept) == 1 else 's'} of the principal's{f', {left} older left out' if left else ''}, "
+            f"{len(threads)} open threads). Do not read it back. Next: `midway restart arm`.")
 
 
 def running() -> str:
@@ -221,7 +332,9 @@ def task(kind: str, home: str = "", o=None, task_id: str = "") -> str:
 
 
 def main(args):
-    if args.restart == "arm":
+    if args.restart == "handover":
+        print(handover("" if sys.stdin.isatty() else sys.stdin.read()))
+    elif args.restart == "arm":
         print(arm(args.ahead))
     elif args.restart == "running":
         print(running())

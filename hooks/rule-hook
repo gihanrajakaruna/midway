@@ -20,6 +20,8 @@ run record keeps its gates in records/<name>.d/state.json (lib/midway/records.py
 - In the home session, the home check (lib/midway/homecheck.py) adds its reminder to the principal's messages, refuses
   work, slow commands, polling and needless questions, and holds the end of a turn that leaves open work unwatched or home's
   context past its limit (lib/midway/homewatch.py).
+- Stop, after a merge or a closed change record: a session past its size is told once to clear and start again from its run
+  record (lib/midway/stage.py).
 - PreToolUse on a helper, a message or a new session: what the call may spend (lib/midway/callguard.py).
 
 It fails open: an event or file it cannot read changes nothing for the session.
@@ -157,10 +159,15 @@ def stop(event: dict) -> bool:
         return held(name, RECORDS / f"{name}.d" / "state.json")
 
 
+def red(state: dict) -> bool:
+    runs = (state.get("contract") or {}).get("runs") or []
+    return bool(runs) and (runs[-1].get("exit") != 0 or bool(runs[-1].get("failing")))
+
+
 def held(name: str, file: Path) -> bool:
     state = read(file, {})
     runs = (state.get("contract") or {}).get("runs") or []
-    if not runs or (runs[-1].get("exit") == 0 and not runs[-1].get("failing")) or released(name, len(runs)):
+    if not red(state) or released(name, len(runs)):
         return False
     blocks = state.get("blocks") or {}
     count = blocks.get("count", 0) if blocks.get("run") == len(runs) else 0
@@ -224,15 +231,34 @@ def spend(event: dict) -> str:
         return ""
 
 
+def cleared(event: dict) -> str:
+    """Why a session that has just ended a stage of its work is held once, to clear, and the note of the clear it then makes
+    (lib/midway/stage.py)."""
+    try:
+        if not any((CACHE / "stages").glob("*.json")):
+            return ""
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+        from midway import stage
+        if event.get("hook_event_name") != "Stop":
+            return stage.clearing(event) or ""
+        name = record_for(str(event.get("session_id") or ""))
+        return stage.hold(event, "" if name and red(read(RECORDS / f"{name}.d" / "state.json", {})) else name)
+    except Exception:  # noqa: BLE001 - a fault in it ends the turn as usual
+        return ""
+
+
 def main() -> None:
     event = json.loads(sys.stdin.read() or "{}")
     kind = str(event.get("hook_event_name") or "")
     if kind == "Stop":
         if not stop(event):  # a turn the run record holds goes on, so home's is not over
             held_home = home(event, kind)
+            held_home = held_home or cleared(event)
             if held_home:
                 print(json.dumps({"decision": "block", "reason": held_home}))
         return
+    if kind == "UserPromptSubmit" or (str(event.get("tool_name") or "").endswith("clear_session") and (event.get("tool_input") or {}).get("session_id") == "self"):
+        cleared(event)  # the clear a session was asked for, or what came before it
     said_home = home(event, kind) if kind in ("UserPromptSubmit", "PreToolUse") else ""
     if kind == "PreToolUse" and not said_home:
         said_home = spend(event)
