@@ -11,6 +11,7 @@ deadline.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from datetime import datetime
@@ -68,14 +69,16 @@ def listed() -> str:
             + ". Archive each now, after `midway memory sweep --live` with the app's own list has settled those already gone.")
 
 
-def untold_blocks() -> int:
-    """How many refusals no check-in has printed."""
+def untold_blocks() -> tuple[int, str]:
+    """How many refusals no check-in has printed, and which is the newest (a digest: a count alone can stand still while one is
+    told and another comes)."""
     try:
-        count = sum(1 for line in BLOCKS.read_text(encoding="utf-8").splitlines() if line.strip())
+        lines = [line for line in BLOCKS.read_text(encoding="utf-8").splitlines() if line.strip()]
     except (OSError, ValueError):
-        return 0
+        return 0, ""
     told = int(_read(BLOCKS_TOLD).get("count") or 0)
-    return count - told if told <= count else count
+    count = len(lines) - told if told <= len(lines) else len(lines)
+    return count, hashlib.sha256(f"{len(lines)} {lines[-1]}".encode()).hexdigest()[:12] if lines else ""
 
 
 def new_blocks() -> list[dict]:

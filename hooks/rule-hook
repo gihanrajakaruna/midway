@@ -204,7 +204,8 @@ def home(event: dict, kind: str) -> str:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
         from midway import homecheck
         if homecheck.watches(event):
-            return {"UserPromptSubmit": homecheck.prompt, "PreToolUse": homecheck.refuse, "Stop": homecheck.end}[kind](event) or ""
+            return {"UserPromptSubmit": homecheck.prompt, "PreToolUse": homecheck.refuse, "Stop": homecheck.end,
+                    "PermissionDenied": homecheck.denied}[kind](event) or ""
     except Exception:  # noqa: BLE001 - a fault in the home check leaves the rules below as they are
         pass
     return ""
@@ -240,6 +241,7 @@ def main() -> None:
             context(kind, "\n\n".join(t for t in (said_home, rules) if t))
     elif kind == "PermissionDenied":
         refused(event)
+        home(event, kind)
     elif kind == "PostToolUseFailure":
         rules = fresh(session, triggered(compiled, "failure", str(event.get("tool_name") or "")), minutes)
         if rules:

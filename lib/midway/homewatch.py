@@ -3,11 +3,13 @@
 Every time home wakes, its whole context is read again, and after the prompt cache has lapsed it is written again too, so a
 check that finds nothing costs as much as one that finds something. So no model looks: `midway home wait`, which home
 runs in the background, reads what Claude Code and Midway already note on this computer once a minute, and ends, which wakes
-home, only when something needs it. It says each thing once. What it reads:
+home, only when something needs it. It says each thing once, and again after an hour, then two, then four while it still holds,
+or at once to a home that was cleared since. It ends with the Claude Code it was started in. What it reads:
 
 - Claude Code's note of each running session (sessions/<pid>.json in its configuration folder: the session, busy or idle,
-  and since when) and when the session last wrote to its transcript (its time only, never its content);
-- the open threads, the finished sessions still listed, the refusals the rule hook kept, and the routines past their deadline;
+  and since when), when the session last wrote to its transcript, and whether an idle one's last turn stopped on an error
+  (Claude Code marks it; nothing else of the content is looked at);
+- the open threads, with the other sessions their notes name (a verifier, a reviewer: whether each hangs or sits at a prompt), the finished sessions still listed, the refusals the rule hook kept, and the routines past their deadline;
 - the time home gave with --until (a monitoring window's end, say).
 
 While it runs it notes the time in cache/home-watch.json, which the hourly watchdog reads: a watch that has died is how a
@@ -22,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -29,11 +32,15 @@ from pathlib import Path
 from . import memory
 from .home import HOME, settings
 
-WATCH = HOME / "cache" / "home-watch.json"  # {"session", "pid" (0 once it has ended), "at", "told": {what: which}}
+# {"session", "pid" (0 once it has ended), "claude" (the process it was started in), "at", "until", "told": {what: {"which", "at", "by", "times"}}}
+WATCH = HOME / "cache" / "home-watch.json"
 MARK = HOME / "cache" / "home-session.json"
 LIMITS = {"watch": True, "context": 250000, "talking": 10, "stuck": 30, "quiet": 180}
 EVERY = 60  # seconds between looks
 ALIVE = 5 * 60  # seconds without a look after which a watch is taken to have died
+AGAIN = 3600  # seconds until what still holds is said a second time; the wait doubles each time
+WAITING = ("waiting", "parked", "blocked")  # states of a thread only the principal can move
+LOCAL = re.compile(r"\blocal_[0-9A-Za-z-]+")
 MISSED = 10  # minutes an ended turn may wait for home before its note is taken to be lost
 TAIL = 4_000_000  # bytes of a transcript's end read for its last request
 
@@ -45,8 +52,8 @@ def limits() -> dict:
     for key, default in LIMITS.items():
         value = given.get(key, default)
         if isinstance(default, bool):
-            out[key] = value is not False
-        elif isinstance(value, (int, float)):  # false is 0, which is off
+            out[key] = bool(value)
+        elif isinstance(value, (int, float)) and value is not True:  # false is 0, which is off; true is the default
             out[key] = value
     return out
 
@@ -77,9 +84,9 @@ def running(pid) -> bool:
 
 
 def alive(now: float | None = None) -> bool:
-    """A watch for the session that is home now is looking."""
+    """A watch for the session that is home now is looking, and the Claude Code it would wake still runs."""
     seen = read(WATCH)
-    return bool(seen.get("pid")) and seen.get("session") == read(MARK).get("session") \
+    return bool(seen.get("pid")) and seen.get("session") == read(MARK).get("session") and running(seen.get("claude") or seen["pid"]) \
         and (now or time.time()) - float(seen.get("at") or 0) < ALIVE and running(seen["pid"])
 
 
@@ -91,7 +98,12 @@ def ended() -> datetime | None:
 
 def active() -> list[dict]:
     """The open threads that someone other than the principal can move."""
-    return [t for t in memory.threads() if memory.is_open(t) and not str(t.get("state", "")).startswith("waiting")]
+    return [t for t in memory.threads() if memory.is_open(t) and not str(t.get("state", "")).startswith(WAITING)]
+
+
+def needed() -> bool:
+    """Something is left that a watch must look for: work under way, or a time home set."""
+    return bool(times() or active())
 
 
 def sessions() -> dict[str, dict]:
@@ -103,51 +115,78 @@ def sessions() -> dict[str, dict]:
         if not seen.get("sessionId") or not running(seen.get("pid")):
             continue
         since = float(seen.get("statusUpdatedAt") or seen.get("updatedAt") or 0) / 1000
-        wrote = max((p.stat().st_mtime for p in (config / "projects").glob(f"*/{seen['sessionId']}.jsonl")), default=since)
-        found = {"status": str(seen.get("status") or ""), "since": since, "wrote": max(since, wrote), "cwd": seen.get("cwd")}
+        wrote, path = max(((p.stat().st_mtime, str(p)) for p in (config / "projects").glob(f"*/{seen['sessionId']}.jsonl")), default=(since, ""))
+        found = {"status": str(seen.get("status") or ""), "since": since, "wrote": max(since, wrote), "transcript": path, "pid": int(seen["pid"])}
         for key in (seen["sessionId"], seen.get("hostSessionId")):
             if key and (key not in out or out[key]["since"] < since):
                 out[key] = found
     return out
 
 
+def home(live: dict[str, dict]) -> dict:
+    mark = read(MARK)
+    return live.get(mark.get("session") or "") or live.get(mark.get("host") or "") or {}
+
+
+def broke(s: dict) -> bool:
+    """An idle session's last turn stopped on an error (a usage limit, a server fault), which the app passes on to nobody."""
+    return bool(next(answers(s["transcript"], 256_000), {}).get("isApiErrorMessage"))
+
+
 def clock(at: float) -> str:
     return f"{datetime.fromtimestamp(at):%H:%M}"
+
+
+def state(one: str, live: dict, here: dict, limit: dict, now: float, own: bool) -> tuple[str, str] | None:
+    """What is wrong with a thread's session: its own, or another its note names, which may well have finished."""
+    s = live.get(one)
+    if not s:  # with no note of any session, this Claude Code keeps none
+        return ("gone", "its session is not running, and its thread is open.") if own and live else None
+    rested, since = (now - s["since"]) / 60, f"{s['since']:.0f}"
+    if s["status"] == "idle":
+        if rested >= MISSED and broke(s):
+            return f"broke {since}", f"its last turn stopped on an error at {clock(s['since'])}."
+        if own and rested >= MISSED and here.get("wrote", now) < s["since"]:
+            return f"missed {since}", f"it ended its turn at {clock(s['since'])} and home has done nothing since."
+        if own and rested >= limit["quiet"]:
+            return f"quiet {since}", f"idle since {clock(s['since'])}, and its thread is open."
+    elif s["status"] == "busy":
+        if (now - s["wrote"]) / 60 >= limit["stuck"]:
+            return f"stuck {s['wrote']:.0f}", f"busy, but it has written nothing since {clock(s['wrote'])}."
+    elif s["status"] and rested >= 2:
+        return f"asks {since}", f"{s['status']} since {clock(s['since'])}; it may be at a prompt."
+    return None
 
 
 def look(now: float) -> dict[str, tuple[str, str]]:
     """What needs home now: for each thing, which occurrence of it this is (so it is said once) and the line that says it."""
     out: dict[str, tuple[str, str]] = {}
-    limit, live, mark = limits(), sessions(), read(MARK)
-    home = live.get(mark.get("host") or "") or live.get(mark.get("session") or "") or {}
+    limit, live = limits(), sessions()
+    here, named = home(live), set()
+    if here.get("status") == "idle" and (now - here["since"]) / 60 >= MISSED and broke(here):
+        out["home"] = (f"broke {here['since']:.0f}", f"Your own last turn stopped on an error at {clock(here['since'])}: carry on from where it was.")
     for t in active():
         session = str(t.get("session") or "")
+        name = f"{t['id']} {str(t.get('title', ''))[:70]}"
+        others = {i for i in LOCAL.findall(str(t.get("note") or "")) if i != session and i in live}
         if not session.startswith("local_"):  # a terminal's session is the principal's
-            continue
-        name, s = f"{t['id']} {str(t.get('title', ''))[:70]} ({session})", live.get(session)
-        if not s:
-            if live:  # with no note of any session, this Claude Code keeps none
-                out[session] = ("gone", f"{name}: its session is not running, and its thread is open.")
-            continue
-        rested = (now - s["since"]) / 60
-        if s["status"] == "idle":
-            if rested >= MISSED and home.get("wrote", now) < s["since"]:
-                out[session] = (f"missed {s['since']:.0f}", f"{name}: it ended its turn at {clock(s['since'])} and home has done nothing since.")
-            elif rested >= limit["quiet"]:
-                out[session] = (f"quiet {s['since']:.0f}", f"{name}: idle since {clock(s['since'])}, and its thread is open.")
-        elif s["status"] == "busy":
-            if (now - s["wrote"]) / 60 >= limit["stuck"]:
-                out[session] = (f"stuck {s['wrote']:.0f}", f"{name}: busy, but it has written nothing since {clock(s['wrote'])}.")
-        elif s["status"] and rested >= 2:
-            out[session] = (f"asks {s['since']:.0f}", f"{name}: {s['status']} since {clock(s['since'])}; it may be at a prompt.")
+            session = ""
+        for one in [session, *sorted(others)] if session else sorted(others):
+            if one in named or live.get(one) is here:
+                continue
+            named.add(one)
+            found = state(one, live, here, limit, now, own=one == session)
+            if found:
+                out[one] = (found[0], f"{name} ({one}): {found[1]}")
     from . import homesession
-    count = homesession.untold_blocks()
+    count, newest = homesession.untold_blocks()
     if count:
-        out["blocks"] = (str(count), f"{count} call{'' if count == 1 else 's'} refused by Claude Code's auto mode: a `Check-in:` log line prints each.")
+        out["blocks"] = (newest, f"{count} call{'' if count == 1 else 's'} refused by Claude Code's auto mode: a `Check-in:` log line prints each.")
     due = memory.due()
-    if due and (now - home.get("wrote", now)) / 60 >= limit["stuck"]:
+    if due:  # said only when home is doing nothing else, but known to hold meanwhile, so it is not new each time home rests
         ids = " ".join(sorted(str(t["session"]) for t in due))
-        out["listed"] = (ids, f"Finished and still listed: {ids}. Sweep.")
+        rests = (now - here.get("wrote", now)) / 60 >= limit["stuck"]
+        out["listed"] = (ids, f"Finished and still listed: {ids}. Sweep." if rests else "")
     try:
         from . import routines
         for line in routines.late(cached=True):
@@ -166,12 +205,21 @@ def times() -> list[float]:
     return sorted(float(t) for t in kept) if isinstance(kept, list) else []
 
 
-def new(now: float) -> list[str]:
-    """The lines not said before; noted as said. What no longer holds is forgotten, so it is said if it comes back."""
-    found, told = look(now), read(WATCH).get("told")
+def new(now: float, by: str) -> list[str]:
+    """The lines to say now to this home, noted as said: each once, then again while it holds after a wait that doubles, and at
+    once to a home that was cleared since it was told. What no longer holds is forgotten, so it is said if it comes back."""
+    found, told, fresh, kept = look(now), read(WATCH).get("told"), [], {}
     told = told if isinstance(told, dict) else {}
-    fresh = [line for key, (which, line) in found.items() if told.get(key) != which]
-    note(told={key: which for key, (which, _) in found.items()}, until=[t for t in times() if t > now])
+    for key, (which, line) in found.items():
+        before = told.get(key) if isinstance(told.get(key), dict) else {}
+        same = before.get("which") == which and before.get("by") == by
+        times_said = int(before.get("times") or 0) if same else 0
+        if line and (not times_said or now - float(before.get("at") or 0) >= AGAIN * 2 ** (times_said - 1)):
+            fresh.append(line)
+            kept[key] = {"which": which, "at": now, "by": by, "times": times_said + 1}
+        elif before:
+            kept[key] = before
+    note(told=kept, until=[t for t in times() if t > now])
     return fresh
 
 
@@ -190,21 +238,24 @@ def command() -> str:
 
 
 def wait(until: str | None, every: int, once: bool) -> None:
+    from . import homesession
+    home_id, pid = homesession.home_session(), os.getpid()
+    if os.environ.get("CLAUDE_CODE_SESSION_ID", home_id) != home_id:  # nor may it use up what home should be told
+        raise SystemExit("This session is not home, and only home is watched for: `midway home mark` makes it home.")
     if until:
         note(until=sorted({*times(), moment(until)}))
     if once:
-        print("\n".join(new(time.time())))
+        print("\n".join(new(time.time(), home_id)))
         return
-    from . import homesession
-    home, pid = homesession.home_session(), os.getpid()
-    if os.environ.get("CLAUDE_CODE_SESSION_ID", home) != home:
-        raise SystemExit("This session is not home, and only home is watched for: `midway home mark` makes it home.")
     if alive():
         print("The home watch is already running" + (f", and ends at {until} too" if until else "") + ". Nothing to act on.")
         return
-    note(session=home, pid=pid, at=time.time())
-    while homesession.home_session() == home and read(WATCH).get("pid") == pid:
-        lines = new(time.time())
+    claude = home(sessions()).get("pid") or pid
+    note(session=home_id, pid=pid, claude=claude, at=time.time())
+    while homesession.home_session() == home_id and read(WATCH).get("pid") == pid:
+        if not running(claude):  # nobody is left to wake, so nothing is noted as said
+            return
+        lines = new(time.time(), home_id)
         if lines:
             note(pid=0, at=time.time())
             print("\n".join(["Home watch: this needs you.", *(f"- {line}" for line in lines),
@@ -217,25 +268,33 @@ def wait(until: str | None, every: int, once: bool) -> None:
 
 # ----- home's context -----
 
-def context(transcript: str) -> int:
-    """The tokens of the session's last request, from the end of its transcript; 0 when it cannot be read."""
+def answers(transcript: str, tail: int = TAIL):
+    """The session's own answers, the newest first, from the end of its transcript; none when it cannot be read."""
     try:
         with open(transcript, "rb") as fh:
             size = fh.seek(0, os.SEEK_END)
-            fh.seek(max(0, size - TAIL))
+            fh.seek(max(0, size - tail))
             lines = fh.read().splitlines()
     except (OSError, TypeError):
-        return 0
+        return
     for line in reversed(lines):
-        if b'"assistant"' not in line or b'"usage"' not in line:
+        if b'"assistant"' not in line:
             continue
         try:
             entry = json.loads(line)
-            if entry.get("type") != "assistant" or entry.get("isSidechain"):
-                continue
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and entry.get("type") == "assistant" and not entry.get("isSidechain"):
+            yield entry
+
+
+def context(transcript: str) -> int:
+    """The tokens of the session's last request; 0 when they cannot be read."""
+    for entry in answers(transcript):
+        try:
             use = entry["message"]["usage"]
             total = sum(int(use.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
-        except (ValueError, KeyError, TypeError, AttributeError):
+        except (KeyError, TypeError, AttributeError, ValueError):
             continue
         if total:
             return total

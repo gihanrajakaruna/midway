@@ -116,11 +116,13 @@ def stalled(now: datetime | None = None) -> str:
     kind, at = state()
     if kind == "ARMED" and at and now - at > limit["pickup"]:
         return f"WAKE a restart was armed at {at:%H:%M} and not picked up"
-    active = [t for t in memory.threads() if memory.is_open(t) and not str(t.get("state", "")).startswith("waiting")]
-    if not active:
-        return "OK nothing open that needs check-ins"
     from . import homewatch
+    if not homewatch.needed():
+        return "OK nothing open that needs check-ins"
     if homewatch.alive(now.timestamp()):
+        here = homewatch.home(homewatch.sessions())  # a live watch shows the watch is well, and cannot wake a home that hangs
+        if here.get("status") == "busy" and now.timestamp() - here["wrote"] > homewatch.limits()["stuck"] * 60:
+            return f"WAKE home is busy, but it has written nothing since {homewatch.clock(here['wrote'])}"
         return f"OK the home watch last looked at {homewatch.ended():%H:%M}"
     last = None
     for line in memory.recent(48):

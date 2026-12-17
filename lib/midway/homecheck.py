@@ -103,7 +103,7 @@ POLL = ("Midway, home: this would wake home to look, and every wake reads its wh
         "Run `{watch}` with run_in_background true instead: it looks every minute with no model and ends, which wakes you, only "
         "when a session, a refusal or a routine needs you. Give it `--until HH:MM` for a time you must act at.")
 FRONT = "Midway, home: `midway home wait` watches for hours: run it with run_in_background true, so it wakes you when it ends."
-UNWATCHED = ("Midway, home: work is open and nothing is watching it. Run `{watch}` with run_in_background true, then end your turn. "
+UNWATCHED = ("Midway, home: work is open, or a time you set is still to come, and nothing watches for it. Run `{watch}` with run_in_background true, then end your turn. "
              "It wakes you only when something needs you, so start no loop and set no wake-up.")
 FULL = ("Midway, home: your context holds {now:,} tokens and its limit is {limit:,}, since every wake reads all of it. Nothing is "
         "lost by clearing: hand over now, in this turn. 1. Write {handover} (the sessions skill, Home's context, says what it "
@@ -404,19 +404,28 @@ def end(event: dict) -> str:
     turn the principal did not begin."""
     armed = _read_state() == "ARMED"
     with turn(event["session_id"]) as state:
-        why, held = ("", "") if armed else holding(event, state)
         holds = state.get("holds") if isinstance(state.get("holds"), dict) else {}
-        count = int(holds.get(held) or 0) + 1 if held else 0
-        state["holds"] = {held: count} if held else {}
-        if held and count <= HOLDS:
-            return why
+        spent = []  # the reasons this turn has been held for often enough
+        for why, kind in () if armed else holding(event, state):
+            count = int(holds.get(kind) or 0) + 1
+            if count <= HOLDS:
+                state["holds"] = {**holds, kind: count}
+                return why
+            spent.append(kind)
         stops = state["stops"]
-        state.update(principal=False, stops={})
+        state.update(principal=False, stops={}, holds={})  # the next turn is held again
     note(stops)
-    if held and count == HOLDS + 1:
-        memory.log("Home check: home ended its turn " + ("over its limit" if held == "full" else "with work open and no home watch")
+    for kind in spent:
+        memory.log("Home check: home ended its turn " + ("over its limit" if kind == "full" else "with no home watch running")
                    + f", after being held {HOLDS} times.")
     return ""
+
+
+def denied(event: dict) -> None:
+    """Auto mode refused a call of home's. A home watch that was to start has not."""
+    if WATCHING.search(str((event.get("tool_input") or {}).get("command") or "")):
+        with turn(event["session_id"]) as state:
+            state["starting"] = 0
 
 
 def _read_state() -> str:
@@ -427,14 +436,14 @@ def _read_state() -> str:
         return ""
 
 
-def holding(event: dict, state: dict) -> tuple[str, str]:
-    """Why home's turn may not end yet, and the kind of reason it is."""
-    limit, now = homewatch.limits(), time.time()
+def holding(event: dict, state: dict) -> list[tuple[str, str]]:
+    """Why home's turn may not end yet, the first to settle first, each with its kind."""
+    limit, now, out = homewatch.limits(), time.time(), []
     if limit["context"]:
         holds = homewatch.context(str(event.get("transcript_path") or ""))
         talking = now - float(state.get("spoke") or 0) < limit["talking"] * 60
         if holds > limit["context"] * (FAR if talking else 1):
-            return FULL.format(now=holds, limit=int(limit["context"]), handover=HOME / "restart" / "handover.md"), "full"
-    if limit["watch"] and now - float(state.get("starting") or 0) > STARTING and homewatch.active() and not homewatch.alive():
-        return UNWATCHED.format(watch=homewatch.command()), "unwatched"
-    return "", ""
+            out.append((FULL.format(now=holds, limit=int(limit["context"]), handover=HOME / "restart" / "handover.md"), "full"))
+    if limit["watch"] and now - float(state.get("starting") or 0) > STARTING and homewatch.needed() and not homewatch.alive():
+        out.append((UNWATCHED.format(watch=homewatch.command()), "unwatched"))
+    return out
