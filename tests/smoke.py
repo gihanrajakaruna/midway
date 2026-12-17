@@ -20,6 +20,7 @@ from pathlib import Path
 
 MIDWAY = Path(__file__).resolve().parents[1] / "bin" / "midway"
 
+FOLDER = "folder found, not confirmed in the app"  # a desktop task, as `midway routines` lists it
 INSTALL = """
 id:installation-this a mw:Installation ; mw:principal id:person-sam-taylor ; mw:orchestrator id:orchestrator-alex ;
     mw:organisation id:organisation-this .
@@ -3940,7 +3941,7 @@ sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}
         self.task(tasks, "alex-checkin-watchdog", self.midway("watchdog", "task"))
         self.task(tasks, "alex-restart", self.midway("restart", "task", "--home", "local_0123-abcd"))
         states = self.states()
-        self.assertEqual([states["alex-checkin-watchdog"], states["alex-restart"]], ["present", "present"])
+        self.assertEqual([states["alex-checkin-watchdog"], states["alex-restart"]], [FOLDER, FOLDER])
         self.assertIn("SendMessage to local_0123-abcd", self.midway("routines", "show", "alex-restart"),
                       "the restart prompt is filled with the home its task already names")
         self.task(tasks, "alex-checkin-watchdog", "Run an older check and message home.")
@@ -3949,6 +3950,22 @@ sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}
         self.assertEqual([states["alex-checkin-watchdog"], states["alex-restart"]], ["stale", "stale"])
         self.task(tasks, "alex-checkin-watchdog", self.midway("watchdog", "task"), description="Hourly: wakes home.")
         self.assertEqual(self.states()["alex-checkin-watchdog"], "stale", "a Midway routine's description says Midway installed it")
+
+    def test_a_desktop_tasks_folder_is_never_called_the_task(self):
+        """The app can lose a task and leave its folder, which the command line takes for the task: it says only what it saw."""
+        tasks = self.scheduler()
+        self.add(INSTALL, graph="install")
+        self.task(tasks, "alex-checkin-watchdog", self.midway("watchdog", "task"))
+        self.task(tasks, "alex-restart", self.midway("restart", "task", "--home", "local_0123-abcd"))
+        states, listed = self.states(), self.midway("routines")
+        for task in ("alex-checkin-watchdog", "alex-restart"):
+            self.assertEqual(states[task], FOLDER)
+            self.assertIn(f"state: {FOLDER}", self.midway("routines", "show", task))
+        self.assertIn("list_scheduled_tasks", listed, "says where the answer is")
+        skill = (MIDWAY.parents[1] / "skills" / "sessions" / "SKILL.md").read_text()
+        steps = skill.split("## Home's context")[1].split("## The watchdog")[0]
+        self.assertLess(steps.index("list_scheduled_tasks"), steps.index("1. `midway restart handover`"),
+                        "home sees the restart task in the app's list before it hands over")
 
     def test_a_task_made_before_midway_named_it_is_kept_not_doubled(self):
         tasks = self.scheduler()
@@ -3965,7 +3982,7 @@ sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}
         self.assertIn('list_task_runs with taskId "alex-check-in-watchdog"', shown)
         self.assertEqual(shown.split("prompt:\n")[1].strip(), self.midway("watchdog", "task").strip(), "both commands agree")
         self.task(tasks, "alex-check-in-watchdog", shown.split("prompt:\n")[1], description=described)
-        self.assertEqual(self.states()["alex-check-in-watchdog"], "present")
+        self.assertEqual(self.states()["alex-check-in-watchdog"], FOLDER)
         self.assertEqual(states["alex-restart"], "stale", "a restart task naming no home session cannot bring it back")
         self.task(tasks, "alex-watchdog-2", self.midway("watchdog", "task"), description=described)
         self.assertEqual(self.states()["alex-checkin-watchdog"], "missing", "with two candidates, Midway names its own id")
@@ -3980,7 +3997,7 @@ sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}
         for written in (described, "'" + described.replace("'", "''") + "'", '"' + described + '"', block,
                         block.replace(">-", ">2-", 1), block + "\nmetadata:\n  created: 2026-12-07"):
             self.task(tasks, "alex-checkin-watchdog", prompt, description=written)
-            self.assertEqual(self.states()["alex-checkin-watchdog"], "present", written)
+            self.assertEqual(self.states()["alex-checkin-watchdog"], FOLDER, written)
 
     def test_midways_own_routines_are_labelled_and_the_installs_are_not(self):
         self.scheduler()
@@ -4050,7 +4067,7 @@ sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}
         self.task(tasks, "wiki-refresh", "Each Sunday.\n\n1. Run: ~/.midway/bin/midway jobs run wiki\n2. Report.", description="d")
         self.task(tasks, "notes", "Never run `midway jobs run wiki` here: the job does that.", description="d")
         self.task(tasks, "other-job", f"Run {home}/bin/midway jobs run wikis now.", description="d")
-        self.assertEqual(self.states()["job-wiki"], "present (desktop task wiki-refresh)",
+        self.assertEqual(self.states()["job-wiki"], f"{FOLDER} (desktop task wiki-refresh)",
                          "only a task that runs the job through the launcher, by its path")
         self.assertIn("wiki-refresh", self.midway("routines", "show", "job-wiki"))
         self.assertNotIn("job-wiki", self.midway("context"))
@@ -4060,7 +4077,7 @@ sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}
         self.assertEqual(self.states()["job-wiki"], "stale (desktop task wiki-refresh)")
         self.assertIn("runs twice", self.midway("routines", "show", "job-wiki"))
         self.assertIn("wiki: run by the desktop task wiki-refresh, so not scheduled on this machine", self.midway("routines", "install"))
-        self.assertEqual(self.states()["job-wiki"], "present (desktop task wiki-refresh)")
+        self.assertEqual(self.states()["job-wiki"], f"{FOLDER} (desktop task wiki-refresh)")
         self.assertFalse(entry.exists())
         self.assertNotIn(name, loaded.read_text().split())
 
@@ -4088,7 +4105,8 @@ sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}
         self.task(tasks, "alex-restart", self.midway("restart", "task", "--home", "local_0123-abcd"))
         quiet = self.midway("context")
         self.assertNotIn("## Routines", quiet)
-        self.assertEqual(self.midway("routines", "--check").count("present"), 7)
+        self.assertEqual(len([s for s in self.states().values() if s in ("present", FOLDER)]), 7)
+        self.midway("routines", "--check")
 
     def test_an_updated_install_sets_up_its_routines_without_asking(self):
         """An install set up before Midway named its routines, with the refresh jobs off and no recorded answer to where they run:
@@ -4162,7 +4180,7 @@ sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}
         self.assertEqual(states["morning-check-team"], "maintainer's install", "a shared one runs once, centrally")
         self.assertIn("0 8 * * 1-5", self.midway("routines", "show", "morning-check-mine"))
         self.task(tasks, "morning-check-mine", "Read yesterday's errors and report them.")
-        self.assertEqual(self.states()["morning-check-mine"], "present")
+        self.assertEqual(self.states()["morning-check-mine"], FOLDER)
         settings = Path(self.env["MIDWAY_HOME"]) / "settings.json"
         settings.write_text(json.dumps({"org": {"maintainer": True}}))
         self.assertEqual(self.states()["morning-check-team"], "missing")
