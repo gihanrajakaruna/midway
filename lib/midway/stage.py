@@ -14,7 +14,7 @@ import os
 import re
 import time
 
-from . import homewatch
+from . import homewatch, memory
 from .home import HOME, settings
 
 FOLDER = HOME / "cache" / "stages"
@@ -48,7 +48,7 @@ def ended(what: str) -> None:
         for old in FOLDER.glob("*.json"):
             if time.time() - old.stat().st_mtime > KEPT:
                 old.unlink()
-        file(host).write_text(json.dumps({"session": session, "what": what}), encoding="utf-8")
+        file(host).write_text(json.dumps({"session": session, "host": host, "what": what}), encoding="utf-8")
     except OSError:  # the stage has ended whatever can be noted
         pass
 
@@ -61,7 +61,8 @@ def hold(event: dict, record: str) -> str:
         if seen.get("session") != session or seen.get("record"):
             continue
         now = homewatch.context(str(event.get("transcript_path") or ""))
-        if not limit() or not record or now <= limit():
+        followed = any(memory.is_open(t) and t.get("session") == (seen.get("host") or noted.stem) for t in memory.threads())
+        if not limit() or not record or not followed or now <= limit():  # with no thread of its open, nobody would start it again
             noted.unlink()
             return ""
         noted.write_text(json.dumps({**seen, "record": record}), encoding="utf-8")

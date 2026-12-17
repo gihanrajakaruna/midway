@@ -77,6 +77,8 @@ def arm(ahead: int = 20) -> str:
 
 
 WORDS = 12_000  # characters of the principal's own messages the hand-over holds, the newest kept
+SHORT = 600  # characters of a message of theirs that is kept whatever the budget: an instruction is short, a pasted page is not
+IGNORED = "restart/handover.md*"  # the hand-over quotes the principal word for word, so the Midway home's git keeps none of it
 LAST = 2_500  # characters of each of home's last replies, which hold the questions it asked
 
 
@@ -85,6 +87,7 @@ def said(transcript: str) -> tuple[list[tuple[str, str]], list[str]]:
     Claude Code marks whose each message is; where it marks none, the home check's reading of how a message starts decides."""
     from . import homecheck
     found, replies, asked = [], [], set()  # found: (time, text, whether Claude Code marked it, or it answers a card)
+    theirs = False  # whether the turn under way is one the principal began, whose replies are to them
     try:
         with open(transcript, encoding="utf-8", errors="replace") as fh:
             lines = list(fh)
@@ -104,7 +107,7 @@ def said(transcript: str) -> tuple[list[tuple[str, str]], list[str]]:
         if entry.get("type") == "assistant":
             asked |= {b.get("id") for b in blocks if b.get("type") == "tool_use" and b.get("name") == "AskUserQuestion"}
             if text:
-                replies.append(text)
+                replies.append((text, theirs))
             continue
         if entry.get("type") not in ("user", "attachment"):
             continue
@@ -119,12 +122,19 @@ def said(transcript: str) -> tuple[list[tuple[str, str]], list[str]]:
             at = datetime.fromisoformat(str(entry.get("timestamp")).replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d %H:%M")
         except ValueError:
             at = "?"
+        if entry.get("isCompactSummary") or text.startswith(("[Request interrupted", "<local-command-", "<command-name>")):
+            continue  # Claude Code's own words: a compaction's summary, an interruption, a typed command's echo
         if text and (kind == "human" or answers):
             found.append((at, text, "card" if answers else "marked"))
+            theirs = True
         elif text and not kind and not entry.get("isMeta") and homecheck.principals(text):
             found.append((at, text, "guessed"))
+            theirs = True
+        elif text and not any(b.get("type") == "tool_result" for b in blocks):
+            theirs = False  # a session's note, a wake-up: what home says next is not to the principal
     marks = any(how == "marked" for *_, how in found)
-    return [(at, text) for at, text, how in found if how != "guessed" or not marks], replies[-2:]
+    kept = [(at, text) for at, text, how in found if how != "guessed" or not marks]
+    return kept, ([r for r, to in replies if to] or [r for r, _ in replies])[-2:]
 
 
 def handover(own: str) -> str:
@@ -138,9 +148,9 @@ def handover(own: str) -> str:
     here = homewatch.home(live)
     theirs, replies = said(here.get("transcript") or "")
     kept, size = [], 0
-    for at, text in reversed(theirs):
-        if kept and size + len(text) > WORDS:
-            break
+    for at, text in reversed(theirs):  # the newest first; a short one is kept however long the others were
+        if kept and size + len(text) > (WORDS if len(text) > SHORT else 3 * WORDS):
+            continue
         kept.append(f"- {at}: \"{text}\"")
         size += len(text)
     left = len(theirs) - len(kept)
@@ -154,6 +164,15 @@ def handover(own: str) -> str:
              "## Your last replies, with what they asked the principal\n" + ("\n---\n".join(r[-LAST:] for r in replies) or "None."),
              "## Open threads\n" + ("\n".join(threads) or "None."),
              "## Your log, the last day\n" + ("\n".join(f"- {line}" for line in memory.recent(24)[-40:]) or "Nothing.")]
+    from .org import SECRET
+    parts = [SECRET.sub("[a secret, left out]", p) for p in parts]
+    ignore = HOME / ".gitignore"
+    try:
+        if (HOME / ".git").exists() and IGNORED not in ignore.read_text(encoding="utf-8").split():
+            with ignore.open("a", encoding="utf-8") as fh:
+                fh.write(f"{IGNORED}\n")
+    except OSError:
+        pass  # a home with no .gitignore yet gets one with the line when the ontology first saves
     FOLDER.mkdir(parents=True, exist_ok=True)
     if HANDOVER.exists():
         HANDOVER.replace(HANDOVER.with_name("handover.md.prev"))

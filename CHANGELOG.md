@@ -14,6 +14,10 @@ Sessions clear where it saves something, and lose nothing by it.
 
 Measured and left out: refusing a second review of one head. Of 12 such rounds in a week, 8 were the second independent review a change needs, and in the rest the code had changed.
 
+From its review: the hand-over leaves out anything that looks like a secret, and the Midway home's git ignores it; its last replies are home's last replies to the principal, so a question home asked them is kept; a short message of theirs is kept however long what came after it; a compaction's summary and an interruption are no one's words; a home past 160,000 tokens with nothing open is watched too, so it is still told to clear when quiet; `rest` 0 switches the quiet clear off; and a work session is held to clear only where an open thread follows it, so home starts it again.
+
+Pull request: #36.
+
 ## 0.13.0
 
 Two more limits on what a session spends, checked at the call (`lib/midway/callguard.py`, run by the rule hook in every session):
