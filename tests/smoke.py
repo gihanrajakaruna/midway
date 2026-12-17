@@ -3021,6 +3021,10 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertIn("Never release before Friday", text)
         self.assertIn("Use B", text)
         self.assertNotIn("NOTE", text)
+        with transcript.open("a") as fh:
+            fh.write(json.dumps(entry("Is it done?", "peer")) + "\n")
+        self.midway("restart", "handover", stdin="As before.", env=mine)
+        self.assertNotIn("Never release before Friday", file.read_text(), "this one marks whose each message is")
 
     def test_a_session_past_its_size_is_told_once_to_clear_where_a_stage_ends(self):
         self.home()
@@ -3086,6 +3090,13 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertIn("home wait", self.finish(1000), "a watch is needed for it")
         self.assertIn("record show fix-export", self.look(), "its thread still says it waits")
         self.midway("memory", "update", "t-001", "--state", "open")
+        stage = cache / "stages" / "local_work.json"
+        stage.write_text(json.dumps({**json.loads(stage.read_text()), "started": "cc-work"}))
+        self.told(0, by="cc-before")
+        self.assertIn("record show fix-export", self.look(), "session start gave it its record, and nothing has started it")
+        stage.write_text(json.dumps({**json.loads(stage.read_text()), "started": "cc-between"}))
+        self.told(0, by="cc-before")
+        self.assertEqual(self.look(), "", "this clear is a later one, for another reason")
         (cache / "stages" / "local_work.json").write_text(json.dumps({"session": "cc-work", "what": "Merging example/app 7", "record": "fix-export"}))
         self.sessions(home=("idle", 1, 1), work=("idle", 1, 1))
         self.assertEqual(self.look(), "", "it was asked, and did not clear")

@@ -84,7 +84,7 @@ def said(transcript: str) -> tuple[list[tuple[str, str]], list[str]]:
     """From a session's transcript: what the principal wrote in it, each with its time, and the session's last replies.
     Claude Code marks whose each message is; where it marks none, the home check's reading of how a message starts decides."""
     from . import homecheck
-    found, replies, asked = [], [], set()  # found: (time, text, whether Claude Code marked it, or it answers a card)
+    marks, found, replies, asked = False, [], [], set()  # found: (time, text, whether Claude Code marked it, or it answers a card)
     try:
         with open(transcript, encoding="utf-8", errors="replace") as fh:
             lines = list(fh)
@@ -114,6 +114,7 @@ def said(transcript: str) -> tuple[list[tuple[str, str]], list[str]]:
             text = "\n".join(a if isinstance(a, str) else " ".join(str(x.get("text") or "") for x in a or [] if isinstance(x, dict)) for a in answers)
         origin = entry.get("origin") or queued.get("origin")
         kind = origin.get("kind") if isinstance(origin, dict) else origin
+        marks = marks or bool(kind)  # this Claude Code marks them, so one with no mark is its own
         text = homecheck.REMINDERS.sub("", text).strip()
         try:
             at = datetime.fromisoformat(str(entry.get("timestamp")).replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d %H:%M")
@@ -123,7 +124,6 @@ def said(transcript: str) -> tuple[list[tuple[str, str]], list[str]]:
             found.append((at, text, "card" if answers else "marked"))
         elif text and not kind and not entry.get("isMeta") and homecheck.principals(text):
             found.append((at, text, "guessed"))
-    marks = any(how == "marked" for *_, how in found)
     return [(at, text) for at, text, how in found if how != "guessed" or not marks], replies[-2:]
 
 

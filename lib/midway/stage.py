@@ -86,7 +86,7 @@ def again(event: dict) -> str:
 def cleared(host: str, s: dict) -> str:
     """What home sends a session that cleared after a stage and has done nothing since, or ""."""
     seen = homewatch.read(file(host))
-    if not seen.get("record") or not s.get("id") or s["id"] == seen.get("session") or homewatch.context(s.get("transcript") or ""):
+    if not seen.get("record") or not s.get("id") or s["id"] == seen.get("session") or seen.get("started", s["id"]) != s["id"] or homewatch.context(s.get("transcript") or ""):
         return ""
     return (f"it cleared after {seen.get('what')} and nothing has started it since. Send it: \"Carry on: `midway record show {seen['record']}`, then "
             "take the next step its last state line names.\" If that step waits on the principal, leave it until they answer.")
