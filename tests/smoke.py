@@ -3134,6 +3134,11 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         ask = lambda to="local_rev", text=f"!7 is ready for review at {head[:10]}": self.call("SendMessage", session="cc-work", to=to, message=text)  # noqa: E731
         self.assertIn(f"midway ready <project> 7 --sha {head[:10]}", ask())
         self.assertIn("midway ready", self.call("mcp__ccd_session__start_session", session="cc-work", title="Review App !7", prompt=f"Review !7 at {head}"))
+        for to in ("Review App !7 as review-bot", "Review App !7 as review-bot [3fa9c1]"):  # a session is told by name too
+            self.assertIn("midway ready", ask(to), to)
+        self.assertEqual(ask("reviewer"), "", "no session has this name: a helper of the session's own")
+        for named in ("https://host.example/g/app/-/merge_requests/7", "https://host.example/example/app/pull/7", "MR 7", "merge request 7", "pull request #7"):
+            self.assertIn("ready <project> 7", ask(text=f"Please review {named} at {head[:12]}"), named)
         for to, text in (("local_dev", f"!7 is ready for review at {head}"), ("local_rev", "!7 is coming for review; stand by"), ("local_gone", f"review !7 at {head}"),
                          ("local_rev", f"!7 moves once more, past {head}"),
                          ("local_rev", "Review !7 when local_0a1b2c3d-57fe-4234-935d-633c13ef2407 sends its head")):
