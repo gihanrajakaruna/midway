@@ -36,6 +36,8 @@ REVIEWERS = r"(re-?)?review(er|ing)?\b"
 NAMED = r"(?:[!#]|/(?:merge_requests|pull)/|\b(?:MR|PR|merge request|pull request)\s*[!#]?)(\d+)\b"
 REQUEST = re.compile(NAMED, re.I)
 COMMIT = re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,40}\b")
+# a merge request with a head of its own: "!7 at <head>", "!7's new head <head>", but not "#45 was fixed at <commit>"
+HEADED = re.compile(NAMED + r"(?=(?:(?!\b(?:fixed|merged|closed|done)\b)[^,.;!#\n]){0,25}?\b(?:at|head)\b[ :`(]{1,3}" + COMMIT.pattern + ")", re.I)
 SESSION = re.compile(r"\b(?:local_)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b")  # an id, whose parts are no commits
 # words that put a review off, so the message asks for none
 LATER = re.compile(r"\b(?:hold off|stand(?:ing)? by|wait (?:before|until|with)|not yet|(?:do not|don't) (?:start|review)(?: (?:it|this|any review|the (?:change|review|merge request|pull request)|[!#]\d+))?(?: at \S+)? (?:yet|until|before)|"
@@ -81,25 +83,25 @@ def review(tool: str, args: dict) -> str:
             return ""
         title = title_of(str(args.get("to") or args.get("session_id") or ""))
     asked = re.search(r"\b(?:re-?)?review\b", text, re.I) or re.search(r"\b(?:re-?)?review", text, re.I)  # "review" before "reviewer"
-    commits, named = list(COMMIT.finditer(text)), list(REQUEST.finditer(text))
+    commits, named = COMMIT.findall(text), list(REQUEST.finditer(text))
     if not named or not commits or not asked or LATER.search(text) \
             or not re.match(str(given.get("reviewers") or REVIEWERS), title, re.I):
         return ""
-    # the merge request asked about is the one named just after the word review, else the nearest ("on !6, review !7" asks about 7).
-    # Each commit goes with the last one named before it, so where none goes with the one asked about ("the fix for #45, !7 at
-    # <head>", "!6 has merged, so !7 at <head>"), it is the first that has one. Words cannot settle every message: a ready head
-    # for either lets it through, since a review too early costs less than one that is held up
-    nearest = min(named, key=lambda m: (not 0 <= m.start() - asked.start() <= BESIDE, abs(m.start() - asked.start()))).group(1)
-    owners = [next((m for m in reversed(named) if m.start() < c.start()), named[0]).group(1) for c in commits]
-    number = nearest if nearest in owners else owners[0]
-    commits = [c.group(0) for c in commits]
+    # Words do not settle which head is asked about, and a review held up costs more than one asked too early. So a head that is
+    # ready for any merge request named lets the message through, unless it says plainly that another is asked for: the one
+    # beside the word review ("on !6, review !7": just after it, else the nearest) is given a head of its own ("!7 at <head>").
+    asks = min(named, key=lambda m: (not 0 <= m.start() - asked.start() <= BESIDE, abs(m.start() - asked.start()))).group(1)
+    plain, numbers = asks in {m.group(1) for m in HEADED.finditer(text)}, {m.group(1) for m in named}
     fresh = {h: e for h, e in noted().items() if time.time() - e["time"] < FRESH}
-    ready = [e for h, e in fresh.items() if str(e.get("iid") or number) in (number, nearest) and any(h.startswith(c) or c.startswith(h) for c in commits)]
+    ready = [e for h, e in fresh.items() if str(e.get("iid") or asks) in ({asks} if plain else numbers)
+             and any(h.startswith(c) or c.startswith(h) for c in commits)]
+    number = asks if plain or len(numbers) == 1 else "<number>"
     if not ready:  # where it names more than one commit, words do not say which is the head
         return NOT_READY.format(sha=commits[0] if len(set(commits)) == 1 else "<head>", iid=number)
     # a second request often names the head before, the target or a fix as well, and words do not tell which is which: the host does
-    now = head_now(max(ready, key=lambda e: e["time"]))
-    return "" if not now or any(now.startswith(h) for h in fresh) else NOT_READY.format(sha=now[:12], iid=number)
+    newest = max(ready, key=lambda e: e["time"])
+    now = head_now(newest)
+    return "" if not now or any(now.startswith(h) for h in fresh) else NOT_READY.format(sha=now[:12], iid=newest.get("iid") or number)
 
 
 def head_now(entry: dict) -> str:
