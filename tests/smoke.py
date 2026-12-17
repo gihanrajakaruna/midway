@@ -2738,6 +2738,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
             at = time.time()
             (config / "sessions" / f"{name}.json").write_text(json.dumps({
                 "pid": os.getpid(), "sessionId": f"cc-{name}", "hostSessionId": f"local_{name}", "status": state,
+                **({"waitingFor": "permission prompt"} if state == "waiting" else {}),
                 "statusUpdatedAt": int((at - minutes * 60) * 1000)}))
             transcript = config / "projects" / "-repo" / f"cc-{name}.jsonl"
             transcript.write_text("{}\n")
@@ -2757,14 +2758,22 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.sessions(home=("idle", 30, 30), work=("busy", 90, 45))
         self.assertIn("local_work", self.look())
         self.assertEqual(self.look(), "", "told once, not at every look")
+        agents = self.sessions(home=("idle", 30, 30), work=("busy", 95, 50)) / "projects" / "-repo" / "cc-work" / "subagents"
+        agents.mkdir(parents=True)
+        (agents / "agent-1.jsonl").write_text("{}\n")
+        self.assertEqual(self.look(), "", "its own agent is at work")
         self.sessions(home=("idle", 60, 60), work=("idle", 12, 12))
         self.assertIn("ended its turn", self.look(), "its note never reached home")
+        self.sessions(home=("idle", 60, 60), work=("shell", 14, 14))
+        self.assertEqual(self.look(), "", "it waits on a command of its own, and carries on by itself")
         self.sessions(home=("idle", 5, 5), work=("idle", 13, 13))
         self.assertEqual(self.look(), "", "home has been at work since, so it has the note")
         self.sessions(home=("idle", 5, 5), work=("idle", 200, 200))
         self.assertIn("idle", self.look(), "a quiet session with its thread open is named in the end")
         self.sessions(home=("idle", 5, 5), work=("waiting", 4, 4))
-        self.assertIn("waiting", self.look(), "a session that waits at a prompt")
+        self.assertIn("waited at a permission prompt", self.look())
+        self.sessions(home=("shell", 5, 5), work=("shell", 12, 12))
+        self.assertEqual(self.look(), "", "at rest with a background command of its own is no prompt")
         self.sessions(home=("idle", 5, 5))
         self.assertIn("not running", self.look())
         self.assertEqual(self.look(), "")
@@ -2808,8 +2817,8 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         config = self.sessions(home=("idle", 5, 5), work=("idle", 12, 12), check=("idle", 900, 900))
         self.assertEqual(self.look(), "", "a verifier at rest is waiting for its go-ahead")
         config = self.sessions(home=("idle", 5, 5), work=("busy", 5, 1), check=("waiting", 5, 5))
-        self.assertIn("(local_check): waiting", self.look())
-        config = self.sessions(home=("idle", 15, 15), work=("idle", 12, 12), check=("idle", 1, 1))
+        self.assertIn("(local_check): it has waited", self.look())
+        config = self.sessions(home=("shell", 15, 15), work=("idle", 12, 12), check=("idle", 1, 1))
         for name in ("home", "work"):
             file = config / "projects" / "-repo" / f"cc-{name}.jsonl"
             file.write_text(json.dumps({"type": "assistant", "message": {}}) + "\n" + json.dumps({"type": "assistant", "isApiErrorMessage": True}) + "\n")
@@ -2817,6 +2826,12 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         said = self.look()
         self.assertIn("(local_work): its last turn stopped on an error", said)
         self.assertIn("Your own last turn stopped on an error", said)
+        self.midway("memory", "open", "--title", "Its check", "--session", "local_check")
+        self.sessions(home=("shell", 1, 1), work=("busy", 5, 1), check=("idle", 240, 240))
+        self.assertIn("t-002 Its check (local_check): idle since", self.look(), "its own thread's session, though t-001 names it")
+        self.settings(home_limits={"stuck": 0, "quiet": 0})
+        self.sessions(home=("busy", 90, 90), work=("busy", 90, 90), check=("idle", 400, 400))
+        self.assertEqual(self.look(), "", "0 switches either off")
 
     def test_a_finished_session_still_listed_is_said_once_however_often_home_rests(self):
         self.home()
@@ -2869,6 +2884,10 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertTrue(check(now).startswith("OK the home watch"))
         self.sessions(home=("busy", 90, 45))
         self.assertTrue(check(now).startswith("WAKE home is busy"), "a live watch does not show that home is well")
+        agents = Path(self.env["CLAUDE_CONFIG_DIR"]) / "projects" / "-repo" / "cc-home" / "subagents"
+        agents.mkdir(parents=True)
+        (agents / "agent-1.jsonl").write_text("{}\n")
+        self.assertTrue(check(now).startswith("WAKE home is busy"), "nor does an agent of its own")
         self.sessions(home=("busy", 90, 1))
         self.assertTrue(check(now).startswith("OK the home watch"))
         beat(os.getpid(), 30)
@@ -2954,7 +2973,10 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertEqual(self.finish(90000), "", "only the principal can move it")
         (cache / "home-watch.json").write_text(json.dumps({"until": [time.time() + 3600]}))
         self.assertIn("home wait", self.finish(90000), "a time home set is still to come")
+        self.say("<side-sessions-event>x")  # a new turn after one that was cut short is held afresh
+        self.assertIn("home wait", self.finish(90000))
         self.settings(home_limits={"watch": 0, "context": True})
+        self.assertIn("OK nothing open", self.midway("watchdog", "check"), "with no watch, no time is waited for")
         self.assertEqual(self.finish(90000), "", "0 is off, and true is no limit of one token")
 
     def test_the_cache_limit_is_put_in_claude_codes_settings_and_nothing_else_is_touched(self):

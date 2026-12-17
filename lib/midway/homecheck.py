@@ -170,7 +170,7 @@ def prompt(event: dict) -> str:
     with turn(session) as state:
         if theirs or not state.get("principal") or time.time() - float(state.get("at") or 0) > QUIET:
             stops = state["stops"]  # of a turn this message arrived in, or one that was interrupted
-            state.update(principal=theirs, stops={})
+            state.update(principal=theirs, stops={}, holds={})
         if theirs:
             state["spoke"] = time.time()
     note(stops)

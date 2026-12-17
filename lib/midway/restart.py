@@ -121,7 +121,7 @@ def stalled(now: datetime | None = None) -> str:
         return "OK nothing open that needs check-ins"
     if homewatch.alive(now.timestamp()):
         here = homewatch.home(homewatch.sessions())  # a live watch shows the watch is well, and cannot wake a home that hangs
-        if here.get("status") == "busy" and now.timestamp() - here["wrote"] > homewatch.limits()["stuck"] * 60:
+        if homewatch.hangs(here, homewatch.limits()["stuck"], now.timestamp()):
             return f"WAKE home is busy, but it has written nothing since {homewatch.clock(here['wrote'])}"
         return f"OK the home watch last looked at {homewatch.ended():%H:%M}"
     last = None

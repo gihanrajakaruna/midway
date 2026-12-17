@@ -18,7 +18,7 @@ while work is open and no watch runs, and holds it once home's context is past i
 
 Settings "home_limits": {"watch": true, "context": 250000, "talking": 10, "stuck": 30, "quiet": 180}: false or 0 switches
 the first two off; minutes since the principal's last message before home is cleared; minutes a busy session may write nothing;
-minutes an idle one with its thread open may rest before home is told. Standard library only, as the rule hook loads it.
+minutes one at rest with its thread open may stay so before home is told (0 switches either off). Standard library only, as the rule hook loads it.
 """
 from __future__ import annotations
 
@@ -39,8 +39,10 @@ LIMITS = {"watch": True, "context": 250000, "talking": 10, "stuck": 30, "quiet":
 EVERY = 60  # seconds between looks
 ALIVE = 5 * 60  # seconds without a look after which a watch is taken to have died
 AGAIN = 3600  # seconds until what still holds is said a second time; the wait doubles each time
+RESTING = ("idle", "shell")  # Claude Code's words for a session whose turn is over; "shell" while a background command of its own runs
 WAITING = ("waiting", "parked", "blocked")  # states of a thread only the principal can move
 LOCAL = re.compile(r"\blocal_[0-9A-Za-z-]+")
+RESTS = 30  # minutes home has done nothing before it is told to sweep
 MISSED = 10  # minutes an ended turn may wait for home before its note is taken to be lost
 TAIL = 4_000_000  # bytes of a transcript's end read for its last request
 
@@ -102,8 +104,8 @@ def active() -> list[dict]:
 
 
 def needed() -> bool:
-    """Something is left that a watch must look for: work under way, or a time home set."""
-    return bool(times() or active())
+    """Something is left that a watch must look for: work under way, or a time home set (which only a watch can tell)."""
+    return bool(active() or (limits()["watch"] and times()))
 
 
 def sessions() -> dict[str, dict]:
@@ -116,7 +118,8 @@ def sessions() -> dict[str, dict]:
             continue
         since = float(seen.get("statusUpdatedAt") or seen.get("updatedAt") or 0) / 1000
         wrote, path = max(((p.stat().st_mtime, str(p)) for p in (config / "projects").glob(f"*/{seen['sessionId']}.jsonl")), default=(since, ""))
-        found = {"status": str(seen.get("status") or ""), "since": since, "wrote": max(since, wrote), "transcript": path, "pid": int(seen["pid"])}
+        found = {"status": str(seen.get("status") or ""), "since": since, "wrote": max(since, wrote), "transcript": path, "pid": int(seen["pid"]),
+                 "for": str(seen.get("waitingFor") or "")}
         for key in (seen["sessionId"], seen.get("hostSessionId")):
             if key and (key not in out or out[key]["since"] < since):
                 out[key] = found
@@ -129,8 +132,19 @@ def home(live: dict[str, dict]) -> dict:
 
 
 def broke(s: dict) -> bool:
-    """An idle session's last turn stopped on an error (a usage limit, a server fault), which the app passes on to nobody."""
+    """A resting session's last turn stopped on an error (a usage limit, a server fault), which the app passes on to nobody."""
     return bool(next(answers(s["transcript"], 256_000), {}).get("isApiErrorMessage"))
+
+
+def hangs(s: dict, stuck: float, now: float) -> bool:
+    """Busy, and it has written nothing for this many minutes (0 switches that off)."""
+    return bool(stuck) and s.get("status") == "busy" and (now - s["wrote"]) / 60 >= stuck
+
+
+def agents_at_work(s: dict, stuck: float, now: float) -> bool:
+    """While a session waits on its own agents, only they write."""
+    return bool(s["transcript"]) and any((now - p.stat().st_mtime) / 60 < stuck
+                                         for p in Path(s["transcript"]).with_suffix("").glob("subagents/*.jsonl"))
 
 
 def clock(at: float) -> str:
@@ -143,18 +157,17 @@ def state(one: str, live: dict, here: dict, limit: dict, now: float, own: bool) 
     if not s:  # with no note of any session, this Claude Code keeps none
         return ("gone", "its session is not running, and its thread is open.") if own and live else None
     rested, since = (now - s["since"]) / 60, f"{s['since']:.0f}"
-    if s["status"] == "idle":
+    if s["status"] in RESTING:
         if rested >= MISSED and broke(s):
             return f"broke {since}", f"its last turn stopped on an error at {clock(s['since'])}."
-        if own and rested >= MISSED and here.get("wrote", now) < s["since"]:
+        if own and s["status"] == "idle" and rested >= MISSED and here.get("wrote", now) < s["since"]:
             return f"missed {since}", f"it ended its turn at {clock(s['since'])} and home has done nothing since."
-        if own and rested >= limit["quiet"]:
+        if own and limit["quiet"] and rested >= limit["quiet"]:
             return f"quiet {since}", f"idle since {clock(s['since'])}, and its thread is open."
-    elif s["status"] == "busy":
-        if (now - s["wrote"]) / 60 >= limit["stuck"]:
-            return f"stuck {s['wrote']:.0f}", f"busy, but it has written nothing since {clock(s['wrote'])}."
-    elif s["status"] and rested >= 2:
-        return f"asks {since}", f"{s['status']} since {clock(s['since'])}; it may be at a prompt."
+    elif hangs(s, limit["stuck"], now) and not agents_at_work(s, limit["stuck"], now):
+        return f"stuck {s['wrote']:.0f}", f"busy, but it has written nothing since {clock(s['wrote'])}."
+    elif s["status"] == "waiting" and rested >= 2:
+        return f"asks {since}", f"it has waited at a {s['for'] or 'prompt'} since {clock(s['since'])}."
     return None
 
 
@@ -162,19 +175,19 @@ def look(now: float) -> dict[str, tuple[str, str]]:
     """What needs home now: for each thing, which occurrence of it this is (so it is said once) and the line that says it."""
     out: dict[str, tuple[str, str]] = {}
     limit, live = limits(), sessions()
-    here, named = home(live), set()
-    if here.get("status") == "idle" and (now - here["since"]) / 60 >= MISSED and broke(here):
+    here, open_ = home(live), active()
+    named = {str(t.get("session") or "") for t in open_}  # each is looked at in full for its own thread, whoever else names it
+    if here.get("status") in RESTING and (now - here["since"]) / 60 >= MISSED and broke(here):
         out["home"] = (f"broke {here['since']:.0f}", f"Your own last turn stopped on an error at {clock(here['since'])}: carry on from where it was.")
-    for t in active():
+    for t in open_:
         session = str(t.get("session") or "")
         name = f"{t['id']} {str(t.get('title', ''))[:70]}"
-        others = {i for i in LOCAL.findall(str(t.get("note") or "")) if i != session and i in live}
-        if not session.startswith("local_"):  # a terminal's session is the principal's
-            session = ""
-        for one in [session, *sorted(others)] if session else sorted(others):
-            if one in named or live.get(one) is here:
+        others = {i for i in LOCAL.findall(str(t.get("note") or "")) if i in live} - named
+        named |= others
+        own = [session] if session.startswith("local_") else []  # a terminal's session is the principal's
+        for one in own + sorted(others):
+            if live.get(one, {}) is here:
                 continue
-            named.add(one)
             found = state(one, live, here, limit, now, own=one == session)
             if found:
                 out[one] = (found[0], f"{name} ({one}): {found[1]}")
@@ -185,12 +198,12 @@ def look(now: float) -> dict[str, tuple[str, str]]:
     due = memory.due()
     if due:  # said only when home is doing nothing else, but known to hold meanwhile, so it is not new each time home rests
         ids = " ".join(sorted(str(t["session"]) for t in due))
-        rests = (now - here.get("wrote", now)) / 60 >= limit["stuck"]
+        rests = (now - here.get("wrote", now)) / 60 >= RESTS
         out["listed"] = (ids, f"Finished and still listed: {ids}. Sweep." if rests else "")
     try:
         from . import routines
         for line in routines.late(cached=True):
-            out[f"late {line.split()[0]}"] = (f"{datetime.fromtimestamp(now):%Y-%m-%d}", line)
+            out[f"late {line.split()[0]}"] = ("late", line)
     except Exception:  # noqa: BLE001 - the rest is watched whatever the routines can say
         pass
     for at in times():
