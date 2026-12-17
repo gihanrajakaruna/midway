@@ -38,17 +38,17 @@ NAMED = r"(?:(?<!\bissue )(?<!\bticket )(?<!\bbug )[!#]|/(?:merge_requests|pull)
 REQUEST = re.compile(NAMED, re.I)
 COMMIT = re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,40}\b")
 SESSION = re.compile(r"\b(?:local_)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b")  # an id, whose parts are no commits
-# words that put a review off, so the message asks for none
-LATER = re.compile(r"\b(?:hold off|stand(?:ing)? by|wait (?:before|until|with)|not yet|(?:do not|don't) (?:start|review)(?: (?:it|this|any review|the (?:change|review|merge request|pull request)|[!#]\d+))?(?: at \S+)? (?:yet|until|before)|"
+# words that put a review off, so the message asks for none; the first are those the refusal gives, so no wording is ever stuck
+LATER = re.compile(r"\b(?:no review needed|hold off|stand(?:ing)? by|wait (?:before|until|with)|not yet|(?:do not|don't) (?:start|review)(?: (?:it|this|any review|the (?:change|review|merge request|pull request)|[!#]\d+))?(?: at \S+)? (?:yet|until|before)|"
                    r"not (?:final|ready|green))\b", re.I)
 # a sentence with the word review asks for one unless the review itself is stopped, put off, or said to be needed no longer, or
 # thanked for: words about the review, never a "not", "when" or "thanks" anywhere in the sentence, which a request's note of what
 # changed, or of when it is wanted, often holds
-OFF = (r"(?:(?:is|was|are|has been)(?: no longer| not)?|isn['’]t|wasn['’]t|aren['’]t|no longer|not) "
-       r"(?:needed|necessary|required|cancell?ed|withdrawn|stopped|paused|skipped|done|over|finished|called off)\b")
+OFF = (r"(?:(?:no longer|not|isn['’]t|wasn['’]t|aren['’]t) (?:needed|necessary|required)|"
+       r"(?:(?:is|was|are|has been|no longer|not) )?(?:cancell?ed|withdrawn|stopped|paused|skipped|called off)|(?:is|was|are|has been) (?:done|over|finished))\b")
 UNASKED = re.compile(r"\b(?:no|not|never|nothing|none|without|cannot|\w+n['’]t|skip\w*|stop\w*|paus\w+|hold(?: off)?|cancel\w*|withdr\w+|drop\w*|abandon\w*|"
                      r"(?:will|i'll|i will) ask for)(?: [\w'’-]+){0,3}? (?:re-?)?review|"
-                     r"\breview\w*(?: (?:of|for) [^,;:]{0,60}?| \([^)]*\))? " + OFF + r"|\bthe review of [^,;:]{0,60}? was\b|"
+                     r"\breview\w*(?: (?:of|for|on) [^,;:]{0,60}?| [!#]\d+(?: at \S+)?| \([^)]*\))?(?: is| was)? " + OFF + r"|\bthe review of [^,;:]{0,60}? was\b|"
                      r"\breview\w*\b[^,;:.]{0,60}? (?:when|once) (?!you\b|more\b|again\b)[\w'’-]+(?: [\w'’-]+)? (?:sends|is|has|lands|arrives|comes|gets|passes|turns)\b|"
                      r"\bthank(?:s| you) for (?:[\w'’-]+ ){0,4}?(?:re-?)?review", re.I)
 REVIEW = re.compile(r"\b(?:re-?)?review(?!ers?\b)", re.I)  # the reviewers' points are no request for a review
@@ -61,7 +61,7 @@ HELPER = ("Midway: this helper would run on this session's own model. Make the s
 NOT_READY = ("Midway: a review is asked for once, when the head is final, since each one reads the whole change. Nothing says that {sha} "
              "is: run `midway ready <project> {iid} --sha {sha}`, which reads its pipeline, the automatic reviews and scans, and "
              "whether it is behind its target. When it says ready, send this again. Where the review must go ahead before that, "
-             "give it the reason: `--except \"<why>\"`.")
+             "give it the reason: `--except \"<why>\"`. If this asks for no review (it stops one, say), begin it with \"No review needed\" and it goes through.")
 
 
 def gate() -> dict | None:
