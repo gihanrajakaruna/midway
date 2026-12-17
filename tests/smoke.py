@@ -1784,7 +1784,7 @@ print(json.dumps(rows if sys.argv[2].startswith("repos/example/app/pulls/7/commi
             self.assertIn("only Alex's home session sits here", out)
         self.assertTrue(start(f["svc"]).startswith(f"**Shared checkout: {f['svc']}.**"))
         for fine in (f["tree"], f["outside"]):
-            self.assertNotIn("**", start(fine).split("\n", 1)[0])
+            self.assertNotRegex(start(fine), r"\*\*(Wrong folder|Shared checkout)")
         self.assertNotIn("Wrong folder", self.midway("context"), "run by hand, with no event, it says nothing")
         cache = Path(self.env["MIDWAY_HOME"]) / "cache"
         cache.mkdir(parents=True, exist_ok=True)
