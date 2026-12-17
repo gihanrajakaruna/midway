@@ -1,14 +1,16 @@
 """What a compaction keeps, clearing the orchestrator's home session to load a new version and making sure it comes back,
 and a watchdog for a home that has stalled.
 
-Claude Code compacts a session's context by itself when it fills, so home no longer clears for size: the compaction hooks
-tell the summary what a hand-over would keep, and name the open work after it. Home clears only to load a new version of
-the plugin. A wake-up set inside a session dies with it, so a home that clears is brought back by a one-time scheduled
+Claude Code compacts a session's context by itself when it fills: the compaction hooks tell the summary what a hand-over
+would keep, and name the open work after it. Home is cleared before that, at its own limit (homewatch.py), and to load a new
+version of the plugin. A wake-up set inside a session dies with it, so a home that clears is brought back by a one-time scheduled
 task of the desktop app, and one that stops checking in (Claude Code restarted, say) by an hourly one. Neither judges
 by how home looks: both read the state file in the Midway home (`restart/state`), which says `ARMED <time>` once home
-has armed its restart and `RUNNING <time>` once it has picked up, and the watchdog also reads the open threads and the
-`Check-in:` lines of the orchestrator's log. The tasks start with no context, so their prompts are printed here, filled
+has armed its restart and `RUNNING <time>` once it has picked up, and the watchdog also reads the open threads, the home
+watch's last look and the `Check-in:` lines of the orchestrator's log. The tasks start with no context, so their prompts are printed here, filled
 in from the ontology and the launcher, for the orchestrator to give the scheduled-task tools."""
+from __future__ import annotations
+
 import json
 import re
 import sys
@@ -85,11 +87,13 @@ def running() -> str:
     if not HANDOVER.exists():
         return (f"RUNNING written at {now:%H:%M:%S}. There is no hand-over at {HANDOVER}: if one was written elsewhere before "
                 "this clear (before this version, the skill said home's own folder), read it there.")
+    from . import homewatch
+    watch = f" Then start `{homewatch.command()}` in the background." if homewatch.limits()["watch"] else ""
     written = datetime.fromtimestamp(HANDOVER.stat().st_mtime)
     if before and written < before:
         return (f"RUNNING written at {now:%H:%M:%S}. The hand-over at {HANDOVER} was last written {written:%Y-%m-%d %H:%M}, before "
                 f"home last picked up at {before:%Y-%m-%d %H:%M}: it is an older one, so take nothing in it as current.")
-    return f"RUNNING written at {now:%H:%M:%S}. Read the hand-over now: {HANDOVER} (written {written:%Y-%m-%d %H:%M})."
+    return f"RUNNING written at {now:%H:%M:%S}. Read the hand-over now: {HANDOVER} (written {written:%Y-%m-%d %H:%M}).{watch}"
 
 
 def check(wait: int = 0) -> str:
@@ -114,9 +118,14 @@ def stalled(now: datetime | None = None) -> str:
     kind, at = state()
     if kind == "ARMED" and at and now - at > limit["pickup"]:
         return f"WAKE a restart was armed at {at:%H:%M} and not picked up"
-    active = [t for t in memory.threads() if memory.is_open(t) and not str(t.get("state", "")).startswith("waiting")]
-    if not active:
+    from . import homewatch
+    if not (homewatch.needed() if homewatch.ended() else homewatch.active()):  # with no watch yet, the log of check-ins is judged as before
         return "OK nothing open that needs check-ins"
+    if homewatch.alive(now.timestamp()):
+        here = homewatch.home(homewatch.sessions())  # a live watch shows the watch is well, and cannot wake a home that hangs
+        if homewatch.hangs(here, homewatch.limits()["stuck"], now.timestamp()):
+            return f"WAKE home is busy, but it has written nothing since {homewatch.clock(here['wrote'])}"
+        return f"OK the home watch last looked at {homewatch.ended():%H:%M}"
     last = None
     for line in memory.recent(48):
         found = CHECK_IN.match(line)
@@ -124,6 +133,9 @@ def stalled(now: datetime | None = None) -> str:
             when = datetime.strptime(found[1], "%Y-%m-%d %H:%M")
             if when <= now:
                 last = (when, line)
+    looked = homewatch.ended()
+    if looked and (not last or looked > last[0]):  # it has ended: home acts on what it said, then starts it again
+        return ("WAKE " if now > looked + limit["grace"] else "OK ") + f"the home watch last looked at {looked:%H:%M}"
     if not last:
         return "WAKE no check-in in the last 48 hours"
     when, line = last
@@ -144,12 +156,12 @@ KEEP = """When you summarise this conversation, keep what a hand-over would, wor
 - every approval the principal gave or still has to give, in their exact words, and what it covers;
 - every branch, commit head, merge request or pull request, change record, gate and check in play, with its state;
 - every session working for this one or waiting on it (its local_ id and what it waits for), and every open thread's id;
-- the next step, the time of the next check-in if one is due, and every rule or limit the work runs under;
+- the next step, the time of the next check if one is due, and every rule or limit the work runs under;
 - what is verified, what is only claimed, and what is not done.
 Tool output and file contents need not be kept: they can be read again."""
 AFTER_LIMIT = 2000  # characters: session start (which also runs after a compaction) already lists the open threads
-REMINDER = ("If this is the home session and it runs check-ins: make sure the next wake-up of the check-in loop is still set "
-            "(start the loop again if not), and log a `Check-in:` line with its next time, so the watchdog sees home is live.")
+REMINDER = ("If this is the home session: make sure `midway home wait` still runs in the background while work is open (start it "
+            "again if not), so home is woken when something needs it and the watchdog sees it is live.")
 
 
 def compact_hook(when: str) -> None:
@@ -172,7 +184,12 @@ def compact_hook(when: str) -> None:
         followed = followed_sessions()
     except Exception:  # noqa: BLE001 - unreadable threads still leave the reminder
         followed = "Midway's open threads could not be read: run `midway memory threads`."
-    print(f"This session's context was just compacted. {followed}\n{REMINDER}")
+    try:
+        from . import homewatch
+        watching = homewatch.limits()["watch"]
+    except Exception:  # noqa: BLE001
+        watching = True
+    print(f"This session's context was just compacted. {followed}" + (f"\n{REMINDER}" if watching else ""))
 
 
 def followed_sessions() -> str:

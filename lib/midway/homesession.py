@@ -11,6 +11,7 @@ deadline.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from datetime import datetime
@@ -66,6 +67,18 @@ def listed() -> str:
     return (f"Finished and still listed ({len(due)}): "
             + ", ".join(f"{t['session']} ({t['id']} {t['title'][:60]})" for t in due)
             + ". Archive each now, after `midway memory sweep --live` with the app's own list has settled those already gone.")
+
+
+def untold_blocks() -> tuple[int, str]:
+    """How many refusals no check-in has printed, and which is the newest (a digest: a count alone can stand still while one is
+    told and another comes)."""
+    try:
+        lines = [line for line in BLOCKS.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except (OSError, ValueError):
+        return 0, ""
+    told = int(_read(BLOCKS_TOLD).get("count") or 0)
+    count = len(lines) - told if told <= len(lines) else len(lines)
+    return count, hashlib.sha256(f"{len(lines)} {lines[-1]}".encode()).hexdigest()[:12] if lines else ""
 
 
 def new_blocks() -> list[dict]:
@@ -125,6 +138,9 @@ def main(args) -> None:
         except Exception:  # noqa: BLE001 - home is told to load it again at the principal's next message instead
             pass
         print(f"This session is home ({session}).")
+    elif args.action == "wait":
+        from . import homewatch
+        homewatch.wait(args.until, args.every, args.once)
     elif args.action == "unmark":
         MARK.unlink(missing_ok=True)
         print("No session is marked as home now.")
