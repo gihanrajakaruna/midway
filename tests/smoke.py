@@ -3982,7 +3982,7 @@ sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}
         from midway.homecheck import FULL
         self.assertIn("list_scheduled_tasks", FULL.split("`midway restart handover`")[0], "so do the steps Midway gives at the limit")
         self.assertIn("restart/lost-tasks/", FULL.split("`midway restart handover`")[0], "with how to make a lost one again")
-        self.assertIn("make the refused move again, word for word", FULL, "the home check refuses the move once; it is not a step that ends the hand-over")
+        self.assertIn("a move the home check refuses, make again word for word", FULL, "the home check refuses the move once; it is not a step that ends the hand-over")
 
     def test_a_task_made_before_midway_named_it_is_kept_not_doubled(self):
         tasks = self.scheduler()
