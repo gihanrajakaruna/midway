@@ -3212,6 +3212,13 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
                      f"Review MR 7 at {head[:10]}", f"Please review PR #7 at {head[:10]}",
                      f"Review !7 at {head[:10]}. Do not review the generated files.", f"Review !7 at {head[:10]}. Don't review the lockfile until the end."):
             self.assertIn("midway ready <project> 7", ask(text), text)
+        for text in (f"Re-review !7 at {head[:10]}: the fix doesn't change the API.", f"Review !7 at {head[:10]}, which does not touch the schema.",
+                     f"Please review !7 at {head[:10]} and approve it if nothing blocks.", f"Re-review !7 at {head[:10]} now that !6 is merged",
+                     f"Thanks! Please review !7 at {head[:10]}", f"Review !7 at {head[:10]}, the dropdown fix", f"Re-review !7 at {head[:10]}: I fixed the skipped tests",
+                     f"Review !7 at {head[:10]} and post nothing until I say", f"Review !7 at {head[:10]}. Do not review the files it moved from !5.",
+                     f"Thanks for the fix. Review !7 at {head[:10]} without the generated files"):
+            self.assertIn("midway ready <project> ", ask(text), f"a request, whatever its note of what changed says: {text}")
+        self.assertNotIn("<project> 45 ", ask(f"Review the fix for issue #45 at {head[:10]}"), "an issue's number is no merge request's")
         self.assertEqual(self.call("mcp__other__send_message", session="cc-work", session_id="local_rev", message=f"Review !7 at {head[:10]}")[:6], "Midway",
                          "the app's message tool under another name")
         self.assertIn("--sha <head>", ask(f"Re-review !7: main at c3d4e5f6a7 is merged in, new head {head[:10]}"), "it cannot tell which is the head")

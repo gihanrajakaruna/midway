@@ -12,7 +12,7 @@ Two more limits on what a session spends, checked at the call (`lib/midway/callg
 
 Two limits were measured and left out, since they would save little or cost more: compacting work sessions earlier (a session restarts from its summary at about 150,000 tokens, so it compacts more often and costs more), and refusing repeated looks at a pipeline (under 2% of calls, and most of what it would have refused was real reading).
 
-From its review: the review gate also reads a merge request named by its link or as MR or PR, lets through a message that puts a review off, says none is needed or gives thanks for one, is not put off by a sentence that only leaves some files out, and names no commit when the message names several; a helper's refusal puts the install's own model rules first; `midway ready` reads each page of results once; and the sessions skill has a reviewer's session titled "Review", which the gate reads.
+From its review: the review gate also reads a merge request named by its link or as MR or PR, lets through a message that puts a review off, says none is needed or gives thanks for one, is not put off by a sentence that only leaves some files out, and names no commit when the message names several; a helper's refusal puts the install's own model rules first; `midway ready` reads each page of results once; and the sessions skill has a reviewer's session titled "Review", which the gate reads. A sentence counts as putting a review off only by words about the review itself ("no review is needed", "cancel the review", "thanks for the review"), never a "not", "thanks" or merge anywhere in it, which a request's note of what changed often holds; and "issue #45" names no merge request.
 
 Pull request: #35.
 

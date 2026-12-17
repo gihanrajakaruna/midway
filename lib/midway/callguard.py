@@ -7,7 +7,9 @@
   session to review a head is refused until `midway ready` (merges.ready) has read that head's gates and they hold, or has
   taken a reason to go ahead. A reviewer's session is one whose title starts with "Review" (settings review_gate.reviewers);
   what is asked is read from three things together: a merge request (its number, "MR 7", "merge request 7" or its link), a commit, and
-  the word review. Only a head made ready for that merge request counts.
+  the word review, in a sentence that does not stop one, say none is needed or give thanks for one. Words do not say which of the
+  heads named is asked about, so any of them made ready lets the message through; where all that is ready is one merge
+  request's, the code host says whether its head has moved since.
 
 Settings "helper_guard": false, and "review_gate": false, switch them off. Standard library only; a fault lets the call run.
 """
@@ -32,16 +34,19 @@ FRESH = 12 * 3600  # seconds a head stays ready: its target moves on
 KEPT = 200
 REVIEWERS = r"(re-?)?review(er|ing)?\b"
 # a merge request, as "!7", a link or in words
-NAMED = r"(?:[!#]|/(?:merge_requests|pull)/|\b(?:MR|PR|merge request|pull request)\s*[!#]?)(\d+)\b"
+NAMED = r"(?:(?<!\bissue )(?<!\bticket )(?<!\bbug )[!#]|/(?:merge_requests|pull)/|\b(?:MR|PR|merge request|pull request)\s*[!#]?)(\d+)\b"
 REQUEST = re.compile(NAMED, re.I)
 COMMIT = re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,40}\b")
 SESSION = re.compile(r"\b(?:local_)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b")  # an id, whose parts are no commits
 # words that put a review off, so the message asks for none
 LATER = re.compile(r"\b(?:hold off|stand(?:ing)? by|wait (?:before|until|with)|not yet|(?:do not|don't) (?:start|review)(?: (?:it|this|any review|the (?:change|review|merge request|pull request)|[!#]\d+))?(?: at \S+)? (?:yet|until|before)|"
-                   r"(?:do not|don't) (?:start|review)(?: [\w'-]+){0,5} \S*?" + NAMED + r"|not (?:final|ready|green))\b", re.I)
-# a sentence with the word review asks for one unless it holds any of these: it stops one, says none is needed, or gives thanks
-UNASKED = re.compile(r"\b(?:no|not|none|nothing|never|cannot|without|stop\w*|paus\w+|skip\w*|hold\w*|cancel\w*|withdr\w+|drop\w*|abandon\w*|thanks|thank you|will ask)\b|n['’]t\b|"
-                     + NAMED + r" (?:(?:was|is|has|been|now) ){0,2}(?:merged|closed)\b", re.I)
+                   r"not (?:final|ready|green))\b", re.I)
+# a sentence with the word review asks for one unless the review itself is stopped, put off, or said to be needed no longer, or
+# thanked for: words near it, never a "not" or "thanks" anywhere in the sentence, which a request's note of what changed often holds
+UNASKED = re.compile(r"\b(?:no|not|never|nothing|none|without|cannot|\w+n['’]t|skip\w*|stop\w*|paus\w+|hold(?: off)?|cancel\w*|withdr\w+|drop\w*|abandon\w*|"
+                     r"(?:will|i'll|i will) ask for)(?: [\w'’-]+){0,3}? (?:re-?)?review|"
+                     r"\breview\w*(?: [\w'’!#-]+){0,6}? (?:is|are|was) (?:no longer|not) (?:needed|necessary|required)\b|"
+                     r"\bthanks?(?: you)? for (?:the |your |this |that )?(?:re-?)?review", re.I)
 REVIEW = re.compile(r"\b(?:re-?)?review", re.I)
 TOOLS = {"Agent", "Task", "SendMessage", "start_session", "send_message"}  # by the name's last part, as hooks/rule-hook reads it
 
