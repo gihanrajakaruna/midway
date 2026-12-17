@@ -3226,14 +3226,16 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         for text in (f"Do not review merge request 7 at {head[:10]}: a fix is coming.", f"Don't review MR 7 at {head[:10]}, a fix is coming",
                      f"Don't review https://gitlab.example.com/example/app/-/merge_requests/7 at {head[:10]}, a fix is coming."):
             self.assertEqual(ask(text), "", text)
-        self.assertIn("<project> 7 ", ask(f"Review the fix for #45, merge request !7, at {head[:10]}."), "an issue's number is no merge request's")
+        self.assertIn("<project> <number> ", ask(f"Review the fix for #45, merge request !7, at {head[:10]}."), "it does not guess which is meant")
         kept = ready.read_text()
         ready.write_text(json.dumps({head: {"time": time.time(), "host": "gitlab", "project": "example/app", "iid": "7"}}))
         for text in (f"Review the fix for #45, merge request !7, at {head[:10]}.", f"Re-review: !6 has merged, so !7 at {head[:10]} is now level with main.",
                      f"Review the change for issue #45: https://gitlab.example.com/example/app/-/merge_requests/7 at {head[:10]}"):
             self.assertEqual(ask(text), "", text)
         for text in (f"Review #7 at {head[:10]}. It follows PR 6. Base is d9e8f7a6b5", f"Review head {head[:10]} of !7, not !6",
-                     f"Your review of !6 is done. Now please do !7 at {head[:10]}; main is at d9e8f7a6b5", f"Review !7. Issue #45 was fixed at {head[:10]}"):
+                     f"Your review of !6 is done. Now please do !7 at {head[:10]}; main is at d9e8f7a6b5", f"Review !7. Issue #45 was fixed at {head[:10]}",
+                     f"Please review the fix for #45 (commit d9e8f7a6b5), !7 at {head[:10]}", f"Review again: #45 was fixed at d9e8f7a6b5. !7 at {head[:10]}",
+                     f"Re-review please: !6 merged as d9e8f7a6b5, so !7 is now at {head[:10]}"):
             self.assertEqual(ask(text), "", text)
         ready.write_text(kept)  # !6 is ready, !7 is not
         for text in (f"Review #7 at {head[:10]}. It builds on PR 6 at d1dddddddd", f"Review #7 at {head[:10]}; PR 6 merged",
