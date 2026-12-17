@@ -9,6 +9,8 @@ fields, those named in the binding's RECORD_FIELDS setting (mw:env, space-separa
 (implementation_record), how it was checked (validation), the evidence and a note. Raising a change record goes
 through the tool itself (`midway tool change management`), as any other step does.
 """
+from __future__ import annotations
+
 import json
 import os
 import sys

@@ -10,6 +10,8 @@ merge request is clean at that moment. An approval is refused from a session tha
 bound itself to it or ran its gates (`records.authored`), whichever account it would approve as; and from one that made
 any of the change's commits, as git noted them (`commits.py`).
 """
+from __future__ import annotations
+
 import json
 import os
 import re

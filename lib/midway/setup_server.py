@@ -3,6 +3,8 @@
 Local only (127.0.0.1). One Ontology is held in memory behind a lock and saved after each confirmed write. Each fact
 goes where it belongs: what is personal to the install's own store, what is the business's to its repository.
 """
+from __future__ import annotations
+
 import errno
 import json
 import re

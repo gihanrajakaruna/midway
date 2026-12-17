@@ -16,6 +16,8 @@ it where a written rule alone did not:
 
 Settings `"folder_guard": false` turns both off. Both fail open: a check that cannot tell lets the session be.
 """
+from __future__ import annotations
+
 import json
 import os
 import re

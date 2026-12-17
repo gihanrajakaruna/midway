@@ -8,6 +8,8 @@ The two are kept apart: what is personal (the principal, their orchestrator, how
 install's own store, and what the business knows is only ever in the organisation's repository. Queries read both
 together, or one of them with a scope.
 """
+from __future__ import annotations
+
 import fcntl
 import re
 import subprocess

@@ -2921,28 +2921,20 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.midway("memory", "log", f"Check-in: by hand next {now + timedelta(minutes=30):%H:%M}")
         self.assertTrue(check(datetime.now()).startswith("OK the next check-in"), "a check-in since still counts")  # it was logged after `now`
 
-    def test_every_module_the_rule_hook_loads_runs_on_python_3_9(self):
-        """The hooks run on the system's python3, 3.9 on macOS, where `X | None` in an annotation fails unless annotations are
-        postponed; a fault in a hook lets everything through, so it would fail silently."""
+    def test_every_module_runs_on_python_3_9(self):
+        """The hooks run on the system's python3, 3.9 on macOS, and load more of Midway than their own modules (the home watch's
+        command, the launcher), where `X | None` in an annotation fails unless annotations are postponed; a fault in a hook lets
+        everything through, so it would fail silently."""
         import ast
-        lib, hook = MIDWAY.parents[1] / "lib" / "midway", MIDWAY.parents[1] / "hooks" / "rule-hook"
-        # what the hook loads, everything they load, and what those load as they are imported (later imports are the command line's)
-        direct = {n.names[0].name for n in ast.walk(ast.parse(hook.read_text())) if isinstance(n, ast.ImportFrom) and n.module == "midway"}
-        todo, seen = list(direct), set()
-        while todo:
-            name = todo.pop()
-            if name in seen or not (lib / f"{name}.py").exists():
-                continue
-            seen.add(name)
-            tree = ast.parse((lib / f"{name}.py").read_text())
-            found = [n for n in (ast.walk(tree) if name in direct else tree.body) if isinstance(n, ast.ImportFrom) and n.level == 1]
-            todo += [n.module or a.name for n in found for a in n.names]
+        root = MIDWAY.parents[1]
+        for file in [*sorted((root / "lib" / "midway").glob("*.py")), root / "hooks" / "rule-hook"]:
+            tree = ast.parse(file.read_text())
             postponed = any(isinstance(n, ast.ImportFrom) and n.module == "__future__" and any(a.name == "annotations" for a in n.names) for n in tree.body)
-            unions = [n.lineno for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AnnAssign)) for x in
-                      ([n.returns, *[a.annotation for a in n.args.args + n.args.kwonlyargs]] if isinstance(n, ast.FunctionDef) else [n.annotation])
+            unions = [n.lineno for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.AnnAssign)) for x in
+                      ([n.returns, *[a.annotation for a in n.args.posonlyargs + n.args.args + n.args.kwonlyargs + [n.args.vararg, n.args.kwarg] if a]]
+                       if not isinstance(n, ast.AnnAssign) else [n.annotation])
                       if x is not None and any(isinstance(y, ast.BinOp) and isinstance(y.op, ast.BitOr) for y in ast.walk(x))]
-            self.assertTrue(postponed or not unions, f"lib/midway/{name}.py:{unions[:1]} is loaded by the rule hook")
-        self.assertIn("homecheck", seen)
+            self.assertTrue(postponed or not unions, f"{file.relative_to(root)}:{unions[:1]}: `from __future__ import annotations`")
 
     def test_home_may_not_poll_and_is_told_the_watch(self):
         self.home()
@@ -3333,7 +3325,8 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
                      f"Review https://gitlab.example.com/example/app/-/merge_requests/7 at {head[:10]}",
                      f"Review https://github.com/example/app/pull/7 at {head[:10]}",
                      f"Review MR 7 at {head[:10]}", f"Please review PR #7 at {head[:10]}",
-                     f"Review !7 at {head[:10]}. Do not review the generated files.", f"Stacked on !6. Review !7 at {head[:10]}"):
+                     f"Review !7 at {head[:10]}. Do not review the generated files.", f"Stacked on !6. Review !7 at {head[:10]}",
+                     f"The reviewer flagged !6; please review !7 at {head[:10]}", f"Review !7 at {head[:10]}. Don't review the lockfile until the end."):
             self.assertIn("midway ready <project> 7", ask(text), text)
         self.assertEqual(self.call("mcp__other__send_message", session="cc-work", session_id="local_rev", message=f"Review !7 at {head[:10]}")[:6], "Midway",
                          "the app's message tool under another name")
