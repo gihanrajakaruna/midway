@@ -30,18 +30,18 @@ READY = HOME / "cache" / "review-ready.json"
 ASKING = 3  # seconds the code host has to answer, inside the hook's five
 FRESH = 12 * 3600  # seconds a head stays ready: its target moves on
 KEPT = 200
-BESIDE = 60  # characters after the word review within which a merge request is the one it asks about
 REVIEWERS = r"(re-?)?review(er|ing)?\b"
 # a merge request, as "!7", a link or in words
 NAMED = r"(?:[!#]|/(?:merge_requests|pull)/|\b(?:MR|PR|merge request|pull request)\s*[!#]?)(\d+)\b"
 REQUEST = re.compile(NAMED, re.I)
 COMMIT = re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,40}\b")
-# a merge request with a head of its own: "!7 at <head>", "!7's new head <head>", but not "#45 was fixed at <commit>"
-HEADED = re.compile(NAMED + r"(?=(?:(?!\b(?:fixed|merged|closed|done)\b)[^,.;!#\n]){0,25}?\b(?:at|head)\b[ :`(]{1,3}" + COMMIT.pattern + ")", re.I)
 SESSION = re.compile(r"\b(?:local_)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b")  # an id, whose parts are no commits
 # words that put a review off, so the message asks for none
 LATER = re.compile(r"\b(?:hold off|stand(?:ing)? by|wait (?:before|until|with)|not yet|(?:do not|don't) (?:start|review)(?: (?:it|this|any review|the (?:change|review|merge request|pull request)|[!#]\d+))?(?: at \S+)? (?:yet|until|before)|"
                    r"(?:do not|don't) (?:start|review)(?: [\w'-]+){0,5} \S*?" + NAMED + r"|not (?:final|ready|green))\b", re.I)
+# a sentence with the word review that asks for none: it says no review is needed, gives thanks for one, or closes it off
+UNASKED = re.compile(r"\b(?:no (?:[\w-]+ ){0,2}(?:re-?)?review|thanks|thank you|cancel\w*|will ask)\b|" + NAMED + r" (?:(?:was|is|has|been|now) ){0,2}merged\b", re.I)
+REVIEW = re.compile(r"\b(?:re-?)?review", re.I)
 TOOLS = {"Agent", "Task", "SendMessage", "start_session", "send_message"}  # by the name's last part, as hooks/rule-hook reads it
 
 HELPER = ("Midway: this helper would run on this session's own model. Make the same call with the `model` its work needs: the one "
@@ -82,23 +82,22 @@ def review(tool: str, args: dict) -> str:
         if not COMMIT.search(text):
             return ""
         title = title_of(str(args.get("to") or args.get("session_id") or ""))
-    asked = re.search(r"\b(?:re-?)?review\b", text, re.I) or re.search(r"\b(?:re-?)?review", text, re.I)  # "review" before "reviewer"
-    commits, named = COMMIT.findall(text), list(REQUEST.finditer(text))
+    commits, named = COMMIT.findall(text), {m.group(1) for m in REQUEST.finditer(text)}
+    asked = any(REVIEW.search(part) and not UNASKED.search(part) for part in re.split(r"(?<=[.?;])\s|\n", text))
     if not named or not commits or not asked or LATER.search(text) \
             or not re.match(str(given.get("reviewers") or REVIEWERS), title, re.I):
         return ""
-    # Words do not settle which head is asked about, and a review held up costs more than one asked too early. So a head that is
-    # ready for any merge request named lets the message through, unless it says plainly that another is asked for: the one
-    # beside the word review ("on !6, review !7": just after it, else the nearest) is given a head of its own ("!7 at <head>").
-    asks = min(named, key=lambda m: (not 0 <= m.start() - asked.start() <= BESIDE, abs(m.start() - asked.start()))).group(1)
-    plain, numbers = asks in {m.group(1) for m in HEADED.finditer(text)}, {m.group(1) for m in named}
+    # Words do not settle which of the commits and merge requests named is asked about, and a review held up costs more than one
+    # asked too early. So any head named that is ready lets the message through, and no number is guessed.
     fresh = {h: e for h, e in noted().items() if time.time() - e["time"] < FRESH}
-    ready = [e for h, e in fresh.items() if str(e.get("iid") or asks) in ({asks} if plain else numbers)
-             and any(h.startswith(c) or c.startswith(h) for c in commits)]
-    number = asks if plain or len(numbers) == 1 else "<number>"
-    if not ready:  # where it names more than one commit, words do not say which is the head
+    ready = [e for h, e in fresh.items() if any(h.startswith(c) or c.startswith(h) for c in commits)]
+    number = named.pop() if len(named) == 1 else "<number>"
+    if not ready:
         return NOT_READY.format(sha=commits[0] if len(set(commits)) == 1 else "<head>", iid=number)
-    # a second request often names the head before, the target or a fix as well, and words do not tell which is which: the host does
+    if len({(e.get("project"), e.get("iid")) for e in ready}) > 1:
+        return ""
+    # a second request often names the head before, the target or a fix as well: where all that is ready is one request's, the host
+    # says whether its head has moved since
     newest = max(ready, key=lambda e: e["time"])
     now = head_now(newest)
     return "" if not now or any(now.startswith(h) for h in fresh) else NOT_READY.format(sha=now[:12], iid=newest.get("iid") or number)

@@ -3386,18 +3386,21 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         ready.parent.mkdir(parents=True, exist_ok=True)
         ready.write_text(json.dumps({"d1" + "d" * 38: {"time": time.time(), "host": "gitlab", "project": "example/app", "iid": "6"}}))
         ask = lambda text: self.call("SendMessage", session="cc-work", to="local_rev", message=text)  # noqa: E731
-        for text in (f"Review !7 at {head[:10]}, stacked on !6 at d1dddddddd",
-                     f"Review https://gitlab.example.com/example/app/-/merge_requests/7 at {head[:10]}",
+        for text in (f"Review https://gitlab.example.com/example/app/-/merge_requests/7 at {head[:10]}",
                      f"Review https://github.com/example/app/pull/7 at {head[:10]}",
                      f"Review MR 7 at {head[:10]}", f"Please review PR #7 at {head[:10]}",
-                     f"Review !7 at {head[:10]}. Do not review the generated files.", f"Stacked on !6. Review !7 at {head[:10]}",
-                     f"The reviewer flagged !6; please review !7 at {head[:10]}", f"Review !7 at {head[:10]}. Don't review the lockfile until the end."):
+                     f"Review !7 at {head[:10]}. Do not review the generated files.", f"Review !7 at {head[:10]}. Don't review the lockfile until the end."):
             self.assertIn("midway ready <project> 7", ask(text), text)
         self.assertEqual(self.call("mcp__other__send_message", session="cc-work", session_id="local_rev", message=f"Review !7 at {head[:10]}")[:6], "Midway",
                          "the app's message tool under another name")
         self.assertIn("--sha <head>", ask(f"Re-review !7: main at c3d4e5f6a7 is merged in, new head {head[:10]}"), "it cannot tell which is the head")
-        self.assertIn("<project> 7 ", ask(f"!7's new head {head[:10]} is for you to review, as you did before. Its pipeline is green and nothing else has changed; !8 comes next"),
-                      "named just before the word, not far after it")
+        for text in (f"Stacked on !6. Review !7 at {head[:10]}", f"The reviewer flagged !6; please review !7 at {head[:10]}", f"!6 has merged. Please review {head[:10]} on !7.",
+                     f"Review the fix for #45, merge request !7, at {head[:10]}."):
+            self.assertIn("<project> <number> ", ask(text), "it does not guess which is meant")
+        self.assertEqual(ask(f"Review !7 at {head[:10]}, stacked on !6 at d1dddddddd"), "", "a head it names is ready: words do not say which is asked about")
+        for text in (f"!7 is merged as {head[:10]}, thanks for the review.", f"!7 was merged at {head[:10]}; no further review is needed.", f"No re-review of !7 at {head[:10]} is needed: only the changelog changed.",
+                     f"I will ask for a review of !7 at {head[:10]} once the pipeline is green.", f"Cancel the review of !7 at {head[:10]}"):
+            self.assertEqual(ask(text), "", text)
         for text in (f"Please don't review the app's !7 at {head[:10]}: a new head is coming", f"Don't start a review round on !7 at {head[:10]}. An answer is due",
                      f"Do not review !7 yet: {head[:10]} is still building", f"Don't start until !7 at {head[:10]} is green",
                      f"Don't review the change yet: !7 at {head[:10]} is building", f"Do not start any review until CI passes on !7 at {head[:10]}"):
@@ -3405,7 +3408,6 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         for text in (f"Do not review merge request 7 at {head[:10]}: a fix is coming.", f"Don't review MR 7 at {head[:10]}, a fix is coming",
                      f"Don't review https://gitlab.example.com/example/app/-/merge_requests/7 at {head[:10]}, a fix is coming."):
             self.assertEqual(ask(text), "", text)
-        self.assertIn("<project> <number> ", ask(f"Review the fix for #45, merge request !7, at {head[:10]}."), "it does not guess which is meant")
         kept = ready.read_text()
         ready.write_text(json.dumps({head: {"time": time.time(), "host": "gitlab", "project": "example/app", "iid": "7"}}))
         for text in (f"Review the fix for #45, merge request !7, at {head[:10]}.", f"Re-review: !6 has merged, so !7 at {head[:10]} is now level with main.",
@@ -3417,9 +3419,13 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
                      f"Re-review please: !6 merged as d9e8f7a6b5, so !7 is now at {head[:10]}"):
             self.assertEqual(ask(text), "", text)
         ready.write_text(kept)  # !6 is ready, !7 is not
-        for text in (f"Review #7 at {head[:10]}. It builds on PR 6 at d1dddddddd", f"Review #7 at {head[:10]}; PR 6 merged",
-                     f"!6 is merged, so !7 is for review at {head[:10]}"):
-            self.assertIn("<project> 7 ", ask(text), text)
+        self.assertIn("<project> <number> ", ask(f"Review #7 at {head[:10]}; PR 6 merged"))
+        both = {head: {"time": time.time() - 60, "host": "gitlab", "project": "example/app", "iid": "7"}, **json.loads(kept)}
+        ready.write_text(json.dumps(both))  # !6 was noted later, and the host gives another head for it
+        for text in (f"Review !7, head {head[:10]}. It is stacked on !6, which you reviewed at d1dddddddd.", f"Re-review !7\nHead: {head[:10]}\nStacked on: !6 (reviewed at d1dddddddd)",
+                     f"!7's new head {head[:10]} is for review. It is stacked on !8 at e1eeeeeeee.", f"Thanks for the review of !8 at e1eeeeeeee. Please review !7 at {head[:10]}."):
+            self.assertEqual(ask(text), "", text)
+        ready.write_text(kept)
         self.assertIn("not found", self.midway("ready", "example/app", "77", "--sha", head, ok=False))
         self.assertNotIn(head, ready.read_text(), "a merge request that is not there notes nothing")
         # the host is asked for the head for at most three seconds, on GitLab and on GitHub
