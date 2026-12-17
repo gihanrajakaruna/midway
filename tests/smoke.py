@@ -3783,6 +3783,10 @@ sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}
         self.assertLess(message.index(first), message.index("hand-over"), "home writes RUNNING before it reads anything")
         self.assertIn('list_task_runs with taskId "alex-checkin-watchdog"', watchdog, "it finds its own runs by its task's id")
         self.assertNotIn("titled exactly \"Alex check-in watchdog\"", watchdog, "never by its title, which the principal may change")
+        check, tidy = watchdog.index(f"`{launcher} watchdog check`"), watchdog.index("archive_session")
+        self.assertLess(check, tidy, "the check runs before any archive: auto mode gives no verdict on a command beside one")
+        self.assertIn("in a response of its own", watchdog[:check + 200], "and alone")
+        self.assertIn("in a response of its own", watchdog[tidy - 300:tidy + 300], "as each archive is")
         skill = (MIDWAY.parents[1] / "skills" / "sessions" / "SKILL.md").read_text()
         for command in ("restart arm", "restart running", "restart task", "watchdog task"):
             self.assertIn(f"midway {command}", skill)
