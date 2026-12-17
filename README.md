@@ -128,7 +128,7 @@ Placeholders such as `{name}` are shell-quoted, secret values travel on stdin, a
 | `midway jobs list` / `install` / `run <job>` | The refresh jobs |
 | `midway routines` / `show <id>` / `install` / `ran <id>` / `--check` | The scheduled routines the install depends on (watchdog, restart task, refresh jobs, its own from the ontology): present, missing or stale, each one's exact prompt, and scheduling the jobs (a job a desktop task runs instead is taken off this machine's schedule; any other disabled here by hand is left alone) |
 | `midway memory threads` | The orchestrator's open work |
-| `midway status` / `decisions` | Every open thread in two lists, and the decisions made lately with their sources |
+| `midway status` / `decisions` | Every open thread in two lists, and the decisions made lately with their sources; `status --cost` shows what each session has cost |
 | `midway record status <name>` | Where a run record's gates stand: inventory, contract, verifier |
 | `midway update` / `--skip` | Take the newer Midway the marketplace it came from offers, or stop offering that version |
 | `midway restart arm`, `running`, `check`, `task --home <id>` | Clear the home session to load a new version and make sure it comes back: the state file its restart task reads, and that task's prompt |

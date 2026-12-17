@@ -7,6 +7,7 @@ Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor ve
 A session hears a rule with a note once, and what each session costs can be read.
 
 - The rules that go with a prompt (the standing ones, and those its words call for) go in full with the principal's own words, every time, and with anything else that starts a turn (another session's note, a finished background task) once in a context: a clear or a compaction starts another. Rules beside a tool call or a failure are as before.
+- `midway status --cost` (`--days N`) shows what each session has cost, its helpers included, most first: counted from Claude Code's transcripts with no model, at list price in US dollars, with a session that cleared and the runs of one scheduled task each on one line (`lib/midway/costs.py`). `midway status` ends with one line naming the session past US$40 in the day. Settings `"cost": {"warn": 40, "prices": {}}`: the amount (0 is off), and prices for models Midway does not know, which it names rather than counts as free.
 
 ## 0.14.0
 
