@@ -3064,16 +3064,17 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         subprocess.run(["git", "init", "-q"], cwd=home, check=True)  # a home that committed an earlier hand-over
         subprocess.run(["git", "add", "-f", "restart/handover.md"], cwd=home, check=True)
         token, key = "ghp_" + "A1b2" * 9, "-----BEGIN RSA PRIVATE KEY-----\nMIIEkeybody\n-----END RSA PRIVATE KEY-----"
+        pgp = "-----BEGIN PGP PRIVATE KEY BLOCK-----\nPGPkeybody\n-----END PGP PRIVATE KEY BLOCK-----"
         jwt = "eyJ" + "a" * 30 + "." + "b" * 30 + "." + "SIGNATURE"
         transcript.write_text("\n".join(json.dumps(x) for x in (
-            entry(f"Use this token: {token}, then github_pat_11ABCrest and {jwt}\n{key}", "human"), reply({"type": "text", "text": "CI is red on a flaky test. Shall I re-run it, or wait for you?"}),
+            entry(f"Use this token: {token}, then github_pat_11ABCrest and {jwt}\n{key}\n{pgp}", "human"), reply({"type": "text", "text": "CI is red on a flaky test. Shall I re-run it, or wait for you?"}),
             entry([{"type": "text", "text": "Base directory for this skill: SKILL TEXT"}], isMeta=True), reply({"type": "text", "text": "Shall I wait, then?"}),
             entry("Another Claude session sent a message: NOTE", "peer"), reply({"type": "text", "text": "Noted the reviewer's report."}),
             entry("<task-notification>the watch ended</task-notification>", "task-notification"), reply({"type": "text", "text": "Quiet for 50 minutes: handing over."}),
             entry("This session is being continued from a previous conversation. SUMMARY", isCompactSummary=True))) + "\n")
         self.midway("restart", "handover", stdin="As before.", env=mine)
         text = file.read_text()
-        for secret in (token[4:], "11ABCrest", "SIGNATURE", "MIIEkeybody"):
+        for secret in (token[-12:], "11ABCrest", "SIGNATURE", "MIIEkeybody", "PGPkeybody"):
             self.assertNotIn(secret, text, "a secret is left out whole")
         self.assertIn("Use this token", text)
         self.assertIn("Shall I re-run it", text, "the last replies are the ones to the principal")

@@ -168,7 +168,7 @@ def handover(own: str) -> str:
              "## Open threads\n" + ("\n".join(threads) or "None."),
              "## Your log, the last day\n" + ("\n".join(f"- {line}" for line in memory.recent(24)[-40:]) or "Nothing.")]
     from .org import SECRET  # it finds where a secret starts: what follows it, to the next space or the key's end, goes too
-    whole = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)|(?:" + SECRET.pattern + r")[^\s\"'`<>]*", re.S)
+    whole = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY[A-Z ]*-----.*?(?:-----END [A-Z ]*PRIVATE KEY[A-Z ]*-----|\Z)|(?:" + SECRET.pattern + r")[^\s\"'`<>]*", re.S)
     parts = [whole.sub("[a secret, left out]", p) for p in parts]
     ignore = HOME / ".gitignore"
     try:
