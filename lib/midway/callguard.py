@@ -35,7 +35,7 @@ REQUEST = re.compile(r"[!#](\d+)\b|/(?:merge_requests|pull)/(\d+)\b|\b(?:MR|PR)\
 COMMIT = re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,40}\b")
 SESSION = re.compile(r"\b(?:local_)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b")  # an id, whose parts are no commits
 # words that put a review off, so the message asks for none
-LATER = re.compile(r"\b(?:hold off|stand(?:ing)? by|wait (?:before|until|with)|not yet|(?:do not|don't) (?:start|review)\b[^.;:]{0,40}?\b(?:yet|until|before)|not (?:final|ready|green))\b", re.I)
+LATER = re.compile(r"\b(?:hold off|stand(?:ing)? by|wait (?:before|until|with)|not yet|(?:do not|don't) (?:start|review)(?: (?:it|this|any review|the (?:change|review|merge request|pull request)|[!#]\d+))?(?: at \S+)? (?:yet|until|before)|not (?:final|ready|green))\b", re.I)
 TOOLS = {"Agent", "Task", "SendMessage", "start_session", "send_message"}  # by the name's last part, as hooks/rule-hook reads it
 
 HELPER = ("Midway: this helper would run on this session's own model. Make the same call with the `model` its work needs: the one "
@@ -75,7 +75,8 @@ def review(tool: str, args: dict) -> str:
         if not COMMIT.search(text):
             return ""
         title = title_of(str(args.get("to") or args.get("session_id") or ""))
-    asked, commits = re.search(r"\b(?:re-?)?review", text, re.I), COMMIT.findall(text)
+    asked = re.search(r"\b(?:re-?)?review\b", text, re.I) or re.search(r"\b(?:re-?)?review", text, re.I)  # "review" before "reviewer"
+    commits = COMMIT.findall(text)
     # the merge request asked about is the first named after the word review, else the last before it: "on !6, review !7" asks about 7
     named = sorted(REQUEST.finditer(text), key=lambda m: (m.start() < asked.start(), abs(m.start() - asked.start()))) if asked else []
     number = next((n for n in named[0].groups() if n), "") if named else ""

@@ -3149,7 +3149,8 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
                      f"Review https://gitlab.example.com/example/app/-/merge_requests/7 at {head[:10]}",
                      f"Review https://github.com/example/app/pull/7 at {head[:10]}",
                      f"Review MR 7 at {head[:10]}", f"Please review PR #7 at {head[:10]}",
-                     f"Review !7 at {head[:10]}. Do not review the generated files.", f"Stacked on !6. Review !7 at {head[:10]}"):
+                     f"Review !7 at {head[:10]}. Do not review the generated files.", f"Stacked on !6. Review !7 at {head[:10]}",
+                     f"The reviewer flagged !6; please review !7 at {head[:10]}", f"Review !7 at {head[:10]}. Don't review the lockfile until the end."):
             self.assertIn("midway ready <project> 7", ask(text), text)
         self.assertEqual(self.call("mcp__other__send_message", session="cc-work", session_id="local_rev", message=f"Review !7 at {head[:10]}")[:6], "Midway",
                          "the app's message tool under another name")
