@@ -1223,7 +1223,12 @@ id:account-group-a a mw:TestAccount ; mw:forEnvironment id:environment-test ; mw
             id:binding-changes a mw:Binding ; rdfs:label "Changes CLI" ; mw:mode "cli" ;
                 mw:operation "show=echo record {id}" , "close=echo closed {id} as {status} because {reason}" .
         """, graph="tools")
-        self.assertIn("record CHG-1", self.midway("change", "show", "CHG-1"))
+        mine = {"CLAUDE_CODE_SESSION_ID": "cc-work", "CLAUDE_CODE_HOST_SESSION_ID": "local_work"}
+        stage = Path(self.env["MIDWAY_HOME"]) / "cache" / "stages" / "local_work.json"
+        self.assertIn("record CHG-1", self.midway("change", "show", "CHG-1", env=mine))
+        self.assertFalse(stage.exists(), "reading a change ends no stage")
+        self.midway("change", "close", "CHG-1", "--as", "Completed", env=mine)
+        self.assertIn("Closing CHG-1", stage.read_text())
         self.assertIn("closed CHG-1; true as Failed because it broke",  # one quoted word each: the ; is never run
                       self.midway("change", "close", "CHG-1; true", "--as", "Failed", "--reason", "it broke"))
 
