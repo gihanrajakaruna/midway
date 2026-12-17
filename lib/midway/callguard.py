@@ -15,26 +15,26 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import time
 from datetime import datetime
+from urllib.parse import quote
 
 from . import homewatch
 from .home import HOME, settings
 
 GENERAL = {"", "general-purpose", "claude", "Explore"}
-# {sha: {"at", "time", "why"}}: the heads whose gates held, or that were excepted
+# {sha: {"at", "time", "why", "host", "project", "iid"}}: the heads whose gates held, or that were excepted
 READY = HOME / "cache" / "review-ready.json"
+ASKING = 3  # seconds the code host has to answer, inside the hook's five
 FRESH = 12 * 3600  # seconds a head stays ready: its target moves on
 KEPT = 200
 REVIEWERS = r"(re-?)?review(er|ing)?\b"
-LATER = re.compile(r"\W*(?:please )?(?:hold off|stand by|wait|not yet|(?:do not|don't) (?:start|review))\b", re.I)  # opens no request
 REQUEST = re.compile(r"[!#](\d+)\b")
 COMMIT = re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,40}\b")
 SESSION = re.compile(r"\b(?:local_)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b")  # an id, whose parts are no commits
-# The head a second request is for, where it also names the one before ("moved from a to b", "new head b", "re-review at b")
-BEFORE = re.compile(r"\bfrom\W{0,3}[0-9a-f]{8,40}\b")
-MOVED = re.compile(r"(?:\bnew head\b[^.;\n]{0,30}?|\bhead is now\b|\bnow (?:at|on)\b|->|→|\.{2,3}|\bre-?review\b[^.;\n]{0,40}?\bat\b"
-                   r"|\b(?:moved|moves|changed|went|updated)\b[^.;\n]{0,40}?\bto\b)\W{0,4}(" + COMMIT.pattern + ")", re.I)
+# words that put a review off, so the message asks for none
+LATER = re.compile(r"\b(?:hold off|stand(?:ing)? by|(?:do not|don't) (?:start|review)|not (?:yet )?(?:final|ready|green))\b", re.I)
 TOOLS = {"Agent", "Task", "SendMessage", "mcp__ccd_session__start_session", "mcp__ccd_session_mgmt__send_message"}
 
 HELPER = ("Midway: this helper would run on this session's own model. Make the same call with the `model` its work needs: "
@@ -75,16 +75,31 @@ def review(tool: str, args: dict) -> str:
             return ""
         title = title_of(str(args.get("to") or args.get("session_id") or ""))
     number, commits = REQUEST.search(text), COMMIT.findall(text)
-    if not number or not commits or not re.search(r"\b(?:re-?)?review", text, re.I) or LATER.match(text) \
+    if not number or not commits or not re.search(r"\b(?:re-?)?review", text, re.I) or LATER.search(text) \
             or not re.match(str(given.get("reviewers") or REVIEWERS), title, re.I):
         return ""
-    heads = [h for h, e in noted().items() if time.time() - e["time"] < FRESH]
-    known = lambda c: any(h.startswith(c) or c.startswith(h) for h in heads)  # noqa: E731
-    moved = MOVED.search(BEFORE.sub("from", text))
-    if moved and not known(moved.group(1)):
-        return NOT_READY.format(sha=moved.group(1), iid=number.group(1))
-    # any other commit beside a ready one is the target, an earlier head or a fix, as far as can be told
-    return "" if any(map(known, commits)) else NOT_READY.format(sha=commits[0], iid=number.group(1))
+    ready = [e | {"head": h} for h, e in noted().items() if time.time() - e["time"] < FRESH and any(h.startswith(c) or c.startswith(h) for c in commits)]
+    if not ready:
+        return NOT_READY.format(sha=commits[0], iid=number.group(1))
+    # a second request often names the head before, the target or a fix as well, and words do not tell which is which: the host does
+    now = head_now(max(ready, key=lambda e: e["time"]))
+    return "" if not now or any(now.startswith(e["head"]) for e in ready) else NOT_READY.format(sha=now[:12], iid=number.group(1))
+
+
+def head_now(entry: dict) -> str:
+    """The head of this merge request or pull request now; "" when the code host does not say in time, which refuses nothing."""
+    project, iid = str(entry.get("project") or ""), str(entry.get("iid") or "")
+    command, keys = (["gh", "api", f"repos/{project}/pulls/{iid}"], ("head", "sha")) if entry.get("host") == "github" else \
+        (["glab", "api", f"projects/{quote(project, safe='')}/merge_requests/{iid}"], ("sha",))
+    if not project or not iid:
+        return ""
+    try:
+        found = json.loads(subprocess.run(command, capture_output=True, text=True, timeout=ASKING, check=True).stdout)
+        for key in keys:
+            found = found[key]
+        return found if isinstance(found, str) else ""
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return ""
 
 
 def refuse(event: dict) -> str:
@@ -99,9 +114,9 @@ def noted() -> dict[str, dict]:
     return {h: e for h, e in homewatch.read(READY).items() if isinstance(e, dict) and isinstance(e.get("time"), (int, float))}
 
 
-def passed(sha: str, why: str) -> None:
+def passed(sha: str, why: str, host: str = "", project: str = "", iid: str = "") -> None:
     """Note that a review of this head may be asked for, keeping the newest."""
-    keep({**noted(), sha: {"at": f"{datetime.now():%Y-%m-%d %H:%M}", "time": time.time(), "why": why}})
+    keep({**noted(), sha: {"at": f"{datetime.now():%Y-%m-%d %H:%M}", "time": time.time(), "why": why, "host": host, "project": project, "iid": iid}})
 
 
 def failed(sha: str) -> None:

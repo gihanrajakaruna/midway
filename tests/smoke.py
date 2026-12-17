@@ -3058,14 +3058,18 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertIn("ready", self.midway("ready", "example/app", "7", "--sha", head[:9]), "a short commit, as the refusal prints it")
         self.assertEqual(ask(text=f"Review !7 at {head}"), "")
         self.assertEqual(ask(text=f"Any news on the review of !7 at {head[:8]}?"), "", "the same head again")
-        # the next head, named beside the one this reviewer was asked for before
-        self.assertIn("b1b1b1b1", ask(text=f"Please re-review !7: it moved from {head[:8]} to b1b1b1b1b1"))
-        for moved in (f"Re-review !7, new head for review: b1b1b1b1b1 (was {head[:8]})", f"Re-review !7, {head[:8]} -> b1b1b1b1b1", f"!7: please re-review at b1b1b1b1b1, not {head[:8]}",
-                      "Review !7 at b1b1b1b1b1. Do not read the run record."):
-            self.assertIn("--sha b1b1b1b1b1", ask(text=moved), moved)
-        for told in ("Hold off on the review of !7: b1b1b1b1b1 is still building", f"Re-review !7 at {head[:10]}; it was b1b1b1b1b1 last time",
-                     f"On your review of !7 at {head[:10]}: finding 2 was fixed in c3d4e5f6a7", f"Review !7 at {head} against main at c3d4e5f6a7"):
+        # the host says which commit is the head, however the message names the others
+        new = "b1" + "b" * 38
+        for told in (f"Review !7 at {head}. main is now at c3d4e5f6a7, merged in", f"Re-review !7: what you raised at c3d4e5f6a7 is fixed, new head {head[:9]}"):
             self.assertEqual([ask(text=told), ask(text=told)], ["", ""], told)
+        (host / "mr.json").write_text(json.dumps({**mr, "sha": new}))
+        for told in (f"Please re-review !7: it moved from {head[:8]} to {new[:8]}", f"Findings fixed in {new[:8]}; re-review !7 (last reviewed {head[:8]})", f"Review !7 at {head}"):
+            self.assertIn(f"--sha {new[:12]}", ask(text=told), told)
+        self.assertEqual(ask(text=f"!7: hold off on the review, {new[:8]} is still building"), "")
+        self.assertIn("midway ready", ask(text=f"Review !7 at {new[:10]}. Do not read the run record."))
+        (host / "mr.json").write_text("not json")
+        self.assertEqual(ask(text=f"Re-review !7: it moved from {head[:8]} to {new[:8]}"), "", "the host does not say, so nothing is refused")
+        (host / "mr.json").write_text(json.dumps(mr))
         # what was ready no longer is: its target moved on, or time passed
         file = Path(self.env["MIDWAY_HOME"]) / "cache" / "review-ready.json"
         noted = json.loads(file.read_text())

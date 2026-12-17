@@ -157,7 +157,7 @@ def ready(project: str, iid: str, sha: str, why: str | None):
         sys.exit(f"Not ready for review: {'; '.join(problems)}. Ask once these are settled, or give a reason: --except \"<why>\".")
     if problems:
         memory.log(f"Review of {project} {iid} at {head[:10]} asked for as an exception ({'; '.join(problems)}): {why}")
-    callguard.passed(head, why or ("not read: " + "; ".join(unread) if unread else "gates held"))
+    callguard.passed(head, why or ("not read: " + "; ".join(unread) if unread else "gates held"), provider(), project, iid)
     print(f"{project} {iid} at {head[:10]}: " + (f"an exception, logged ({'; '.join(problems)})." if problems else
                                                 "ready for review" + (", as far as it could be read." if unread else ".")))
 
