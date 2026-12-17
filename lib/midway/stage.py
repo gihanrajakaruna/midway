@@ -26,7 +26,7 @@ CLEAR = ("Midway: {what} ends a stage, and this session holds {now:,} tokens, wh
          "is cheaper, and no less safe, from the run record. If work is left here: 1. `midway record add {record} state -` with the heads, links, "
          "approvals and open instructions (the principal's in their exact words), what you wait for and the next step. 2. `clear_session` on \"self\", then "
          "end the turn with your report; you are then started again with the record named. A clear stops this session's background commands, so "
-         "wait for one that still matters first. If nothing is left to do here, a deploy is under way, an approval the principal gave in this session is still to be used, the principal is talking to you in this session, or the "
+         "wait in this turn for one that still matters first: a turn that ends without the clear lets the ask go. If nothing is left to do here, a deploy is under way, an approval the principal gave in this session is still to be used, the principal is talking to you in this session, or the "
          "clear is refused, just end the turn: you are asked once.")
 
 

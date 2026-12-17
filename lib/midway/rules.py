@@ -21,10 +21,12 @@ from __future__ import annotations
 
 import json
 import re
+import time
 
 from .home import HOME, settings
 
 CACHE = HOME / "cache" / "rules.json"
+KEPT = 7 * 86400  # seconds the rule hook's note of what a session heard is kept
 GATES = ("folder-guard", "window-guard", "contract-gate", "verifier-gate")  # as shapes.ttl lists them
 STANDING_ROOM = 2000  # characters of standing rules beside every prompt before Midway warns
 TRIGGER = re.compile(r"(tool|prompt|failure) (.+?)(?: when (.+))?")
@@ -113,6 +115,12 @@ def compile(o) -> list[str]:
     """Write cache/rules.json for the rule hook. Gives the warnings: a trigger that cannot be read (left out), and
     standing rules past their room."""
     warnings, triggers, standing = [], [], []
+    try:  # what each session heard: a session not heard from in a week is over
+        for old in (HOME / "cache" / "rules-shown").glob("*.json"):
+            if time.time() - old.stat().st_mtime > KEPT:
+                old.unlink()
+    except OSError:
+        pass
     for rule in rows(o):
         entry = {"id": rule["id"], "label": rule["label"], "statement": rule["statement"]}
         on = []

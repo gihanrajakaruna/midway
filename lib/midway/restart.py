@@ -12,6 +12,7 @@ in from the ontology and the launcher, for the orchestrator to give the schedule
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -134,8 +135,8 @@ def said(transcript: str) -> tuple[list[tuple[str, str]], list[str]]:
         elif text and not kind and not entry.get("isMeta") and homecheck.principals(text):
             found.append((at, text, "guessed"))
             theirs = True
-        elif text and not entry.get("isMeta") and not any(b.get("type") == "tool_result" for b in blocks):  # a skill's text is meta
-            theirs = False  # a session's note, a wake-up: what home says next is not to the principal
+        elif text and entry.get("type") == "user" and not entry.get("isMeta") and not any(b.get("type") == "tool_result" for b in blocks):  # a skill's text is meta
+            theirs = False  # a turn a session's note or a wake-up began is not the principal's; one that arrives in their turn (an attachment) leaves it theirs
     kept = [(at, text) for at, text, how in found if how != "guessed" or not marks]
     return kept, ([r for r, to in replies if to] or [r for r, _ in replies])[-2:]
 
@@ -275,6 +276,23 @@ REMINDER = ("If this is the home session: make sure `midway home wait` still run
             "again if not), so home is woken when something needs it and the watchdog sees it is live.")
 
 
+def forget_prompt_rules(session: str) -> None:
+    """Takes the rules said with prompts out of what hooks/rule-hook notes as heard in this session; those beside a tool call or
+    a failure keep their times, as they wait the same minutes whatever the context holds."""
+    import fcntl
+    shown = HOME / "cache" / "rules-shown"
+    file = shown / (re.sub(r"[^A-Za-z0-9_-]", "_", session)[:120] + ".json")
+    if not file.exists():
+        return
+    with (shown / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        heard = json.loads(file.read_text(encoding="utf-8"))
+        kept = {k: v for k, v in heard.items() if not k.startswith("prompt ")}
+        tmp = file.with_name(file.name + f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(kept, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(file)
+
+
 def compact_hook(when: str) -> None:
     """The PreCompact hook prints KEEP; the SessionStart hook for a compaction prints the sessions this one follows and the
     check-in reminder. Neither ever fails: a PreCompact hook that exits 2 blocks the compaction (hooks.json adds `|| true`
@@ -286,6 +304,11 @@ def compact_hook(when: str) -> None:
     if when == "before":
         print(KEEP)
         return
+    if session:  # the rules it heard with prompts may be gone from its context, so hooks/rule-hook says them again
+        try:
+            forget_prompt_rules(session)
+        except Exception:  # noqa: BLE001
+            pass
     try:
         from . import homecheck
         homecheck.compacted(session)

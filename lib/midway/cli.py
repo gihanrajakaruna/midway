@@ -449,6 +449,13 @@ def context(_):
     print(session_context(o, synced, updates.session_note(), folder=started_again(event) + folder_note(o, event) + limits.offer())[0])
 
 
+def status(args) -> None:
+    from . import costs, memory
+    if args.cost:
+        return print(costs.report(args.days))
+    print("\n\n".join(t for t in (memory.status(), costs.today()) if t))
+
+
 def hook_event() -> dict:
     """The hook's event on stdin; {} run by hand."""
     try:
@@ -785,9 +792,11 @@ def main():
     dl.add_argument("--hours", type=float, default=24)
     dl.set_defaults(fn=lambda a: print("\n".join(__import__("midway.memory", fromlist=["decisions"]).decisions(a.hours))
                                        or f"No decision logged in the last {a.hours:g} hours."))
-    sub.add_parser("status", help="every open thread in two lists: being worked on now, and waiting on the principal or parked; "
-                                  "with each run record's gates").set_defaults(
-        fn=lambda a: print(__import__("midway.memory", fromlist=["status"]).status()))
+    st = sub.add_parser("status", help="every open thread in two lists: being worked on now, and waiting on the principal or parked; "
+                                       "with each run record's gates; or, with --cost, what each session has cost")
+    st.add_argument("--cost", action="store_true", help="what each session has cost today, at list price, from Claude Code's transcripts")
+    st.add_argument("--days", type=int, default=1, help="with --cost: so many days, today included")
+    st.set_defaults(fn=status)
 
     rec = sub.add_parser("record", help="the run record of a piece of work: its frame, a time-stamped line per stage and event, "
                                         "and the run's evaluation of itself").add_subparsers(dest="record", required=True)

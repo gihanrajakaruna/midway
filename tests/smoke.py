@@ -2020,6 +2020,111 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         broken.write_text("{not json")
         self.assertEqual(self.rule_hook(push), {})  # fails open
 
+    def test_a_prompts_rules_go_with_a_note_once_in_a_context(self):
+        self.add(INSTALL, graph="install")
+        self.add(self.RULES, graph="principal")
+        note = "<task-notification>\n<status>completed</status>\n</task-notification>"
+        told = lambda text, session="s1": json.dumps(self.rule_hook(  # noqa: E731
+            {"hook_event_name": "UserPromptSubmit", "session_id": session, "prompt": text}))
+        self.assertIn("Answer first", told(note), "a session that has not heard them hears them with whatever comes first")
+        self.assertNotIn("Answer first", told(note))
+        self.assertNotIn("Answer first", told("<agent-message from=\"local_a\">Done.</agent-message>"))
+        self.assertIn("Answer first", told("Fix the export"), "with the principal's own words every time")
+        self.assertIn("Answer first", told("Fix the import"))
+        self.assertNotIn("Two lists", told("<agent-message from=\"local_a\">A status update.</agent-message>"), "its first note said status too")
+        self.assertIn("Two lists", told("Give me an update"))
+        self.assertIn("Answer first", told("/tracker:run Fix the export"), "a command they typed is their own words")
+        self.assertIn("Answer first", told("<command-message>tracker:run</command-message>\n<command-args>Fix it</command-args>"))
+        self.assertEqual(told(note), "{}")
+        self.midway("know", "reword", "id:rule-answer-first", "Answer first, in one line.")
+        self.assertIn("in one line", told(note), "new words are not the ones it heard")
+        self.assertEqual(told(note), "{}")
+        self.assertIn("Answer first", told(note, "s2"), "a clear gives a session a new id, and nothing it heard")
+        self.midway("compact-hook", "after", stdin=json.dumps({"session_id": "s1"}))
+        self.assertIn("Answer first", told(note), "a compaction may have dropped them")
+        self.assertNotIn("Answer first", told(note, "s2"))
+        alone = "<system-reminder>\nThe session \"Export\" finished a turn.\n</system-reminder>"
+        self.assertIn("Answer first", told(alone, "s3"))
+        self.assertEqual(told(alone, "s3"), "{}", "the app's own note alone holds no word of the principal's")
+        self.assertIn("Answer first", told("Fix the export", "s4"))
+        self.assertNotIn("Answer first", told(note, "s4"), "what came with the principal's words is heard too")
+        self.assertIn("Answer first", told("/loop check the CI", "s4"), "a command they typed")
+        self.assertEqual(told("/loop check the CI", "s4"), "{}", "the same command again is the loop waking itself")
+        self.assertIn("Answer first", told("/loop check the deploy", "s4"))
+        push = {"hook_event_name": "PreToolUse", "session_id": "s5", "tool_name": "Bash", "tool_input": {"command": "git push origin fix"}}
+        self.assertIn("Watch CI", json.dumps(self.rule_hook(push)))
+        self.midway("compact-hook", "after", stdin=json.dumps({"session_id": "s5"}))
+        self.assertEqual(self.rule_hook(push), {}, "a rule beside a call waits its minutes, compaction or not")
+        shown = Path(self.env["MIDWAY_HOME"]) / "cache" / "rules-shown"
+        os.utime(shown / "s4.json", (time.time() - 8 * 86400, time.time() - 8 * 86400))
+        self.midway("context")
+        self.assertFalse((shown / "s4.json").exists(), "a session not heard from in a week is over")
+        self.assertTrue((shown / "s5.json").exists())
+
+    def test_the_cost_report_counts_each_request_once_for_the_session_that_made_it(self):
+        config = self.sessions()
+        now = datetime.now().astimezone()
+        def said(ident, session, model="claude-opus-5-5", **usage):
+            return json.dumps({"type": "assistant", "timestamp": now.isoformat(), "sessionId": session,
+                               "message": {"id": ident, "model": model, "usage": usage}}) + "\n"
+        title = lambda text, kind="custom": json.dumps({"type": f"{kind}-title", f"{kind}Title": text}) + "\n"  # noqa: E731
+        one, two = config / "projects" / "-one", config / "projects" / "-two"
+        one.mkdir(parents=True)
+        two.mkdir(parents=True)
+        (one / "z-parent.jsonl").write_text(title("Parent") + said("m1", "z-parent", output_tokens=1_000_000))  # 20
+        (one / "a-fork.jsonl").write_text(title("Fork") + said("m1", "z-parent", output_tokens=1_000_000) + said("m2", "a-fork", output_tokens=500_000))  # 10
+        (one / "parts.jsonl").write_text(title("Parts") + title("Other", "ai") + said("m3", "parts", output_tokens=10)
+                                         + said("m3", "parts", output_tokens=2_250_000) + said("m4", "parts", model="<synthetic>"))  # 45
+        (one / "long.jsonl").write_text(title("Long") + said("m5", "long", model="claude-haiku-5-5", input_tokens=200_000))  # 0.02, five times
+        (two / "same.jsonl").write_text(title("Parent") + said("m6", "same", output_tokens=2_100_000))  # 42
+        out = self.midway("status", "--cost")
+        self.assertRegex(out, r"20\.00\s.*Parent \(-one\)", "a copied request is the session's that made it")
+        self.assertRegex(out, r"10\.00\s.*Fork")
+        self.assertRegex(out, r"42\.00\s.*Parent \(-two\)", "another project's session of the same title is another")
+        self.assertRegex(out, r"45\.00\s.*Parts", "the whole answer counts, and a title the principal gave is kept")
+        self.assertRegex(out, r"0\.10\s.*Long", "a long prompt costs more")
+        self.assertNotIn("synthetic", out)
+        self.assertIn("Past US$40 today at list price: Parts US$45.00; Parent (-two) US$42.00.", self.midway("status"), "each one past it")
+        self.settings(cost={"warn": "forty", "prices": {"claude-opus": ["1", 2, 3, 4, 5], "claude-new": [None, 1, 1, 1, 1]}})
+        self.assertRegex(self.midway("status", "--cost"), r"20\.00\s.*Parent", "settings that are no numbers are left out")
+        self.assertIn("Past US$40", self.midway("status"))
+
+    def test_what_each_session_costs_is_read_from_claude_codes_transcripts(self):
+        config = self.sessions()
+        folder = config / "projects" / "-repo"
+        now = datetime.now().astimezone()
+        def said(ident, at=now, model="claude-opus-5-5", speed="standard", **usage):
+            return json.dumps({"type": "assistant", "timestamp": at.isoformat(), "message": {"id": ident, "model": model, "content": "SECRET",
+                               "usage": {"speed": speed, **usage}}}) + "\n"
+        title = lambda text: json.dumps({"type": "custom-title", "customTitle": text}) + "\n"  # noqa: E731
+        hour = {"cache_creation": {"ephemeral_1h_input_tokens": 1_000_000, "ephemeral_5m_input_tokens": 0}, "cache_creation_input_tokens": 1_000_000}
+        one = said("m1", input_tokens=1_000_000, output_tokens=1_000_000, cache_read_input_tokens=10_000_000, **hour)  # 4 + 20 + 2 + 8
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "a.jsonl").write_text(title("The export") + one + one + said("m0", now - timedelta(days=2), output_tokens=1_000_000) + "not json\n")
+        (folder / "b.jsonl").write_text(title("The export") + one + said("m2", output_tokens=100_000))  # cleared: m1 is copied, m2 is 2
+        (folder / "b" / "subagents").mkdir(parents=True)
+        (folder / "b" / "subagents" / "agent-1.jsonl").write_text(said("m3", model="claude-haiku-5-5", output_tokens=1_000_000)  # 0.50
+                                                                  + said("m4", speed="fast", output_tokens=100_000))  # 4
+        (folder / "c.jsonl").write_text(title("Small") + said("m5", model="claude-new-9", output_tokens=10) + said("m6", output_tokens=50_000))
+        out = self.midway("status", "--cost")
+        self.assertRegex(out, r"40\.50\s.*The export")
+        self.assertRegex(out, r"1\.00\s.*Small")
+        self.assertIn("41.50", out)
+        self.assertIn("claude-new-9", out, "a model with no price is named, never counted as free")
+        self.assertNotIn("SECRET", out)
+        self.assertEqual(out.count("Past US$"), 1, "one warning")
+        week = self.midway("status", "--cost", "--days", "3")
+        self.assertRegex(week, r"60\.50\s.*The export")
+        self.assertIn("The export US$40.50.", week, "the warning is of today, whatever the days shown")
+        self.assertIn("Past US$40 today at list price: The export US$40.50.", self.midway("status"))
+        self.settings(cost={"warn": 50, "prices": {"claude-new": [0, 100000, 0, 0, 0]}})
+        out = self.midway("status", "--cost")
+        self.assertNotIn("Past US$", out)
+        self.assertRegex(out, r"2\.00\s.*Small", "an install's own price")
+        self.assertNotIn("Past US$", self.midway("status"))
+        self.settings(cost={"warn": 0})
+        self.assertNotIn("Past US$", self.midway("status"), "0 is off")
+
     def test_a_refusal_is_kept_for_the_next_check_in_and_the_record(self):
         self.gated()
         self.env["CLAUDE_CODE_SESSION_ID"] = "cc-work"
@@ -3083,7 +3188,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         entry = lambda content, origin=None, **more: {"type": "user", "timestamp": at, "message": {"content": content}, **({"origin": {"kind": origin}} if origin else {}), **more}  # noqa: E731
         reply = lambda *blocks: {"type": "assistant", "timestamp": at, "message": {"content": list(blocks)}}  # noqa: E731
         transcript.write_text("\n".join(json.dumps(x) for x in (
-            entry("Don't release it before Friday, whatever CI says.", "human"), entry("OLD " + "x" * 9000, "human"),
+            entry("Don't release it before Friday, whatever CI says.", "human"), reply({"type": "text", "text": "I will not."}), entry("OLD " + "x" * 9000, "human"),
             entry("Another Claude session sent a message: NOTE", "peer"), entry("A command's output", None),
             reply({"type": "tool_use", "id": "q1", "name": "AskUserQuestion", "input": {}}, {"type": "tool_use", "id": "b1", "name": "Bash", "input": {}},
                   {"type": "tool_use", "id": "q0", "name": "AskUserQuestion", "input": {}}),
@@ -3091,6 +3196,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
             entry([{"type": "tool_result", "tool_use_id": "q1", "content": "Use the second one"}, ]), entry([{"type": "tool_result", "tool_use_id": "b1", "content": "BASH OUTPUT"}]),
             {"type": "attachment", "timestamp": at, "attachment": {"type": "queued_command", "prompt": "And tell me first.", "origin": {"kind": "human"}}},
             entry([{"type": "text", "text": "<system-reminder>APP NOTE</system-reminder>Is it out?"}], "human"),
+            {"type": "attachment", "timestamp": at, "attachment": {"type": "queued_command", "prompt": "A NOTE that arrives in the middle of their turn", "origin": {"kind": "peer"}}},
             reply({"type": "text", "text": "Not yet. Shall I merge it?"}))) + "\n")
         mine = {"CLAUDE_CODE_SESSION_ID": "cc-home"}
         self.assertIn("what only you know", self.midway("restart", "handover", stdin=" \n", env=mine, ok=False))
@@ -3179,7 +3285,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         ended()
         self.assertEqual(self.finish(300000, session="cc-other"), "", "another session's stage")
         said = self.finish(300000, session="cc-work")
-        for words in ("Merging example/app 7", "300,000", "record add fix-export state", "clear_session"):
+        for words in ("Merging example/app 7", "300,000", "record add fix-export state", "clear_session", "wait in this turn"):
             self.assertIn(words, said)
         note = cache / "stages" / "local_work.json"
         held = note.read_text()
@@ -3473,6 +3579,22 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
                      f"Review the fix for #45, merge request !7, at {head[:10]}."):
             self.assertIn("<project> <number> ", ask(text), "it does not guess which is meant")
         self.assertEqual(ask(f"Review !7 at {head[:10]}, stacked on !6 at d1dddddddd"), "", "a head it names is ready: words do not say which is asked about")
+        for text in (f"Thanks for the thorough review of !7 at {head[:10]}.", f"Thank you for your careful review of !7 at {head[:10]}.", f"Thanks, the review of !7 at {head[:10]} was very useful.",
+                     f"Review no longer needed for !7 at {head[:10]}.", f"The review of !7 at {head[:10]} isn't needed.", f"The review of !7 at {head[:10]} is cancelled.",
+                     f"The review of !7 ({head[:10]}) is no longer needed.",
+                     f"Review of !7 at {head[:10]} cancelled.", f"Review cancelled: !7 at {head[:10]}", f"The review on !7 at {head[:10]} is cancelled", f"Review !7 at {head[:10]} is no longer needed.",
+                     f"No review needed: !7 at {head[:10]} goes back to its author. Their review notes are in the ticket.",
+                     f"Please don't review Core !7 at {head[:10]}: a new head is coming.\nOf the reviewers' points, three are not covered at {head[:10]}, and I'm fixing them now.",
+                     f"Please wait: !7 moves past {head[:10]}. Review that one in full when Core sends it."):
+            self.assertEqual(ask(text), "", text)
+        for text in (f"Review !7 at {head[:10]} when you can", f"Re-review !7 at {head[:10]} once more", f"Review !7 at {head[:10]} now that the tests do not fail",
+                     f"Review !7 at {head[:10]}. Do not review the lockfile in !7.", f"Do the review of !7 at {head[:10]}, which was rebased"):
+            self.assertIn("midway ready <project> 7 ", ask(text), f"a request, whatever its note of what changed or when: {text}")
+        for text in (f"Thanks, please re-review !7 at {head[:10]}", f"The lint is not fixed yet, review the rest of !7 at {head[:10]}", f"Review !7 at {head[:10]}, not !6",
+                     f"Please review !7 at {head[:10]} and tell me when you are done.", f"Please review !7 at {head[:10]} and report when done.", f"Please review !7 at {head[:10]} when you can.",
+                     f"Please review !7 at {head[:10]} once more.", f"Review !7 at {head[:10]} again now that the fixes are done.",
+                     f"Your review of !7 at {head[:10]} is needed.", f"A review of !7 at {head[:10]} is required.", f"!7 is ready at {head[:10]}: your review is needed."):
+            self.assertTrue(ask(text), text)
         for text in (f"!7 is merged as {head[:10]}, thanks for the review.", f"!7 was merged at {head[:10]}; no further review is needed.", f"No re-review of !7 at {head[:10]} is needed: only the changelog changed.",
                      f"I will ask for a review of !7 at {head[:10]} once the pipeline is green.", f"Cancel the review of !7 at {head[:10]}",
                      f"Stop reviewing !7 at {head[:10]}: a new head is coming.", f"Pause the review of !7 at {head[:10]}, I am pushing a fix.", f"The review of !7 at {head[:10]} is no longer needed.",

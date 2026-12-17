@@ -163,6 +163,20 @@ def principals(prompt: str) -> bool:
     return bool(words) and not NOTES.match(words) and not (typed and not Path("/" + typed.group(1)).exists())
 
 
+def is_note(prompt: str) -> bool:
+    """The prompt is a note to the session (another session's, a finished task's) and holds no word of the principal's; a
+    command they typed does."""
+    words = REMINDERS.sub("", prompt).strip()
+    found = NOTES.match(words)
+    return not words or bool(found) and found.group(1) != "command-"  # the app's own note alone holds no word of theirs
+
+
+def command(prompt: str) -> str:
+    """The command in the prompt, as typed or as the app writes it; "" for anything else. A wake-up repeats one word for word."""
+    words = REMINDERS.sub("", prompt).strip()
+    return words if TYPED.match(words) or words.startswith("<command-") else ""
+
+
 def prompt(event: dict) -> str:
     """The reminder beside the principal's message; "" beside anything else. A new message is a new reason to stop work.
     Anything else (a session's note, a wake-up) leaves a turn that is going on as it is, but one quiet for QUIET seconds is
