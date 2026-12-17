@@ -30,7 +30,8 @@ ASKING = 3  # seconds the code host has to answer, inside the hook's five
 FRESH = 12 * 3600  # seconds a head stays ready: its target moves on
 KEPT = 200
 REVIEWERS = r"(re-?)?review(er|ing)?\b"
-REQUEST = re.compile(r"[!#](\d+)\b")
+# a merge request, as "!7", a link or in words
+REQUEST = re.compile(r"(?:[!#]|/(?:merge_requests|pull)/|\b(?:MR|PR|(?i:merge request|pull request)) )(\d+)\b")
 COMMIT = re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,40}\b")
 SESSION = re.compile(r"\b(?:local_)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b")  # an id, whose parts are no commits
 # words that put a review off, so the message asks for none
@@ -59,8 +60,9 @@ def helper(args: dict) -> str:
 
 
 def title_of(session: str) -> str:
-    """The title of a session Claude Code runs here; "" when it is not known."""
-    return str((homewatch.sessions().get(session) or {}).get("name") or "")
+    """The title of a session Claude Code runs here, told by its id or by its title; "" when it is not known."""
+    live, name = homewatch.sessions(), re.sub(r" \[\w+\]$", "", session)
+    return str((live.get(session) or next((s for s in live.values() if s.get("name") == name), {})).get("name") or "")
 
 
 def review(tool: str, args: dict) -> str:
