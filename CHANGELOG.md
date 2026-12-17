@@ -2,6 +2,18 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## 0.14.0
+
+Sessions clear where it saves something, and lose nothing by it.
+
+- Home clears when it is quiet. The home watch tells home to clear once it has been quiet for 50 minutes with more than 160,000 tokens of context: just before the one-hour prompt cache lapses, when clearing still reads a warm cache. Clearing sooner costs about what it saves, and later the cost is already due. Settings `"home_limits": {"fresh": 160000, "rest": 50}` (`"fresh": 0` switches it off; with a five-minute cache, `"rest": 4`).
+- The hand-over is written by script. `midway restart handover` adds the principal's messages since the last clear in their exact words, their answers to question cards, home's last replies, the open threads and the day's log to what only home knows, which it takes on stdin and refuses to go without. The last one is kept beside it as `handover.md.prev`.
+- A work session clears where a stage ends (`lib/midway/stage.py`). After `midway merge` or `midway change close`, a session of the desktop app past 220,000 tokens whose work has a run record is held once at its end of turn and told how to clear. The home watch then tells home to start it again from the record. Settings `"stage_clear"` (tokens; false switches it off).
+- `midway ready` says to ask every reviewer for the head at once and to answer them all in one new head; the sessions skill says so too, and gives each merge request a session of its own.
+- The reviewer agent ends with one line a script can count: `Findings: 0 blocker, 2 major, 1 minor`.
+
+Measured and left out: refusing a second review of one head. Of 12 such rounds in a week, 8 were the second independent review a change needs, and in the rest the code had changed.
+
 ## 0.13.0
 
 Two more limits on what a session spends, checked at the call (`lib/midway/callguard.py`, run by the rule hook in every session):

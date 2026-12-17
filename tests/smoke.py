@@ -2952,6 +2952,106 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.settings(home_limits={"context": 0})
         self.assertEqual(self.finish(390000), "", "an install can switch it off")
 
+    def quiet(self, minutes: float, tokens: int, status: str = "shell") -> str:
+        """One look by the watch at a home that has been quiet this long, its last request holding this many tokens."""
+        transcript = self.sessions(home=(status, minutes, minutes)) / "projects" / "-repo" / "cc-home.jsonl"
+        transcript.write_text(json.dumps({"type": "assistant", "message": {"id": "a", "usage": {"input_tokens": 2, "cache_read_input_tokens": tokens - 2}}}) + "\n")
+        os.utime(transcript, (time.time() - minutes * 60,) * 2)
+        return self.look()
+
+    def test_a_quiet_home_is_told_to_clear_just_before_its_cache_lapses(self):
+        self.home()
+        self.assertEqual(self.quiet(40, 200000), "", "it may well be used again while the cache is warm")
+        self.assertEqual(self.quiet(51, 150000), "", "a small context is cheap to write again")
+        self.assertEqual(self.quiet(51, 200000, status="busy"), "")
+        self.assertEqual(self.quiet(70, 200000), "", "the cache has lapsed, so clearing would cost what it saves")
+        said = self.quiet(51, 200000)
+        for words in ("200,000", "restart handover", "principal's"):
+            self.assertIn(words, said)
+        self.assertEqual(self.look(), "", "told once")
+        self.settings(home_limits={"rest": 4})
+        self.assertIn("200,000", self.quiet(5, 200000), "an install whose cache lasts five minutes")
+        self.settings(home_limits={"fresh": 0})
+        self.assertEqual(self.quiet(51, 200000), "", "an install can switch it off")
+
+    def test_the_hand_over_is_written_by_script_with_the_principals_exact_words(self):
+        self.home()
+        self.midway("memory", "open", "--title", "Fix the export", "--session", "local_work", "--note", "Head 1a2b3c4d is in review")
+        transcript = self.sessions(home=("busy", 0, 0), work=("idle", 5, 5)) / "projects" / "-repo" / "cc-home.jsonl"
+        at = "2026-01-05T01:00:00.000Z"
+        entry = lambda content, origin=None, **more: {"type": "user", "timestamp": at, "message": {"content": content}, **({"origin": {"kind": origin}} if origin else {}), **more}  # noqa: E731
+        reply = lambda *blocks: {"type": "assistant", "timestamp": at, "message": {"content": list(blocks)}}  # noqa: E731
+        transcript.write_text("\n".join(json.dumps(x) for x in (
+            entry("Don't release it before Friday, whatever CI says.", "human"), entry("OLD " + "x" * 9000, "human"),
+            entry("Another Claude session sent a message: NOTE", "peer"), entry("A command's output", None),
+            reply({"type": "tool_use", "id": "q1", "name": "AskUserQuestion", "input": {}}, {"type": "tool_use", "id": "b1", "name": "Bash", "input": {}}),
+            entry([{"type": "tool_result", "tool_use_id": "q1", "content": "Use the second one"}, ]), entry([{"type": "tool_result", "tool_use_id": "b1", "content": "BASH OUTPUT"}]),
+            {"type": "attachment", "timestamp": at, "attachment": {"type": "queued_command", "prompt": "And tell me first.", "origin": {"kind": "human"}}},
+            entry([{"type": "text", "text": "<system-reminder>APP NOTE</system-reminder>Is it out?"}], "human"),
+            reply({"type": "text", "text": "Not yet. Shall I merge it?"}))) + "\n")
+        mine = {"CLAUDE_CODE_SESSION_ID": "cc-home"}
+        self.assertIn("what only you know", self.midway("restart", "handover", stdin=" \n", env=mine, ok=False))
+        said = self.midway("restart", "handover", stdin="Merge waits on CI for 1a2b3c4d.", env=mine)
+        file = Path(self.env["MIDWAY_HOME"]) / "restart" / "handover.md"
+        text = file.read_text()
+        for words in ("Merge waits on CI", "Don't release it before Friday, whatever CI says.", "Use the second one", "And tell me first.", '"Is it out?"',
+                      "Shall I merge it?", "t-001 [open] Fix the export · local_work (idle)", "Head 1a2b3c4d is in review"):
+            self.assertIn(words, text)
+        for words in ("NOTE", "BASH OUTPUT", "A command's output"):
+            self.assertNotIn(words, text)
+        self.assertIn("5 messages", said)
+        self.assertLess(text.index("before Friday"), text.index("Is it out?"), "in the order they were said")
+        with transcript.open("a") as fh:
+            fh.write(json.dumps(entry("Go ahead. " + "y" * 4000, "human")) + "\n")
+        self.assertIn("2 older left out", self.midway("restart", "handover", stdin="As before.", env=mine))
+        self.assertIn("2 earlier ones left out", file.read_text())
+        self.assertIn("Merge waits on CI", (file.parent / "handover.md.prev").read_text())
+
+    def test_a_session_past_its_size_is_told_once_to_clear_where_a_stage_ends(self):
+        self.home()
+        mine = {"CLAUDE_CODE_SESSION_ID": "cc-work", "CLAUDE_CODE_HOST_SESSION_ID": "local_work"}
+        ended = lambda env=mine: subprocess.run([sys.executable, "-c", "from midway import stage; stage.ended('Merging example/app 7')"],  # noqa: E731
+                                                env={**{k: v for k, v in self.env.items() if not k.startswith("CLAUDE_CODE_")}, **env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib")}, check=True)
+        self.record()
+        self.midway("record", "bind", "fix-export", env=mine)
+        self.assertEqual(self.finish(300000, session="cc-work"), "", "no stage has ended")
+        ended()
+        self.assertEqual(self.finish(300000, session="cc-other"), "", "another session's stage")
+        said = self.finish(300000, session="cc-work")
+        for words in ("Merging example/app 7", "300,000", "record add fix-export state", "clear_session"):
+            self.assertIn(words, said)
+        self.assertEqual(self.finish(300000, session="cc-work"), "", "asked once")
+        ended()
+        self.assertEqual(self.finish(200000, session="cc-work"), "", "small enough to carry on")
+        self.assertEqual(self.finish(300000, session="cc-work"), "", "and that stage is over")
+        self.settings(stage_clear=False)
+        ended()
+        self.assertEqual(self.finish(300000, session="cc-work"), "", "an install can switch it off")
+        self.settings(stage_clear=100000)
+        ended()
+        self.assertIn("150,000", self.finish(150000, session="cc-work"))
+        ended({"CLAUDE_CODE_SESSION_ID": "cc-term"})
+        self.assertEqual(self.finish(300000, session="cc-term"), "", "nothing starts a terminal's session again")
+        ended({"CLAUDE_CODE_SESSION_ID": "cc-free", "CLAUDE_CODE_HOST_SESSION_ID": "local_free"})
+        self.assertEqual(self.finish(300000, session="cc-free"), "", "no record to start again from")
+
+    def test_home_is_told_to_start_a_session_that_cleared_after_its_stage(self):
+        cache = self.home()
+        self.midway("memory", "open", "--title", "Fix the export", "--session", "local_work")
+        (cache / "stages").mkdir()
+        (cache / "stages" / "local_work.json").write_text(json.dumps({"session": "cc-before", "what": "Merging example/app 7", "record": "fix-export"}))
+        config = self.sessions(home=("idle", 1, 1), work=("idle", 1, 1))
+        said = self.look()
+        for words in ("cleared after Merging example/app 7", "record bind fix-export", "record show fix-export"):
+            self.assertIn(words, said)
+        self.assertEqual(self.look(), "", "told once")
+        (config / "projects" / "-repo" / "cc-work.jsonl").write_text(json.dumps({"type": "assistant", "message": {"usage": {"input_tokens": 90000}}}) + "\n")
+        self.told(9)
+        self.assertEqual(self.look(), "", "it is at work again")
+        (cache / "stages" / "local_work.json").write_text(json.dumps({"session": "cc-work", "what": "Merging example/app 7", "record": "fix-export"}))
+        self.sessions(home=("idle", 1, 1), work=("idle", 1, 1))
+        self.assertEqual(self.look(), "", "it was asked, and did not clear")
+
     def test_home_does_not_end_a_turn_with_open_work_and_no_watch(self):
         cache = self.home()
         self.assertEqual(self.finish(90000), "", "nothing is open")

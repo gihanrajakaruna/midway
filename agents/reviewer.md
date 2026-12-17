@@ -33,4 +33,6 @@ Status: DONE | PARTIAL | FAILED
 - Why: <what in the code makes it wrong>
 ## Evidence    the files and lines read for each finding and each clean area
 ## Not done    parts of the lens not checked, and why, or None
+Findings: <n> blocker, <n> major, <n> minor
 ```
+The last line is read by scripts: always there, with zeros, and nothing after it.

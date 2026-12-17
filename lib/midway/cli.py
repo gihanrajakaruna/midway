@@ -932,8 +932,9 @@ def main():
                                              "(the hooks; read the event on stdin)")
     cp.add_argument("when", choices=("before", "after"))
     cp.set_defaults(fn=lambda a: __import__("midway.restart", fromlist=["compact_hook"]).compact_hook(a.when))
-    rst = sub.add_parser("restart", help="clear the home session to load a new version and make sure it comes back: the state "
+    rst = sub.add_parser("restart", help="clear the home session and make sure it comes back: the hand-over, the state "
                                          "file the restart task reads, and that task's prompt").add_subparsers(dest="restart", required=True)
+    ho = rst.add_parser("handover", help="write the hand-over: what only home knows on stdin, the rest from its transcript, threads and log")
     ar = rst.add_parser("arm", help="write ARMED to the state file and print the time to fire the restart task at")
     ar.add_argument("--ahead", type=int, default=20, help="seconds ahead (default 20)")
     rr = rst.add_parser("running", help="write RUNNING to the state file: home's first step after a clear; names the hand-over")
@@ -941,7 +942,7 @@ def main():
     ck.add_argument("--wait", type=int, default=0, help="seconds to wait for RESTARTED (default 0)")
     tk = rst.add_parser("task", help="the restart task's prompt, filled in for this install")
     tk.add_argument("--home", required=True, help="home's session id (local_...)")
-    for parser in (ar, rr, ck, tk):
+    for parser in (ho, ar, rr, ck, tk):
         parser.set_defaults(fn=lambda a: __import__("midway.restart", fromlist=["main"]).main(a))
     wd = sub.add_parser("watchdog", help="whether the home session has stalled, and the hourly watchdog task's prompt"
                         ).add_subparsers(dest="watchdog", required=True)

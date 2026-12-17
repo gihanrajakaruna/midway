@@ -106,8 +106,8 @@ FRONT = "Midway, home: `midway home wait` watches for hours: run it with run_in_
 UNWATCHED = ("Midway, home: work is open, or a time you set is still to come, and nothing watches for it. Run `{watch}` with run_in_background true, then end your turn. "
              "It wakes you only when something needs you, so start no loop and set no wake-up.")
 FULL = ("Midway, home: your context holds {now:,} tokens and its limit is {limit:,}, since every wake reads all of it. Nothing is "
-        "lost by clearing: hand over now, in this turn. 1. Write {handover} (the sessions skill, Home's context, says what it "
-        "keeps). 2. `midway restart arm`, and give the time it prints to the restart task as its fireAt; read it back. "
+        "lost by clearing: hand over now, in this turn. 1. `midway restart handover`, with what only you know on stdin, writes "
+        "{handover} (sessions skill, Home's context). 2. `midway restart arm`, and give the time it prints to the restart task as its fireAt; read it back. "
         "3. `clear_session` on \"self\", and end the turn with no other step. If a step is refused, run `midway restart running`, say so and end the turn.")
 
 

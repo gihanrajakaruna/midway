@@ -160,7 +160,7 @@ def ready(project: str, iid: str, sha: str, why: str | None):
         memory.log(f"Review of {project} {iid} at {head[:10]} asked for as an exception ({'; '.join(problems)}): {why}")
     callguard.passed(head, why or ("not read: " + "; ".join(unread) if unread else "gates held"), host, project, iid)
     print(f"{project} {iid} at {head[:10]}: " + (f"an exception, logged ({'; '.join(problems)})." if problems else
-                                                "ready for review" + (", as far as it could be read." if unread else ".")))
+                                                "ready for review" + (", as far as it could be read" if unread else "") + ". Ask every reviewer for this head now, and answer all their findings in one new head."))
 
 
 def result_in(wanted: dict, found: list[dict], sha: str, since: str) -> str:
@@ -230,6 +230,8 @@ def ready_github(project: str, number: str, sha: str, wanted: list[dict]) -> tup
 
 def merge(project: str, iid: str, sha: str):
     (merge_github if provider() == "github" else merge_gitlab)(project, iid, sha)
+    from . import stage
+    stage.ended(f"Merging {project} {iid}")
 
 
 # ----- GitLab -----

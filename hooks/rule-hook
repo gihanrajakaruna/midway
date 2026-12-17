@@ -20,6 +20,8 @@ run record keeps its gates in records/<name>.d/state.json (lib/midway/records.py
 - In the home session, the home check (lib/midway/homecheck.py) adds its reminder to the principal's messages, refuses
   work, slow commands, polling and needless questions, and holds the end of a turn that leaves open work unwatched or home's
   context past its limit (lib/midway/homewatch.py).
+- Stop, after a merge or a closed change record: a session past its size is told once to clear and start again from its run
+  record (lib/midway/stage.py).
 - PreToolUse on a helper, a message or a new session: what the call may spend (lib/midway/callguard.py).
 
 It fails open: an event or file it cannot read changes nothing for the session.
@@ -224,12 +226,25 @@ def spend(event: dict) -> str:
         return ""
 
 
+def cleared(event: dict) -> str:
+    """Why a session that has just ended a stage of its work is held once, to clear (lib/midway/stage.py)."""
+    try:
+        if not any((CACHE / "stages").glob("*.json")):
+            return ""
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+        from midway import stage
+        return stage.hold(event, record_for(str(event.get("session_id") or "")))
+    except Exception:  # noqa: BLE001 - a fault in it ends the turn as usual
+        return ""
+
+
 def main() -> None:
     event = json.loads(sys.stdin.read() or "{}")
     kind = str(event.get("hook_event_name") or "")
     if kind == "Stop":
         if not stop(event):  # a turn the run record holds goes on, so home's is not over
             held_home = home(event, kind)
+            held_home = held_home or cleared(event)
             if held_home:
                 print(json.dumps({"decision": "block", "reason": held_home}))
         return
