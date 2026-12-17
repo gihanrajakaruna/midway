@@ -1,7 +1,7 @@
 """A work session clears where a stage of its work ends, and starts again from its run record.
 
 Every call a session makes reads its whole context again, so what it read to build a change is paid for all through the
-release of it. Where `midway merge` or `midway change close` ends a stage, it is noted here for the session that ran it; at
+release of it. Where `midway merge`, `midway change close` or `midway ready` ends a stage, it is noted here for the session that ran it; at
 that session's next end of turn, if its context is past the limit and a run record holds its work, the rule hook holds the
 turn once and says how to clear. It never asks twice for one stage, nor while the record's contract is red, nor where nothing
 would start the session again: an open thread must be its own and a home watch must be looking. Only the clear the session

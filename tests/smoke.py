@@ -3572,6 +3572,16 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
                 self.assertIn(words, said, text)
         self.assertIn("fresh reviewer", ask(f"Re-review !7 at {new[:10]}", to="Review App !7 as review-bot"), "told by its title too")
         self.assertIn("fresh reviewer", ask(f"@review-bot review !7 at {new[:10]}, the head is final"), "a mention asks for a review")
+        twin = config / "sessions" / "rev2.json"
+        twin.write_text(json.dumps({**json.loads(file.read_text()), "sessionId": "cc-rev2", "hostSessionId": "local_rev2"}))
+        (config / "projects" / "-repo" / "cc-rev2.jsonl").write_text(json.dumps(told(f"Review App !7 at {new}, as review-bot.")) + "\n")
+        self.assertEqual(ask(f"Did you post your review of !7 at {new[:10]}?", to="Review App !7 as review-bot [3fa9c1]"), "",
+                         "the fresh reviewer has the same title as the old one, and the message may be for it")
+        self.assertIn("fresh reviewer", ask(f"Re-review !7 at {'c3' + 'c' * 38}", to="Review App !7 as review-bot"), "neither reviewed this head")
+        twin.unlink()
+        held({"type": "user", "message": {"content": [{"type": "text", "text": f"Review App !7 at {old}."}]}}, {"type": "user", "x": "not json"}, answer(90000))
+        transcript.write_text(transcript.read_text() + '{"type":"user", broken\n')
+        self.assertIn("fresh reviewer", ask(f"Re-review !7 at {new[:10]}"), "a brief in text blocks, past a line that cannot be read")
         for text in (f"Did you post your review of !7 at {old[:10]}?", f"Please review !7 at {old[:10]} again: the bot's note is in",
                      f"!7: pipeline {new[:10]} is running and @bot review is re-asked."):
             self.assertEqual(ask(text), "", f"the head it reviewed: {text}")

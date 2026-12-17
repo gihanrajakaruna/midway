@@ -21,7 +21,7 @@ run record keeps its gates in records/<name>.d/state.json (lib/midway/records.py
 - In the home session, the home check (lib/midway/homecheck.py) adds its reminder to the principal's messages, refuses
   work, slow commands, polling and needless questions, and holds the end of a turn that leaves open work unwatched or home's
   context past its limit (lib/midway/homewatch.py).
-- Stop, after a merge or a closed change record: a session past its size is told once to clear and start again from its run
+- Stop, after a merge, a closed change record or a head made ready for review: a session past its size is told once to clear and start again from its run
   record (lib/midway/stage.py).
 - PreToolUse on a helper, a message or a new session: what the call may spend (lib/midway/callguard.py).
 

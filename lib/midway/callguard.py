@@ -68,8 +68,8 @@ HELPER = ("Midway: this helper would run on this session's own model. Make the s
 STALE = ("Midway: {why}. Each round of review goes to a fresh reviewer, since one that carries earlier rounds reads them all again "
          "at every call. Start one with start_session (initiation \"user_asked\", the same title and model), briefed with the merge "
          "request's link, the head to review, the last round's findings (the merge request's notes), what changed since the head last "
-         "reviewed, and the gates; then say in your report that this reviewer is no longer needed. Where the app will not start it, "
-         "ask your orchestrator to. A question about the head it reviewed, naming only that head, still goes to this reviewer.")
+         "reviewed, and the gates; then say in your report that this reviewer is no longer needed. The app starts it in a turn your "
+         "own background task's end began (the CI watch after your push), not in one another session's message began: there, ask your orchestrator. A question about the head it reviewed, naming only that head, still goes to this reviewer.")
 NOT_READY = ("Midway: a review is asked for once, when the head is final, since each one reads the whole change. Nothing says that {sha} "
              "is: run `midway ready <project> {iid} --sha {sha}`, which reads its pipeline, the automatic reviews and scans, and "
              "whether it is behind its target. When it says ready, send this again. Where the review must go ahead before that, "
@@ -87,10 +87,12 @@ def helper(args: dict) -> str:
     return HELPER if str(args.get("subagent_type") or "") in GENERAL else ""
 
 
-def live(session: str) -> dict:
-    """A session Claude Code runs here, told by its id or by its title; {} when it is not known."""
+def live(session: str) -> list[dict]:
+    """The sessions Claude Code runs here that this id, or this title, names: one for an id, every one of that title."""
     found, name = homewatch.sessions(), re.sub(r" \[\w+\]$", "", session)
-    return found.get(session) or next((s for s in found.values() if s.get("name") == name), {})
+    if session in found:
+        return [found[session]]
+    return list({s["id"]: s for s in found.values() if s.get("name") == name}.values())
 
 
 def heads(text: str) -> list[str]:
@@ -148,15 +150,16 @@ def review(tool: str, args: dict) -> str:
         text = SESSION.sub("", str(args.get("message") or ""))
         if not COMMIT.search(text):
             return ""
-        reviewer = live(str(args.get("to") or args.get("session_id") or ""))
-        title = str(reviewer.get("name") or "")
+        reviewers = live(str(args.get("to") or args.get("session_id") or ""))
+        title = str(reviewers[0].get("name") or "") if reviewers else ""
     commits, named = heads(text), {m.group(1) for m in REQUEST.finditer(text)}
     if not commits or not re.match(str(given.get("reviewers") or REVIEWERS), title, re.I):
         return ""
     if not tool.endswith("start_session"):
-        stale = worn(reviewer, commits)
-        if stale:
-            return stale
+        # where two sessions share the title (an old reviewer and the fresh one), the message may reach either: refuse only if both would be
+        stale = [worn(r, commits) for r in reviewers]
+        if stale and all(stale):
+            return stale[0]
     # Words do not settle which of the commits and merge requests named is asked about, and a review held up costs more than one
     # asked too early. So any head named that is ready lets the message through, and no number is guessed.
     fresh = {h: e for h, e in noted().items() if time.time() - e["time"] < FRESH}
