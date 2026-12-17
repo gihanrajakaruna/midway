@@ -35,6 +35,7 @@ import os
 import re
 import sys
 import time
+import zlib
 from datetime import datetime
 from pathlib import Path
 
@@ -102,8 +103,9 @@ def unheard(session: str, prompt: str, rules: list[dict]) -> list[dict]:
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
         from midway import homecheck
-        new = {r["id"] for r in fresh(session, [{"id": f"prompt {r.get('id')}"} for r in rules], float("inf"))}
-        return rules if homecheck.principals(prompt) else [r for r in rules if f"prompt {r.get('id')}" in new]
+        key = lambda r: f"prompt {r.get('id')} {zlib.crc32(str(r.get('statement')).encode())}"  # noqa: E731 - new words are said again
+        new = {r["id"] for r in fresh(session, [{"id": key(r)} for r in rules], float("inf"))}
+        return [r for r in rules if key(r) in new] if homecheck.is_note(prompt) else rules
     except Exception:  # noqa: BLE001 - not known: the rules are said
         return rules
 
