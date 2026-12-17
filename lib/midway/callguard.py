@@ -47,8 +47,9 @@ OFF = re.compile(r"\b(?:do not|don['’]t) (?:start|review)(?: [\w'’-]+){0,5}?
 # thanked for: words near it, never a "not" or "thanks" anywhere in the sentence, which a request's note of what changed often holds
 UNASKED = re.compile(r"\b(?:no|not|never|nothing|none|without|cannot|\w+n['’]t|skip\w*|stop\w*|paus\w+|hold(?: off)?|cancel\w*|withdr\w+|drop\w*|abandon\w*|"
                      r"(?:will|i'll|i will) ask for)(?: [\w'’-]+){0,3}? (?:re-?)?review|"
-                     r"\breview\w*\b[^,;:]{0,80}? (?:no longer|not|\w+n['’]t|cancell?ed|withdrawn|stopped|paused|skipped|done)\b|"
-                     r"\breview of [^,;:]{0,80}? was\b|\breview\w*\b[^,;:]{0,80}? (?:when|once)\b|"
+                     r"\breview\w*\b[^,;:]{0,80}? (?:no longer|not|\w+n['’]t|cancell?ed|withdrawn|stopped|paused|skipped)\b|"
+                     r"\breview of [^,;:]{0,80}? (?:was|is done)\b|"
+                     r"\breview\w*\b[^,;:]{0,80}? (?:when|once) (?!you\b)(?:[\w'’!#-]+ ){1,3}?(?:sends?|posts?|gives?|is|are|has|have|gets?|pass(?:es)?)\b|"
                      r"\bthank(?:s| you) for (?:[\w'’-]+ ){0,4}?(?:re-?)?review", re.I)
 REVIEW = re.compile(r"\b(?:re-?)?review", re.I)
 TOOLS = {"Agent", "Task", "SendMessage", "start_session", "send_message"}  # by the name's last part, as hooks/rule-hook reads it
