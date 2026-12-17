@@ -1341,7 +1341,11 @@ elif any(x in path for x in ("/notes?", "/statuses?", "/versions")):
     print(open(name).read())
 elif "/commits?" in path:
     print(open(d + "/commits.json").read() if path.endswith("&page=1") and os.path.exists(d + "/commits.json") else "[]")
+elif path.split("/merge_requests/")[-1].split("?")[0].split("/")[0] not in ("7", path):
+    sys.exit("glab: 404 Not Found")
 else:
+    if os.path.exists(d + "/slow"):
+        __import__("time").sleep(10)
     print(open(d + "/mr.json").read())
 """)
         glab.chmod(0o755)
@@ -2875,6 +2879,12 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertIn(past, out)
         self.assertIn("home wait", out, "it names the command that watches again")
         self.assertIn("not a time", self.midway("home", "wait", "--until", "soon", ok=False, env=mine))
+        after_midnight = "from datetime import datetime\nfrom midway.homewatch import moment\nnow = datetime(2026, 1, 2, 0, 0, 0)\n" \
+            "print([round((moment(t, now) - now.timestamp()) / 60) for t in ('23:59', '00:00', '00:30', '22:30')])"
+        self.assertEqual(self.python(after_midnight), [-1, 0, 30, 1350], "a time just before midnight has come, just after it")
+        (Path(self.env["MIDWAY_HOME"]) / "settings.json").write_text("{ not json")
+        self.assertIn("could not look 3 times", self.midway("home", "wait", "--every", "1", env=mine))
+        self.settings()
         self.assertEqual(self.look(), "", "said once")
         cache = Path(self.env["MIDWAY_HOME"]) / "cache"
         (cache / "home-watch.json").write_text(json.dumps({"session": "cc-home", "pid": os.getpid(), "at": time.time()}))
@@ -2913,11 +2923,17 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.home()
         for tool, given in (("ScheduleWakeup", {"delaySeconds": 1200, "prompt": "x", "reason": "x", "noop": True}),
                             ("CronCreate", {"cron": "*/30 * * * *", "prompt": "x"}), ("Skill", {"skill": "loop"})):
-            for _ in range(2):  # never let through for being made again
-                self.assertIn("home wait", self.call(tool, **given), tool)
+            self.say("What is left?")  # each turn is held afresh
+            self.assertIn("home wait", self.call(tool, **given), tool)
+            self.assertEqual(self.call(tool, **given), "", "made again word for word, where background runs are not available")
             self.assertEqual(self.call(tool, session="cc-work", **given), "", tool)
         self.assertIn("run_in_background", self.call("Bash", command="~/.midway/bin/midway home wait"))
         self.assertEqual(self.call("Bash", command="~/.midway/bin/midway home wait", run_in_background=True), "")
+        self.assertEqual(self.call("Bash", command="~/.midway/bin/midway home wait --once"), "", "one look ends at once")
+        cache = Path(self.env["MIDWAY_HOME"]) / "cache"
+        (cache / "home-watch.json").write_text(json.dumps({"session": "cc-home", "pid": os.getpid(), "at": time.time()}))
+        self.assertEqual(self.call("Bash", command="~/.midway/bin/midway home wait --until 18:00"), "",
+                         "with a watch running it only adds the time, so run in the background it would wake home for nothing")
         self.settings(home_limits={"watch": False})
         self.assertEqual(self.call("ScheduleWakeup", delaySeconds=1200), "", "an install can switch it off")
 
@@ -3079,6 +3095,11 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertIn("home wait", self.finish(90000))
         self.assertEqual(self.call("Bash", command="midway home wait", run_in_background=True), "")
         self.assertEqual(self.finish(90000), "", "it is starting")
+        turn = json.loads((cache / "home-turn.json").read_text())
+        (cache / "home-turn.json").write_text(json.dumps({**turn, "starting": time.time() - 20}))
+        self.assertIn("home wait", self.finish(90000), "a watch declined in a prompt, or ended at once, has noted nothing seconds on")
+        (cache / "home-watch.json").write_text(json.dumps({"session": "cc-home", "pid": os.getpid(), "at": time.time() - 400, "every": 600}))
+        self.assertEqual(self.finish(90000), "", "a watch that looks every ten minutes is alive between its looks")
         (cache / "home-watch.json").write_text(json.dumps({"session": "cc-home", "pid": os.getpid(), "at": time.time()}))
         turn = json.loads((cache / "home-turn.json").read_text())
         (cache / "home-turn.json").write_text(json.dumps({**turn, "starting": 0}))
@@ -3094,6 +3115,8 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.rule_hook({"hook_event_name": "PermissionDenied", "session_id": "cc-home", "tool_name": "Bash", "reason": "no",
                         "tool_input": {"command": "midway home wait"}})
         self.assertIn("home wait", self.finish(90000), "a watch that was refused is not starting")
+        self.midway("memory", "update", "t-001", "--state", "blocked on CI")
+        self.assertIn("home wait", self.finish(90000), "a pipeline moves it, not the principal")
         self.midway("memory", "update", "t-001", "--state", "parked")
         self.assertEqual(self.finish(90000), "", "only the principal can move it")
         (cache / "home-watch.json").write_text(json.dumps({"until": [time.time() + 3600]}))
@@ -3123,6 +3146,13 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         file.write_text("{ not json")
         self.midway("limits", "--apply", ok=False)
         self.assertEqual(file.read_text(), "{ not json", "a file it cannot read is left alone")
+        kept = config / "dotfiles.json"
+        kept.write_text("{}")
+        file.unlink()
+        file.symlink_to(kept)
+        self.midway("limits", "--apply")
+        self.assertTrue(file.is_symlink(), "a linked file stays a link")
+        self.assertIn("promptCacheTtl", kept.read_text())
 
     # ----- limits on what a call may spend: a helper's model, and one review per final head -----
 
@@ -3134,6 +3164,8 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         for given in ({"subagent_type": "general-purpose", "model": "sonnet"}, {"subagent_type": "general-purpose", "model": "opus"},
                       {"subagent_type": "midway:reviewer"}, {"subagent_type": "Plan"}, {"subagent_type": "fork"}, {"subagent_type": "coach"}):
             self.assertEqual(self.call("Agent", session="cc-work", prompt="x", **given), "", given)
+        self.assertIn("rules-for", self.call("Agent", session="cc-work", prompt="x"), "a rule of the install's comes first")
+        self.assertIn("sonnet", self.call("Task", session="cc-work", prompt="x", subagent_type="general-purpose"))
         self.settings(helper_guard=False)
         self.assertEqual(self.call("Agent", session="cc-work", prompt="x", subagent_type="general-purpose"), "")
 
@@ -3207,6 +3239,40 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         file.write_text(json.dumps({head[:10]: {"time": time.time()}}))  # noted by its short form while the host was down
         ready(ok=False)
         self.assertTrue(ask())
+
+    def test_the_review_gate_reads_which_request_is_asked_about_however_it_is_named(self):
+        host, head = self.merge_request_host({}), "a1" + "a" * 38
+        config = self.sessions(rev=("idle", 1, 1))
+        file = config / "sessions" / "rev.json"
+        file.write_text(json.dumps({**json.loads(file.read_text()), "name": "Review App !7"}))
+        (host / "mr.json").write_text(json.dumps({**json.loads((host / "mr.json").read_text()), "sha": head}))
+        ready = Path(self.env["MIDWAY_HOME"]) / "cache" / "review-ready.json"
+        ready.parent.mkdir(parents=True, exist_ok=True)
+        ready.write_text(json.dumps({"d1" + "d" * 38: {"time": time.time(), "host": "gitlab", "project": "example/app", "iid": "6"}}))
+        ask = lambda text: self.call("SendMessage", session="cc-work", to="local_rev", message=text)  # noqa: E731
+        for text in (f"Review !7 at {head[:10]}, stacked on !6 at d1dddddddd",
+                     f"Review https://gitlab.example.com/example/app/-/merge_requests/7 at {head[:10]}",
+                     f"Review https://github.com/example/app/pull/7 at {head[:10]}",
+                     f"Review MR 7 at {head[:10]}", f"Please review PR #7 at {head[:10]}",
+                     f"Review !7 at {head[:10]}. Do not review the generated files."):
+            self.assertIn("midway ready", ask(text), text)
+        self.assertIn("--sha <head>", ask(f"Re-review !7: main at c3d4e5f6a7 is merged in, new head {head[:10]}"), "it cannot tell which is the head")
+        for text in (f"Do not review !7 yet: {head[:10]} is still building", f"Don't start until !7 at {head[:10]} is green"):
+            self.assertEqual(ask(text), "", text)
+        self.assertIn("not found", self.midway("ready", "example/app", "77", "--sha", head, ok=False))
+        self.assertNotIn(head, ready.read_text(), "a merge request that is not there notes nothing")
+        # the host is asked for the head for at most three seconds, on GitLab and on GitHub
+        ready.write_text(json.dumps({head: {"time": time.time(), "host": "gitlab", "project": "example/app", "iid": "7"}}))
+        (host / "slow").write_text("")
+        began = time.time()
+        self.assertEqual(ask(f"Re-review !7: it moved from {head[:8]} to b1bbbbbbbb"), "", "no answer refuses nothing")
+        self.assertLess(time.time() - began, 5)
+        (host / "slow").unlink()
+        gh = Path(self.tmp.name) / "fakebin" / "gh"
+        gh.write_text(f"#!{sys.executable}\nimport json, sys\nprint(json.dumps({{'head': {{'sha': 'b1' + 'b' * 38}}}}) if sys.argv[2] == 'repos/example/app/pulls/7' else sys.exit(1))\n")
+        gh.chmod(0o755)
+        ready.write_text(json.dumps({head: {"time": time.time(), "host": "github", "project": "example/app", "iid": "7"}}))
+        self.assertIn("--sha b1bbbbbbbbbb", ask(f"Re-review #7: it moved from {head[:8]} to b1bbbbbbbb"))
 
     def test_only_this_heads_own_pipeline_and_results_count(self):
         host, head = self.merge_request_host({}), "a1" + "a" * 38
@@ -3382,6 +3448,8 @@ sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}
             out = self.midway("compact-hook", "after", stdin="{}")  # a broken file never fails the session
             self.assertIn("could not be read", out)
             self.assertIn(reminder, out, "the reminder never depends on the threads")
+        self.settings(home_limits={"watch": False})
+        self.assertNotIn(reminder, self.midway("compact-hook", "after", stdin="{}"), "an install with no watch is not told to run one")
 
     def test_a_local_connector_installs_in_its_own_temp_folder(self):
         """bunx and npx install under TMPDIR and reuse that folder, and macOS empties the system's; a ${...} copied from a

@@ -46,6 +46,7 @@ SKILL = HOME / "cache" / "home-skill.json"  # {"session", "skill"}: the sessions
 LONGEST = 20000  # characters of a shell command that are read; a longer one counts as work
 HOLDS = 2  # ends of turn held in a row for one reason before home is let go
 STARTING = 60  # seconds a home watch just started may take to note its first look
+GRACE = 5  # seconds after its start a watch that has noted nothing is still taken to be starting
 FAR = 1.4  # times the context limit past which home hands over even while the principal is talking to it
 WATCHING = re.compile(r"(?:\bmidway|\$\w+)\s+home\s+wait\b")
 QUIET = 300  # seconds with no call after which a turn with no Stop is taken to be over, when something else starts one
@@ -101,8 +102,10 @@ ASK = ("Midway, home: this puts a question, a card or a button to the principal.
 
 POLL = ("Midway, home: this would wake home to look, and every wake reads its whole context again, whether or not anything is new. "
         "Run `{watch}` with run_in_background true instead: it looks every minute with no model and ends, which wakes you, only "
-        "when a session, a refusal or a routine needs you. Give it `--until HH:MM` for a time you must act at.")
-FRONT = "Midway, home: `midway home wait` watches for hours: run it with run_in_background true, so it wakes you when it ends."
+        "when a session, a refusal or a routine needs you. Give it `--until HH:MM` for a time you must act at. Only where background "
+        "runs are not available, make the same call again, word for word.")
+FRONT = ("Midway, home: `midway home wait` watches for hours: run it with run_in_background true, so it wakes you when it ends. Only "
+         "where background runs are not available, make the same call again, word for word.")
 UNWATCHED = ("Midway, home: work is open, or a time you set is still to come, and nothing watches for it. Run `{watch}` with run_in_background true, then end your turn. "
              "It wakes you only when something needs you, so start no loop and set no wake-up.")
 FULL = ("Midway, home: your context holds {now:,} tokens and its limit is {limit:,}, since every wake reads all of it. Nothing is "
@@ -376,11 +379,11 @@ def refuse(event: dict) -> str:
     if homewatch.limits()["watch"]:
         if (tool == "ScheduleWakeup" and not args.get("stop")) or tool == "CronCreate" \
                 or (tool == "Skill" and str(args.get("skill") or "") == "loop"):
-            return POLL.format(watch=homewatch.command())
+            return POLL.format(watch=homewatch.command()) if once(session, "poll", tool, args) else ""
         if tool == "Bash" and any(WATCHING.search(t) for t in plain(heredocs(str(args.get("command") or ""))[:LONGEST])) \
                 and "--once" not in str(args["command"]):
-            if not args.get("run_in_background"):
-                return FRONT
+            if not args.get("run_in_background"):  # with a watch running it only adds a time, and ends at once
+                return FRONT if not homewatch.alive() and once(session, "front", tool, args) else ""
             with turn(session) as state:
                 state["starting"] = time.time()
     if tool == "Bash" and not args.get("run_in_background") and slow(str(args.get("command") or "")) \
@@ -402,7 +405,8 @@ def note(stops: dict) -> None:
 def end(event: dict) -> str:
     """The turn is over: why it is held, or "" when it may end. Then where home went ahead is logged, and nothing is left for a
     turn the principal did not begin."""
-    armed = _read_state() == "ARMED"
+    from .restart import state as restart_state
+    armed = restart_state()[0] == "ARMED"
     with turn(event["session_id"]) as state:
         holds = state.get("holds") if isinstance(state.get("holds"), dict) else {}
         spent = []  # the reasons this turn has been held for often enough
@@ -428,12 +432,17 @@ def denied(event: dict) -> None:
             state["starting"] = 0
 
 
-def _read_state() -> str:
-    """ARMED once home has handed over and waits to be cleared (restart.arm)."""
-    try:
-        return (HOME / "restart" / "state").read_text(encoding="utf-8").split()[0]
-    except (OSError, IndexError):
-        return ""
+def starting(state: dict) -> bool:
+    """A watch home has just started, which may not have noted its first look yet. One that a person declined, or that ended
+    at once, has noted nothing a few seconds on, so only those first seconds are given to it."""
+    since = time.time() - float(state.get("starting") or 0)
+    if since > STARTING:
+        return False
+    for _ in range(8):  # two seconds at most, inside the hook's five
+        if homewatch.alive():
+            return True
+        time.sleep(0.25)
+    return since < GRACE
 
 
 def holding(event: dict, state: dict) -> list[tuple[str, str]]:
@@ -444,6 +453,6 @@ def holding(event: dict, state: dict) -> list[tuple[str, str]]:
         talking = now - float(state.get("spoke") or 0) < limit["talking"] * 60
         if holds > limit["context"] * (FAR if talking else 1):
             out.append((FULL.format(now=holds, limit=int(limit["context"]), handover=HOME / "restart" / "handover.md"), "full"))
-    if limit["watch"] and now - float(state.get("starting") or 0) > STARTING and homewatch.needed() and not homewatch.alive():
+    if limit["watch"] and homewatch.needed() and not homewatch.alive() and not starting(state):
         out.append((UNWATCHED.format(watch=homewatch.command()), "unwatched"))
     return out

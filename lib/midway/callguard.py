@@ -6,7 +6,8 @@
 - A reviewer reads a whole change, so it is asked once, when the head is final: a message or a brief that asks a reviewer's
   session to review a head is refused until `midway ready` (merges.ready) has read that head's gates and they hold, or has
   taken a reason to go ahead. A reviewer's session is one whose title starts with "Review" (settings review_gate.reviewers);
-  what is asked is read from three things together: a merge request's number, a commit, and the word review.
+  what is asked is read from three things together: a merge request (its number, "MR 7", "PR 7" or its link), a commit, and
+  the word review. Only a head made ready for that merge request counts.
 
 Settings "helper_guard": false, and "review_gate": false, switch them off. Standard library only; a fault lets the call run.
 """
@@ -30,15 +31,15 @@ ASKING = 3  # seconds the code host has to answer, inside the hook's five
 FRESH = 12 * 3600  # seconds a head stays ready: its target moves on
 KEPT = 200
 REVIEWERS = r"(re-?)?review(er|ing)?\b"
-REQUEST = re.compile(r"[!#](\d+)\b")
+REQUEST = re.compile(r"[!#](\d+)\b|/(?:merge_requests|pull)/(\d+)\b|\b(?:MR|PR)\s*[!#]?(\d+)\b", re.I)
 COMMIT = re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,40}\b")
 SESSION = re.compile(r"\b(?:local_)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b")  # an id, whose parts are no commits
 # words that put a review off, so the message asks for none
-LATER = re.compile(r"\b(?:hold off|stand(?:ing)? by|wait (?:before|until|with)|not yet|(?:do not|don't) (?:start|review)|not (?:final|ready|green))\b", re.I)
-TOOLS = {"Agent", "Task", "SendMessage", "mcp__ccd_session__start_session", "mcp__ccd_session_mgmt__send_message"}
+LATER = re.compile(r"\b(?:hold off|stand(?:ing)? by|wait (?:before|until|with)|not yet|(?:do not|don't) (?:start|review)\b(?:(?! the\b| any\b)[^.;:]){0,40}?\b(?:yet|until|before)|not (?:final|ready|green))\b", re.I)
+TOOLS = {"Agent", "Task", "SendMessage", "start_session", "send_message"}  # by the name's last part, as hooks/rule-hook reads it
 
-HELPER = ("Midway: this helper would run on this session's own model. Make the same call with the `model` its work needs: "
-          "\"haiku\" to run one command, count or wait; \"sonnet\" to run suites, collect results and evidence, search widely or "
+HELPER = ("Midway: this helper would run on this session's own model. Make the same call with the `model` its work needs: the one "
+          "a rule of this install's names, where one does (`midway know run rules-for text=model`), else \"haiku\" to run one command, count or wait; \"sonnet\" to run suites, collect results and evidence, search widely or "
           "probe an environment; \"opus\" for a review, a design, security work or finding a cause. For a wide code search or a "
           "pipeline, midway:explorer and midway:pipeline-watcher already run on a cheap one.")
 NOT_READY = ("Midway: a review is asked for once, when the head is final, since each one reads the whole change. Nothing says that {sha} "
@@ -74,17 +75,18 @@ def review(tool: str, args: dict) -> str:
         if not COMMIT.search(text):
             return ""
         title = title_of(str(args.get("to") or args.get("session_id") or ""))
-    number, commits = REQUEST.search(text), COMMIT.findall(text)
+    found, commits = REQUEST.search(text), COMMIT.findall(text)
+    number = next((n for n in found.groups() if n), "") if found else ""
     if not number or not commits or not re.search(r"\b(?:re-?)?review", text, re.I) or LATER.search(text) \
             or not re.match(str(given.get("reviewers") or REVIEWERS), title, re.I):
         return ""
     fresh = {h: e for h, e in noted().items() if time.time() - e["time"] < FRESH}
-    ready = [e for h, e in fresh.items() if any(h.startswith(c) or c.startswith(h) for c in commits)]
-    if not ready:
-        return NOT_READY.format(sha=commits[0], iid=number.group(1))
+    ready = [e for h, e in fresh.items() if str(e.get("iid") or number) == number and any(h.startswith(c) or c.startswith(h) for c in commits)]
+    if not ready:  # where it names more than one commit, words do not say which is the head
+        return NOT_READY.format(sha=commits[0] if len(set(commits)) == 1 else "<head>", iid=number)
     # a second request often names the head before, the target or a fix as well, and words do not tell which is which: the host does
-    now = head_now(max(ready, key=lambda e: (e.get("iid") == number.group(1), e["time"])))  # it may name the request it is stacked on
-    return "" if not now or any(now.startswith(h) for h in fresh) else NOT_READY.format(sha=now[:12], iid=number.group(1))
+    now = head_now(max(ready, key=lambda e: e["time"]))
+    return "" if not now or any(now.startswith(h) for h in fresh) else NOT_READY.format(sha=now[:12], iid=number)
 
 
 def head_now(entry: dict) -> str:
@@ -106,7 +108,7 @@ def head_now(entry: dict) -> str:
 def refuse(event: dict) -> str:
     """Why this call is refused; "" to let it run."""
     tool, args = str(event.get("tool_name") or ""), event.get("tool_input")
-    if tool not in TOOLS or not isinstance(args, dict):
+    if tool.rsplit("__", 1)[-1] not in TOOLS or not isinstance(args, dict):
         return ""
     return helper(args) if tool in ("Agent", "Task") else review(tool, args)
 

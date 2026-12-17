@@ -149,6 +149,8 @@ def ready(project: str, iid: str, sha: str, why: str | None):
         head, problems, more = (ready_gitlab if host == "gitlab" else ready_github)(project, iid, sha, wanted)
         unread += more
     except (SystemExit, Exception) as e:  # noqa: BLE001 - the code host did not answer
+        if re.search(r"\b404\b|not found", str(e), re.I):  # it answered: there is no such merge request
+            sys.exit(f"{project} {iid} was not found on the code host: check the project and the number. Nothing was noted.")
         head, problems = sha, []
         unread.append(f"the merge request ({str(e)[:160]})")
     for u in unread:
@@ -200,9 +202,13 @@ def ready_gitlab(project: str, iid: str, sha: str, wanted: list[dict]) -> tuple[
                                      ("it has conflicts", mr.get("has_conflicts"))) if bad]
     reads = {"note": base + "/notes?per_page=100&sort=desc",
              "status": f"projects/{quote(project, safe='')}/repository/commits/{head}/statuses?per_page=100&order_by=id&sort=desc"}
+    pages: dict[str, list] = {}  # each page once, however many results read it
     for w in wanted:
+        kind = "status" if w.get("status") else "note"
         try:
-            missing = result_in(w, api(reads["status" if w.get("status") else "note"]), head, since)
+            if kind not in pages:
+                pages[kind] = api(reads[kind])
+            missing = result_in(w, pages[kind], head, since)
         except (SystemExit, Exception) as e:  # noqa: BLE001 - one gate that cannot be read leaves the rest
             unread.append(f"{w.get('name') or 'a result'} ({str(e)[:120]})")
             continue
