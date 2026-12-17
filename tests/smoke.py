@@ -3068,15 +3068,22 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertIn("Never release before Friday", text)
         self.assertIn("Use B", text)
         self.assertNotIn("NOTE", text)
-        token = "ghp_" + "A1b2" * 6
+        home = Path(self.env["MIDWAY_HOME"])
+        subprocess.run(["git", "init", "-q"], cwd=home, check=True)  # a home that committed an earlier hand-over
+        subprocess.run(["git", "add", "-f", "restart/handover.md"], cwd=home, check=True)
+        token, key = "ghp_" + "A1b2" * 9, "-----BEGIN RSA PRIVATE KEY-----\nMIIEkeybody\n-----END RSA PRIVATE KEY-----"
+        jwt = "eyJ" + "a" * 30 + "." + "b" * 30 + "." + "SIGNATURE"
         transcript.write_text("\n".join(json.dumps(x) for x in (
-            entry(f"Use this token: {token}", "human"), reply({"type": "text", "text": "CI is red on a flaky test. Shall I re-run it, or wait for you?"}),
+            entry(f"Use this token: {token}, then github_pat_11ABCrest and {jwt}\n{key}", "human"), reply({"type": "text", "text": "CI is red on a flaky test. Shall I re-run it, or wait for you?"}),
+            entry([{"type": "text", "text": "Base directory for this skill: SKILL TEXT"}], isMeta=True), reply({"type": "text", "text": "Shall I wait, then?"}),
             entry("Another Claude session sent a message: NOTE", "peer"), reply({"type": "text", "text": "Noted the reviewer's report."}),
             entry("<task-notification>the watch ended</task-notification>", "task-notification"), reply({"type": "text", "text": "Quiet for 50 minutes: handing over."}),
             entry("This session is being continued from a previous conversation. SUMMARY", isCompactSummary=True))) + "\n")
         self.midway("restart", "handover", stdin="As before.", env=mine)
         text = file.read_text()
-        self.assertNotIn(token, text, "a secret is left out")
+        for secret in (token[4:], "11ABCrest", "SIGNATURE", "MIIEkeybody"):
+            self.assertNotIn(secret, text, "a secret is left out whole")
+        self.assertIn("Use this token", text)
         self.assertIn("Shall I re-run it", text, "the last replies are the ones to the principal")
         self.assertNotIn("Noted the reviewer's report", text)
         transcript.write_text("\n".join(json.dumps(x) for x in (  # unmarked, after a compaction
@@ -3085,9 +3092,9 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.midway("restart", "handover", stdin="As before.", env=mine)
         self.assertNotIn("SUMMARY", file.read_text(), "a compaction's summary is no one's words")
         self.assertNotIn("Request interrupted", file.read_text())
-        home = Path(self.env["MIDWAY_HOME"])
-        if (home / ".git").exists():
-            self.assertIn("restart/handover.md*", (home / ".gitignore").read_text(), "the home's git keeps none of the principal's words")
+        self.assertIn("Shall I wait, then?", text, "a skill loaded in their turn leaves it theirs")
+        self.assertIn("restart/handover.md*", (home / ".gitignore").read_text(), "the home's git keeps none of the principal's words")
+        self.assertEqual(subprocess.run(["git", "ls-files", "restart"], cwd=home, capture_output=True, text=True).stdout, "", "nor the one it kept before")
 
     def test_a_session_past_its_size_is_told_once_to_clear_where_a_stage_ends(self):
         self.home()

@@ -11,6 +11,7 @@ watch's last look and the `Check-in:` lines of the orchestrator's log. The tasks
 in from the ontology and the launcher, for the orchestrator to give the scheduled-task tools."""
 import json
 import re
+import subprocess
 import sys
 import time
 from datetime import datetime, timedelta
@@ -130,7 +131,7 @@ def said(transcript: str) -> tuple[list[tuple[str, str]], list[str]]:
         elif text and not kind and not entry.get("isMeta") and homecheck.principals(text):
             found.append((at, text, "guessed"))
             theirs = True
-        elif text and not any(b.get("type") == "tool_result" for b in blocks):
+        elif text and not entry.get("isMeta") and not any(b.get("type") == "tool_result" for b in blocks):  # a skill's text is meta
             theirs = False  # a session's note, a wake-up: what home says next is not to the principal
     marks = any(how == "marked" for *_, how in found)
     kept = [(at, text) for at, text, how in found if how != "guessed" or not marks]
@@ -164,14 +165,19 @@ def handover(own: str) -> str:
              "## Your last replies, with what they asked the principal\n" + ("\n---\n".join(r[-LAST:] for r in replies) or "None."),
              "## Open threads\n" + ("\n".join(threads) or "None."),
              "## Your log, the last day\n" + ("\n".join(f"- {line}" for line in memory.recent(24)[-40:]) or "Nothing.")]
-    from .org import SECRET
-    parts = [SECRET.sub("[a secret, left out]", p) for p in parts]
+    from .org import SECRET  # it finds where a secret starts: what follows it, to the next space or the key's end, goes too
+    whole = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)|(?:" + SECRET.pattern + r")[^\s\"'`<>]*", re.S)
+    parts = [whole.sub("[a secret, left out]", p) for p in parts]
     ignore = HOME / ".gitignore"
     try:
-        if (HOME / ".git").exists() and IGNORED not in ignore.read_text(encoding="utf-8").split():
-            with ignore.open("a", encoding="utf-8") as fh:
-                fh.write(f"{IGNORED}\n")
-    except OSError:
+        if (HOME / ".git").exists():
+            if IGNORED not in (ignore.read_text(encoding="utf-8") if ignore.exists() else "").split():
+                with ignore.open("a", encoding="utf-8") as fh:
+                    fh.write(f"{IGNORED}\n")
+            # a home that kept an earlier hand-over keeps it no longer, from its next commit on
+            subprocess.run(["git", "rm", "--cached", "-q", "--ignore-unmatch", "--", "restart/handover.md", "restart/handover.md.prev"],
+                           cwd=HOME, capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
         pass  # a home with no .gitignore yet gets one with the line when the ontology first saves
     FOLDER.mkdir(parents=True, exist_ok=True)
     if HANDOVER.exists():
