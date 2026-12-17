@@ -1,6 +1,8 @@
 """Draw what is built: the ontology's class diagram from the OWL schema, the install's graph, and the code map.
 
 The page holds the install's facts, so it is written to the Midway home, never into the plugin's own folder."""
+from __future__ import annotations
+
 import json
 from datetime import date
 from pathlib import Path

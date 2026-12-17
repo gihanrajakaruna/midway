@@ -1,4 +1,6 @@
 """Run the journey suite as each persona, signing in from the keychain, and keep a persona-by-journey grid."""
+from __future__ import annotations
+
 import base64
 import json
 import os

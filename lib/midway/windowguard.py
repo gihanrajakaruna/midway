@@ -24,6 +24,8 @@ Only the principal can allow a wider window for a while, by writing an expiry ti
 time or epoch seconds). Each guarded read is appended to <home>/window-queries.log, so spend can be traced to the
 session that made it. The guard fails open: if it cannot read the event, it lets the call through.
 """
+from __future__ import annotations
+
 import json
 import re
 import time
