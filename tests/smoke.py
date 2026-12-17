@@ -2897,7 +2897,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         beat(0, 11)
         self.assertTrue(check(now).startswith("WAKE the home watch"))
         self.midway("memory", "log", f"Check-in: by hand next {now + timedelta(minutes=30):%H:%M}")
-        self.assertTrue(check(now).startswith("OK the next check-in"), "a check-in since still counts")
+        self.assertTrue(check(datetime.now()).startswith("OK the next check-in"), "a check-in since still counts")  # it was logged after `now`
 
     def test_home_may_not_poll_and_is_told_the_watch(self):
         self.home()
