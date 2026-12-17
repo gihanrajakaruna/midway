@@ -3372,6 +3372,16 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
                      f"Do not review !7 yet: {head[:10]} is still building", f"Don't start until !7 at {head[:10]} is green",
                      f"Don't review the change yet: !7 at {head[:10]} is building", f"Do not start any review until CI passes on !7 at {head[:10]}"):
             self.assertEqual(ask(text), "", text)
+        for text in (f"Do not review merge request 7 at {head[:10]}: a fix is coming.", f"Don't review MR 7 at {head[:10]}, a fix is coming",
+                     f"Don't review https://gitlab.example.com/example/app/-/merge_requests/7 at {head[:10]}, a fix is coming."):
+            self.assertEqual(ask(text), "", text)
+        self.assertIn("<project> 7 ", ask(f"Review the fix for #45, merge request !7, at {head[:10]}."), "an issue's number is no merge request's")
+        kept = ready.read_text()
+        ready.write_text(json.dumps({head: {"time": time.time(), "host": "gitlab", "project": "example/app", "iid": "7"}}))
+        for text in (f"Review the fix for #45, merge request !7, at {head[:10]}.", f"Re-review: !6 has merged, so !7 at {head[:10]} is now level with main.",
+                     f"Review the change for issue #45: https://gitlab.example.com/example/app/-/merge_requests/7 at {head[:10]}"):
+            self.assertEqual(ask(text), "", text)
+        ready.write_text(kept)
         self.assertIn("not found", self.midway("ready", "example/app", "77", "--sha", head, ok=False))
         self.assertNotIn(head, ready.read_text(), "a merge request that is not there notes nothing")
         # the host is asked for the head for at most three seconds, on GitLab and on GitHub
