@@ -442,8 +442,8 @@ def context(_):
         commits.watch()
     except Exception:
         pass
-    from . import updates  # a newer Midway waiting in its marketplace; never fails or slows the session
-    print(session_context(o, synced, updates.session_note(), folder=folder_note(o))[0])
+    from . import limits, updates  # a newer Midway waiting in its marketplace; never fails or slows the session
+    print(session_context(o, synced, updates.session_note(), folder=folder_note(o) + limits.offer())[0])
 
 
 def folder_note(o) -> str:

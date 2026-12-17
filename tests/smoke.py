@@ -2794,6 +2794,51 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
             fh.write(json.dumps({"at": "2026-01-01 10:05", "session": "cc-work", "tool": "Bash", "reason": "no"}) + "\n")
         self.assertIn("refused", self.look())
 
+    def test_the_home_watch_follows_what_waits_on_the_principal_and_what_they_started_themselves(self):
+        cache = self.home()
+        self.midway("memory", "open", "--title", "A change", "--session", "local_work")
+        self.midway("memory", "update", "t-001", "--state", "waiting on the principal")
+        stopped = lambda config, name: (config / "projects" / "-repo" / f"cc-{name}.jsonl").write_text(  # noqa: E731
+            json.dumps({"type": "assistant", "isApiErrorMessage": True}) + "\n")
+        stopped(self.sessions(home=("idle", 5, 5), work=("idle", 30, 30)), "work")
+        self.assertIn("stopped on an error", self.look(), "the principal answered it there, and it went on and stopped")
+        self.sessions(home=("idle", 5, 5), work=("waiting", 5, 5))
+        self.assertIn("waited at a permission prompt", self.look())
+        self.sessions(home=("idle", 5, 5), other=("idle", 5, 5))
+        self.assertEqual(self.look(), "", "one that is not running waits as well as one that is")
+        (cache / "home-watch.json").unlink()
+        self.assertEqual(self.midway("watchdog", "check").strip(), "OK nothing open that needs check-ins", "no watch has run here: the log is judged as before")
+        self.assertIn("home wait", self.rule_hook({"hook_event_name": "Stop", "session_id": "cc-home"}).get("reason", ""), "refusals and late routines are still looked for")
+        # a plugin command the principal typed: the thread follows the app's session, and one opened before this version is found by its other id
+        self.midway("prompt-hook", stdin=json.dumps({"prompt": "/tracker:run T-1", "session_id": "cc-typed", "cwd": "/w"}), env={"CLAUDE_CODE_HOST_SESSION_ID": "local_typed"})
+        self.assertIn("local_typed", self.midway("memory", "threads"))
+        self.midway("memory", "open", "--title", "/tracker:run T-2", "--session", "cli:cc-old")
+        config = self.sessions(home=("idle", 60, 60), typed=("idle", 20, 20), old=("idle", 20, 20))
+        self.assertNotIn("local_typed", self.look(), "the principal sees the end of a turn in their own conversation")
+        for name in ("typed", "old"):
+            stopped(config, name)
+        said = self.look()
+        for words in ("(local_typed): its last turn stopped", "(local_old): its last turn stopped"):
+            self.assertIn(words, said)
+
+    def test_a_session_archived_while_its_release_is_watched_wakes_nobody(self):
+        self.home()
+        self.midway("memory", "open", "--title", "A change", "--session", "local_work")
+        self.sessions(home=("idle", 5, 5))
+        self.midway("home", "archived", "local_work")
+        self.assertEqual(self.look(), "")
+
+    def test_session_start_offers_the_one_hour_cache_where_it_is_not_set(self):
+        self.add(INSTALL, graph="install")
+        config = self.sessions(home=("idle", 5, 5))
+        self.assertIn("midway limits --apply", self.midway("context"))
+        self.home()
+        ids = lambda name: {"CLAUDE_CODE_SESSION_ID": f"cc-{name}", "CLAUDE_CODE_HOST_SESSION_ID": f"local_{name}"}  # noqa: E731
+        self.assertNotIn("midway limits", self.midway("context", env=ids("work")), "only home is told, where there is one")
+        self.assertIn("midway limits --apply", self.midway("context", env=ids("home")))
+        (config / "settings.json").write_text(json.dumps({"promptCacheTtl": "5m"}))
+        self.assertNotIn("midway limits", self.midway("context", env=ids("home")), "someone chose")
+
     def told(self, hours: float, **also) -> None:
         """As if home had been told what it was told this many hours ago."""
         file = Path(self.env["MIDWAY_HOME"]) / "cache" / "home-watch.json"
@@ -2975,7 +3020,9 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
                         "tool_input": {"command": "midway home wait"}})
         self.assertIn("home wait", self.finish(90000), "a watch that was refused is not starting")
         self.midway("memory", "update", "t-001", "--state", "parked")
-        self.assertEqual(self.finish(90000), "", "only the principal can move it")
+        self.assertIn("home wait", self.finish(90000), "they may move it in its own session, which home should hear of")
+        self.midway("memory", "close", "t-001")
+        self.assertEqual(self.finish(90000), "", "nothing is open")
         (cache / "home-watch.json").write_text(json.dumps({"until": [time.time() + 3600]}))
         self.assertIn("home wait", self.finish(90000), "a time home set is still to come")
         self.say("<side-sessions-event>x")  # a new turn after one that was cut short is held afresh

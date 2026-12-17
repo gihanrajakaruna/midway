@@ -6,6 +6,7 @@ kept apart. The log is one Markdown file a day, so the principal can read what h
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import datetime, timedelta
 
@@ -241,7 +242,8 @@ def prompt_hook(event_json: str) -> None:
         if not match or match.group(1).lower() == "midway":
             return
         title = f"/{match.group(1)}:{match.group(2)} {' '.join(match.group(3).split())}".strip()[:100]
-        open_thread(title, session=f"cli:{event.get('session_id', 'unknown')}", principal=True,
+        session = os.environ.get("CLAUDE_CODE_HOST_SESSION_ID") or f"cli:{event.get('session_id', 'unknown')}"  # the app's own id for it
+        open_thread(title, session=session, principal=True,
                     note=f"{TYPED} in {event.get('cwd', 'an unknown folder')}; that session runs it.")
     except Exception:  # noqa: BLE001 - a broken note must never stop the principal's prompt
         return
