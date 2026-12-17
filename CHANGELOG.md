@@ -12,6 +12,10 @@ Two more limits on what a session spends, checked at the call (`lib/midway/callg
 
 Two limits were measured and left out, since they would save little or cost more: compacting work sessions earlier (a session restarts from its summary at about 150,000 tokens, so it compacts more often and costs more), and refusing repeated looks at a pipeline (under 2% of calls, and most of what it would have refused was real reading).
 
+From its review: the review gate also reads a merge request named by its link or as MR or PR, counts only a head made ready for that merge request, is not put off by a sentence that only leaves some files out, and names no commit when the message names several; a helper's refusal puts the install's own model rules first; `midway ready` reads each page of results once; and the sessions skill has a reviewer's session titled "Review", which the gate reads.
+
+Pull request: #35.
+
 ## 0.12.0
 
 Home is woken only when something needs it, and is kept small.
