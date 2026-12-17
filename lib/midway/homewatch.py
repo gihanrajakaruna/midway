@@ -107,8 +107,24 @@ def active() -> list[dict]:
 
 
 def needed() -> bool:
-    """Something is left that a watch must look for: work under way, or a time home set (which only a watch can tell)."""
-    return bool(active() or (limits()["watch"] and times()))
+    """Something is left that a watch must look for: work under way, a time home set (which only a watch can tell), or a
+    session that cleared and waits to be started again, whatever its thread says."""
+    return bool(active() or (limits()["watch"] and (times() or restarts(sessions()))))
+
+
+def restarts(live: dict) -> dict[str, tuple[dict, str]]:
+    """Each open thread's session that cleared where a stage of its work ended and has done nothing since: its thread, and
+    what to send it. A thread that waits on the principal counts too: nothing else would start its session again."""
+    from . import stage
+    if not stage.FOLDER.is_dir():
+        return {}
+    out = {}
+    for t in memory.threads():
+        s = live.get(str(t.get("session") or "")) if memory.is_open(t) else None
+        again = stage.cleared(t["session"], s) if s and s["status"] in RESTING else ""
+        if again:
+            out[t["session"]] = (t, again)
+    return out
 
 
 def sessions() -> dict[str, dict]:
@@ -160,11 +176,6 @@ def state(one: str, live: dict, here: dict, limit: dict, now: float, own: bool) 
     if not s:  # with no note of any session, this Claude Code keeps none
         return ("gone", "its session is not running, and its thread is open.") if own and live else None
     rested, since = (now - s["since"]) / 60, f"{s['since']:.0f}"
-    if own and s["status"] in RESTING:
-        from . import stage
-        again = stage.cleared(one, s)
-        if again:
-            return f"cleared {s['id']}", again
     if s["status"] in RESTING:
         if rested >= MISSED and broke(s):
             return f"broke {since}", f"its last turn stopped on an error at {clock(s['since'])}."
@@ -199,6 +210,8 @@ def look(now: float) -> dict[str, tuple[str, str]]:
             found = state(one, live, here, limit, now, own=one == session)
             if found:
                 out[one] = (found[0], f"{name} ({one}): {found[1]}")
+    for one, (t, again) in restarts(live).items():  # in place of anything else said of it
+        out[one] = (f"cleared {live[one]['id']}", f"{t['id']} {str(t.get('title', ''))[:70]} ({one}): {again}")
     from . import homesession
     count, newest = homesession.untold_blocks()
     if count:

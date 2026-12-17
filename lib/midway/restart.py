@@ -84,7 +84,7 @@ def said(transcript: str) -> tuple[list[tuple[str, str]], list[str]]:
     """From a session's transcript: what the principal wrote in it, each with its time, and the session's last replies.
     Claude Code marks whose each message is; where it marks none, the home check's reading of how a message starts decides."""
     from . import homecheck
-    theirs, unmarked, replies, asked = [], [], [], set()
+    found, replies, asked = [], [], set()  # found: (time, text, whether Claude Code marked it, or it answers a card)
     try:
         with open(transcript, encoding="utf-8", errors="replace") as fh:
             lines = list(fh)
@@ -108,7 +108,8 @@ def said(transcript: str) -> tuple[list[tuple[str, str]], list[str]]:
             continue
         if entry.get("type") not in ("user", "attachment"):
             continue
-        answers = [b.get("content") for b in blocks if b.get("type") == "tool_result" and b.get("tool_use_id") in asked]
+        answers = [  # a card that was refused has an error, whose words are no one's
+            b.get("content") for b in blocks if b.get("type") == "tool_result" and b.get("tool_use_id") in asked and not b.get("is_error")]
         if answers:  # the principal's answer to a question card
             text = "\n".join(a if isinstance(a, str) else " ".join(str(x.get("text") or "") for x in a or [] if isinstance(x, dict)) for a in answers)
         origin = entry.get("origin") or queued.get("origin")
@@ -119,10 +120,11 @@ def said(transcript: str) -> tuple[list[tuple[str, str]], list[str]]:
         except ValueError:
             at = "?"
         if text and (kind == "human" or answers):
-            theirs.append((at, text))
+            found.append((at, text, "card" if answers else "marked"))
         elif text and not kind and not entry.get("isMeta") and homecheck.principals(text):
-            unmarked.append((at, text))
-    return theirs or unmarked, replies[-2:]
+            found.append((at, text, "guessed"))
+    marks = any(how == "marked" for *_, how in found)
+    return [(at, text) for at, text, how in found if how != "guessed" or not marks], replies[-2:]
 
 
 def handover(own: str) -> str:

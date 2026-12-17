@@ -2989,7 +2989,9 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         transcript.write_text("\n".join(json.dumps(x) for x in (
             entry("Don't release it before Friday, whatever CI says.", "human"), entry("OLD " + "x" * 9000, "human"),
             entry("Another Claude session sent a message: NOTE", "peer"), entry("A command's output", None),
-            reply({"type": "tool_use", "id": "q1", "name": "AskUserQuestion", "input": {}}, {"type": "tool_use", "id": "b1", "name": "Bash", "input": {}}),
+            reply({"type": "tool_use", "id": "q1", "name": "AskUserQuestion", "input": {}}, {"type": "tool_use", "id": "b1", "name": "Bash", "input": {}},
+                  {"type": "tool_use", "id": "q0", "name": "AskUserQuestion", "input": {}}),
+            entry([{"type": "tool_result", "tool_use_id": "q0", "is_error": True, "content": "REFUSED: is their decision needed?"}]),
             entry([{"type": "tool_result", "tool_use_id": "q1", "content": "Use the second one"}, ]), entry([{"type": "tool_result", "tool_use_id": "b1", "content": "BASH OUTPUT"}]),
             {"type": "attachment", "timestamp": at, "attachment": {"type": "queued_command", "prompt": "And tell me first.", "origin": {"kind": "human"}}},
             entry([{"type": "text", "text": "<system-reminder>APP NOTE</system-reminder>Is it out?"}], "human"),
@@ -3002,7 +3004,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         for words in ("Merge waits on CI", "Don't release it before Friday, whatever CI says.", "Use the second one", "And tell me first.", '"Is it out?"',
                       "Shall I merge it?", "t-001 [open] Fix the export · local_work (idle)", "Head 1a2b3c4d is in review"):
             self.assertIn(words, text)
-        for words in ("NOTE", "BASH OUTPUT", "A command's output"):
+        for words in ("NOTE", "BASH OUTPUT", "A command's output", "REFUSED"):
             self.assertNotIn(words, text)
         self.assertIn("5 messages", said)
         self.assertLess(text.index("before Friday"), text.index("Is it out?"), "in the order they were said")
@@ -3011,6 +3013,14 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertIn("2 older left out", self.midway("restart", "handover", stdin="As before.", env=mine))
         self.assertIn("2 earlier ones left out", file.read_text())
         self.assertIn("Merge waits on CI", (file.parent / "handover.md.prev").read_text())
+        transcript.write_text("\n".join(json.dumps(x) for x in (  # a Claude Code that marks no message
+            entry("Never release before Friday"), reply({"type": "tool_use", "id": "q2", "name": "AskUserQuestion", "input": {}}),
+            entry([{"type": "tool_result", "tool_use_id": "q2", "content": "Use B"}]), entry("Another Claude session sent a message: <cross-session-message>NOTE"))) + "\n")
+        self.midway("restart", "handover", stdin="As before.", env=mine)
+        text = file.read_text()
+        self.assertIn("Never release before Friday", text)
+        self.assertIn("Use B", text)
+        self.assertNotIn("NOTE", text)
 
     def test_a_session_past_its_size_is_told_once_to_clear_where_a_stage_ends(self):
         self.home()
@@ -3053,6 +3063,11 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         (config / "projects" / "-repo" / "cc-work.jsonl").write_text(json.dumps({"type": "assistant", "message": {"usage": {"input_tokens": 90000}}}) + "\n")
         self.told(9)
         self.assertEqual(self.look(), "", "it is at work again")
+        self.sessions(home=("idle", 1, 1), work=("idle", 1, 1))
+        self.midway("memory", "update", "t-001", "--state", "waiting on an approval")
+        self.assertIn("home wait", self.finish(1000), "a watch is needed for it")
+        self.assertIn("record bind fix-export", self.look(), "its thread still says it waits")
+        self.midway("memory", "update", "t-001", "--state", "open")
         (cache / "stages" / "local_work.json").write_text(json.dumps({"session": "cc-work", "what": "Merging example/app 7", "record": "fix-export"}))
         self.sessions(home=("idle", 1, 1), work=("idle", 1, 1))
         self.assertEqual(self.look(), "", "it was asked, and did not clear")
