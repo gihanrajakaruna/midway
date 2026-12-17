@@ -20,6 +20,7 @@ from .home import HOME, settings
 FOLDER = HOME / "cache" / "stages"
 LIMIT = 220000
 KEPT = 30 * 86400  # seconds a note is kept
+ASKED = 3600  # seconds after a session was asked to clear in which a clear is that one; a later one is for other reasons
 
 CLEAR = ("Midway: {what} ends a stage, and this session holds {now:,} tokens, which every further call reads again. What comes next "
          "is cheaper, and no less safe, from the run record. If work is left here: 1. `midway record add {record} state -` with the heads, links, "
@@ -65,7 +66,7 @@ def hold(event: dict, record: str) -> str:
         if not limit() or not record or not followed or now <= limit():  # with no thread of its open, nobody would start it again
             noted.unlink()
             return ""
-        noted.write_text(json.dumps({**seen, "record": record}), encoding="utf-8")
+        noted.write_text(json.dumps({**seen, "record": record, "held": time.time()}), encoding="utf-8")
         return CLEAR.format(what=seen.get("what") or "This", now=now, record=record)
     return ""
 
@@ -74,7 +75,7 @@ def again(event: dict) -> str:
     """At session start: what a session that cleared after its stage is told, once, bound to its record again; or ""."""
     host, session = os.environ.get("CLAUDE_CODE_HOST_SESSION_ID") or "", str(event.get("session_id") or "")
     seen = homewatch.read(file(host)) if host and session and event.get("source") == "clear" else {}
-    if not seen.get("record") or seen.get("started") or session == seen.get("session"):
+    if not seen.get("record") or seen.get("started") or session == seen.get("session") or not asked(seen):
         return ""
     from . import records
     with records.bindings() as current:
@@ -84,10 +85,18 @@ def again(event: dict) -> str:
             f"act on any message, run `midway record show {seen['record']}`: its last state line says what is next and what you wait for.\n\n")
 
 
+def asked(seen: dict) -> bool:
+    """The clear is the one the session was asked for: soon after. One that did not clear then and clears later is clearing for
+    another reason, and starts nothing again from its old record."""
+    return time.time() - float(seen.get("held") or 0) < ASKED
+
+
 def cleared(host: str, s: dict) -> str:
     """What home sends a session that cleared after a stage and has done nothing since, or ""."""
     seen = homewatch.read(file(host))
-    if not seen.get("record") or not s.get("id") or s["id"] == seen.get("session") or seen.get("started", s["id"]) != s["id"] or homewatch.context(s.get("transcript") or ""):
+    if not seen.get("record") or not s.get("id") or s["id"] == seen.get("session") or seen.get("started", s["id"]) != s["id"] \
+            or not (seen.get("started") or asked(seen)) or homewatch.context(s.get("transcript") or ""):
         return ""
-    return (f"it cleared after {seen.get('what')} and nothing has started it since. Send it: \"Carry on: `midway record show {seen['record']}`, then "
+    bind = "" if seen.get("started") else f"`midway record bind {seen['record']}` as a call of its own, then "  # session start did not bind it
+    return (f"it cleared after {seen.get('what')} and nothing has started it since. Send it: \"Carry on: {bind}`midway record show {seen['record']}`, then "
             "take the next step its last state line names.\" If that step waits on the principal, leave it until they answer.")
