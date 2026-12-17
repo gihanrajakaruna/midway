@@ -9,11 +9,15 @@ Home is woken only when something needs it, and is kept small.
 Every time a session wakes, its whole context is read again, and written again once the prompt cache has lapsed, so a check-in that found nothing cost as much as one that found something. What replaces the check-in loop uses no model:
 
 - The home watch (`lib/midway/homewatch.py`): `midway home wait`, which home runs in the background, looks once a minute at what Claude Code and Midway already note on the computer, and ends, which wakes home, only when something needs it: a session that has stopped, stopped on an error, sits at a prompt, has written nothing for 30 minutes or ended a turn home never acted on; a refused call; a routine past its deadline; a finished session still listed; or a time given with `--until HH:MM`. It says each thing once, again after an hour, two and four while it still holds, and at once to a home that was cleared since. It reads each open thread's session and the sessions its note names (a verifier, a reviewer), and ends with the Claude Code it was started in.
-- The home check holds home to it. Wake-ups, cron jobs and the loop skill are refused in home, every time. An end of turn that leaves work open, or a set time still to come, with no watch running is held, twice at most in a turn.
+- The home check holds home to it. Wake-ups, cron jobs and the loop skill are refused in home, unless made again word for word where background runs are not available. An end of turn that leaves work open, or a set time still to come, with no watch running is held, twice at most in a turn.
 - Home's context has a limit, 250,000 tokens. Past it, home's end of turn is held, twice at most in a turn, until it has written its hand-over and cleared. While the principal is talking to it, it waits, up to 1.4 times the limit. A compaction left home half full; a clear leaves it nearly empty.
 - The watchdog takes a watch that is looking as well, unless home has been busy and written nothing for 30 minutes, and says WAKE ten minutes after a watch has stopped. Installs with no watch are judged by their `Check-in:` lines as before. The watchdog task's prompt has changed, so session start asks home to update it.
 - `midway limits` shows, and with `--apply` writes, the one-hour prompt cache in Claude Code's settings (`promptCacheTtl`): a session drawing on usage credits otherwise gets five minutes.
 - settings.json: `"home_limits": {"watch": true, "context": 250000, "talking": 10, "stuck": 30, "quiet": 180}` (false or 0 switches the first two off) and `"limits": {"cache": "1h"}`. `"home_check": false` still turns off everything the home check does.
+
+From its review: a watch keeps looking through a read that fails as a file changes, and ends saying why after three in a row; a watch started with `--every` past five minutes is alive between its looks; a watch that was declined or ended at once no longer counts as starting after a few seconds; a time just before midnight, given just after it, has come; adding a time to a running watch may run in the foreground, so it wakes no one; `midway limits --apply` keeps a linked settings file a link; a thread "blocked on" something is still watched; the watchdog acts on a home that is busy and has written nothing; and the sessions skill keeps home keeping the machine awake.
+
+Pull request: #34.
 
 ## 0.11.1
 

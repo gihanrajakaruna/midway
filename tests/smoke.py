@@ -2865,6 +2865,12 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertIn(past, out)
         self.assertIn("home wait", out, "it names the command that watches again")
         self.assertIn("not a time", self.midway("home", "wait", "--until", "soon", ok=False, env=mine))
+        after_midnight = "from datetime import datetime\nfrom midway.homewatch import moment\nnow = datetime(2026, 1, 2, 0, 0, 0)\n" \
+            "print([round((moment(t, now) - now.timestamp()) / 60) for t in ('23:59', '00:00', '00:30', '22:30')])"
+        self.assertEqual(self.python(after_midnight), [-1, 0, 30, 1350], "a time just before midnight has come, just after it")
+        (Path(self.env["MIDWAY_HOME"]) / "settings.json").write_text("{ not json")
+        self.assertIn("could not look 3 times", self.midway("home", "wait", "--every", "1", env=mine))
+        self.settings()
         self.assertEqual(self.look(), "", "said once")
         cache = Path(self.env["MIDWAY_HOME"]) / "cache"
         (cache / "home-watch.json").write_text(json.dumps({"session": "cc-home", "pid": os.getpid(), "at": time.time()}))
@@ -2903,11 +2909,17 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.home()
         for tool, given in (("ScheduleWakeup", {"delaySeconds": 1200, "prompt": "x", "reason": "x", "noop": True}),
                             ("CronCreate", {"cron": "*/30 * * * *", "prompt": "x"}), ("Skill", {"skill": "loop"})):
-            for _ in range(2):  # never let through for being made again
-                self.assertIn("home wait", self.call(tool, **given), tool)
+            self.say("What is left?")  # each turn is held afresh
+            self.assertIn("home wait", self.call(tool, **given), tool)
+            self.assertEqual(self.call(tool, **given), "", "made again word for word, where background runs are not available")
             self.assertEqual(self.call(tool, session="cc-work", **given), "", tool)
         self.assertIn("run_in_background", self.call("Bash", command="~/.midway/bin/midway home wait"))
         self.assertEqual(self.call("Bash", command="~/.midway/bin/midway home wait", run_in_background=True), "")
+        self.assertEqual(self.call("Bash", command="~/.midway/bin/midway home wait --once"), "", "one look ends at once")
+        cache = Path(self.env["MIDWAY_HOME"]) / "cache"
+        (cache / "home-watch.json").write_text(json.dumps({"session": "cc-home", "pid": os.getpid(), "at": time.time()}))
+        self.assertEqual(self.call("Bash", command="~/.midway/bin/midway home wait --until 18:00"), "",
+                         "with a watch running it only adds the time, so run in the background it would wake home for nothing")
         self.settings(home_limits={"watch": False})
         self.assertEqual(self.call("ScheduleWakeup", delaySeconds=1200), "", "an install can switch it off")
 
@@ -2954,6 +2966,11 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertIn("home wait", self.finish(90000))
         self.assertEqual(self.call("Bash", command="midway home wait", run_in_background=True), "")
         self.assertEqual(self.finish(90000), "", "it is starting")
+        turn = json.loads((cache / "home-turn.json").read_text())
+        (cache / "home-turn.json").write_text(json.dumps({**turn, "starting": time.time() - 20}))
+        self.assertIn("home wait", self.finish(90000), "a watch declined in a prompt, or ended at once, has noted nothing seconds on")
+        (cache / "home-watch.json").write_text(json.dumps({"session": "cc-home", "pid": os.getpid(), "at": time.time() - 400, "every": 600}))
+        self.assertEqual(self.finish(90000), "", "a watch that looks every ten minutes is alive between its looks")
         (cache / "home-watch.json").write_text(json.dumps({"session": "cc-home", "pid": os.getpid(), "at": time.time()}))
         turn = json.loads((cache / "home-turn.json").read_text())
         (cache / "home-turn.json").write_text(json.dumps({**turn, "starting": 0}))
@@ -2969,6 +2986,8 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.rule_hook({"hook_event_name": "PermissionDenied", "session_id": "cc-home", "tool_name": "Bash", "reason": "no",
                         "tool_input": {"command": "midway home wait"}})
         self.assertIn("home wait", self.finish(90000), "a watch that was refused is not starting")
+        self.midway("memory", "update", "t-001", "--state", "blocked on CI")
+        self.assertIn("home wait", self.finish(90000), "a pipeline moves it, not the principal")
         self.midway("memory", "update", "t-001", "--state", "parked")
         self.assertEqual(self.finish(90000), "", "only the principal can move it")
         (cache / "home-watch.json").write_text(json.dumps({"until": [time.time() + 3600]}))
@@ -2998,6 +3017,13 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         file.write_text("{ not json")
         self.midway("limits", "--apply", ok=False)
         self.assertEqual(file.read_text(), "{ not json", "a file it cannot read is left alone")
+        kept = config / "dotfiles.json"
+        kept.write_text("{}")
+        file.unlink()
+        file.symlink_to(kept)
+        self.midway("limits", "--apply")
+        self.assertTrue(file.is_symlink(), "a linked file stays a link")
+        self.assertIn("promptCacheTtl", kept.read_text())
 
     # ----- clearing home, and the watchdog -----
 
@@ -3114,6 +3140,8 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
             out = self.midway("compact-hook", "after", stdin="{}")  # a broken file never fails the session
             self.assertIn("could not be read", out)
             self.assertIn(reminder, out, "the reminder never depends on the threads")
+        self.settings(home_limits={"watch": False})
+        self.assertNotIn(reminder, self.midway("compact-hook", "after", stdin="{}"), "an install with no watch is not told to run one")
 
     def test_a_local_connector_installs_in_its_own_temp_folder(self):
         """bunx and npx install under TMPDIR and reuse that folder, and macOS empties the system's; a ${...} copied from a
