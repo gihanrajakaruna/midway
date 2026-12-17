@@ -3050,6 +3050,24 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         ended({"CLAUDE_CODE_SESSION_ID": "cc-free", "CLAUDE_CODE_HOST_SESSION_ID": "local_free"})
         self.assertEqual(self.finish(300000, session="cc-free"), "", "no record to start again from")
 
+    def test_a_session_that_cleared_after_its_stage_knows_its_record_whatever_reaches_it_first(self):
+        self.record()
+        self.add(INSTALL, graph="install")
+        stages = Path(self.env["MIDWAY_HOME"]) / "cache" / "stages"
+        stages.mkdir(parents=True)
+        (stages / "local_work.json").write_text(json.dumps({"session": "cc-before", "what": "Merging example/app 7", "record": "fix-export"}))
+        start = lambda source, session="cc-after", host="local_work": self.midway("context", stdin=json.dumps(  # noqa: E731
+            {"hook_event_name": "SessionStart", "source": source, "session_id": session, "cwd": self.tmp.name}), env={"CLAUDE_CODE_HOST_SESSION_ID": host})
+        self.assertNotIn("record show fix-export", start("clear", host="local_other"))
+        self.assertNotIn("record show fix-export", start("resume", session="cc-before"), "it did not clear")
+        said = start("clear")
+        self.assertIn("cleared after Merging example/app 7", said)
+        self.assertIn("record show fix-export", said)
+        self.assertIn("wait for.\n\n", said)
+        self.assertLess(len(said), 9600, "session start still fits")
+        self.assertEqual(json.loads((stages.parent / "record-bindings.json").read_text())["cc-after"], "fix-export", "so its contract still holds its turns")
+        self.assertNotIn("record show fix-export", start("clear", session="cc-later"), "a later clear is for other reasons")
+
     def test_home_is_told_to_start_a_session_that_cleared_after_its_stage(self):
         cache = self.home()
         self.midway("memory", "open", "--title", "Fix the export", "--session", "local_work")
@@ -3057,7 +3075,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         (cache / "stages" / "local_work.json").write_text(json.dumps({"session": "cc-before", "what": "Merging example/app 7", "record": "fix-export"}))
         config = self.sessions(home=("idle", 1, 1), work=("idle", 1, 1))
         said = self.look()
-        for words in ("cleared after Merging example/app 7", "record bind fix-export", "record show fix-export"):
+        for words in ("cleared after Merging example/app 7", "record show fix-export"):
             self.assertIn(words, said)
         self.assertEqual(self.look(), "", "told once")
         (config / "projects" / "-repo" / "cc-work.jsonl").write_text(json.dumps({"type": "assistant", "message": {"usage": {"input_tokens": 90000}}}) + "\n")
@@ -3066,7 +3084,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.sessions(home=("idle", 1, 1), work=("idle", 1, 1))
         self.midway("memory", "update", "t-001", "--state", "waiting on an approval")
         self.assertIn("home wait", self.finish(1000), "a watch is needed for it")
-        self.assertIn("record bind fix-export", self.look(), "its thread still says it waits")
+        self.assertIn("record show fix-export", self.look(), "its thread still says it waits")
         self.midway("memory", "update", "t-001", "--state", "open")
         (cache / "stages" / "local_work.json").write_text(json.dumps({"session": "cc-work", "what": "Merging example/app 7", "record": "fix-export"}))
         self.sessions(home=("idle", 1, 1), work=("idle", 1, 1))
