@@ -39,8 +39,9 @@ SESSION = re.compile(r"\b(?:local_)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\
 # words that put a review off, so the message asks for none
 LATER = re.compile(r"\b(?:hold off|stand(?:ing)? by|wait (?:before|until|with)|not yet|(?:do not|don't) (?:start|review)(?: (?:it|this|any review|the (?:change|review|merge request|pull request)|[!#]\d+))?(?: at \S+)? (?:yet|until|before)|"
                    r"(?:do not|don't) (?:start|review)(?: [\w'-]+){0,5} \S*?" + NAMED + r"|not (?:final|ready|green))\b", re.I)
-# a sentence with the word review that asks for none: it says no review is needed, gives thanks for one, or closes it off
-UNASKED = re.compile(r"\b(?:no (?:[\w-]+ ){0,2}(?:re-?)?review|thanks|thank you|cancel\w*|will ask)\b|" + NAMED + r" (?:(?:was|is|has|been|now) ){0,2}merged\b", re.I)
+# a sentence with the word review asks for one unless it holds any of these: it stops one, says none is needed, or gives thanks
+UNASKED = re.compile(r"\b(?:no|not|none|nothing|never|cannot|without|stop\w*|paus\w+|skip\w*|hold\w*|cancel\w*|withdr\w+|drop\w*|abandon\w*|thanks|thank you|will ask)\b|n['’]t\b|"
+                     + NAMED + r" (?:(?:was|is|has|been|now) ){0,2}(?:merged|closed)\b", re.I)
 REVIEW = re.compile(r"\b(?:re-?)?review", re.I)
 TOOLS = {"Agent", "Task", "SendMessage", "start_session", "send_message"}  # by the name's last part, as hooks/rule-hook reads it
 
