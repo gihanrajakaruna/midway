@@ -14,7 +14,7 @@ Sessions clear where it saves something, and lose nothing by it.
 
 Measured and left out: refusing a second review of one head. Of 12 such rounds in a week, 8 were the second independent review a change needs, and in the rest the code had changed.
 
-From its review: the hand-over leaves out anything that looks like a secret, and the Midway home's git ignores it; its last replies are home's last replies to the principal, so a question home asked them is kept; a short message of theirs is kept however long what came after it; a compaction's summary and an interruption are no one's words; a home past 160,000 tokens with nothing open is watched too, so it is still told to clear when quiet; and `rest` 0 switches the quiet clear off. Where session start did not bind a cleared session, home's message to it does.
+From its review: the hand-over leaves out anything that looks like a secret, and the Midway home's git ignores it; its last replies are home's last replies to the principal, so a question home asked them is kept; a short message of theirs is kept however long what came after it; a compaction's summary and an interruption are no one's words; a home past 160,000 tokens with nothing open is watched too, so it is still told to clear when quiet; and `rest` 0 switches the quiet clear off. A session that was asked to clear and got a message, a failed clear or the end of its turn first is not asked again, so a clear it makes later for another reason starts nothing. Where session start did not bind a cleared session, home's message to it does.
 
 Pull request: #36.
 

@@ -3177,16 +3177,23 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         said = self.finish(300000, session="cc-work")
         for words in ("Merging example/app 7", "300,000", "record add fix-export state", "clear_session"):
             self.assertIn(words, said)
-        self.assertEqual(self.finish(300000, session="cc-work"), "", "asked once")
         note = cache / "stages" / "local_work.json"
+        held = note.read_text()
         event = {"session_id": "cc-work", "tool_name": "mcp__ccd_session_mgmt__clear_session", "tool_input": {"session_id": "self"}}
         noted = lambda **more: self.rule_hook({**event, **more}) and None or json.loads(note.read_text()).get("clearing", False)  # noqa: E731
-        self.assertFalse(noted(hook_event_name="UserPromptSubmit", prompt="Go on"), "it was asked and went on: a later clear is no stage's")
-        self.assertTrue(noted(hook_event_name="PreToolUse"))
-        self.assertFalse(noted(hook_event_name="UserPromptSubmit", prompt="Wait"), "a message that comes first drops the clear")
-        self.assertTrue(noted(hook_event_name="PreToolUse"))
-        self.assertFalse(noted(hook_event_name="PermissionDenied", reason="no"), "refused")
+        self.assertTrue(noted(hook_event_name="PreToolUse"), "the clear it was asked for")
+        self.assertEqual(self.finish(300000, session="cc-work"), "", "asked once")
+        self.assertTrue(json.loads(note.read_text())["clearing"], "its turn ends with the clear made")
+        for first, why in (({"hook_event_name": "UserPromptSubmit", "prompt": "Wait"}, "a message that comes first drops the clear"),
+                           ({"hook_event_name": "PermissionDenied", "reason": "no"}, "refused"),
+                           ({"hook_event_name": "PostToolUseFailure", "error": "failed"}, "failed")):
+            note.write_text(held)
+            self.assertFalse(noted(**first), why)
+            self.assertFalse(noted(hook_event_name="PreToolUse"), f"{why}, so a clear after it is for another reason")
+        note.write_text(held)
         self.assertFalse(noted(hook_event_name="PreToolUse", tool_input={"session_id": "local_x"}), "another session's clear")
+        self.assertEqual(self.finish(300000, session="cc-work"), "", "asked once")
+        self.assertFalse(noted(hook_event_name="PreToolUse"), "its turn ended without the clear: a later clear, days on, is no stage's")
         ended()
         self.assertEqual(self.finish(200000, session="cc-work"), "", "small enough to carry on")
         self.assertEqual(self.finish(300000, session="cc-work"), "", "and that stage is over")
@@ -3239,8 +3246,11 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         cache = self.home()
         self.midway("memory", "open", "--title", "Fix the export", "--session", "local_work")
         (cache / "stages").mkdir()
-        (cache / "stages" / "local_work.json").write_text(json.dumps({"session": "cc-before", "what": "Merging example/app 7", "record": "fix-export", "clearing": True}))
+        (cache / "stages" / "local_work.json").write_text(json.dumps({"session": "cc-before", "what": "Merging example/app 7", "record": "fix-export", "clearing": False, "spent": True}))
         config = self.sessions(home=("idle", 1, 1), work=("idle", 1, 1))
+        self.assertEqual(self.look(), "", "it was asked and did not clear: this clear is for another reason, and home starts nothing")
+        (cache / "home-watch.json").unlink()
+        (cache / "stages" / "local_work.json").write_text(json.dumps({"session": "cc-before", "what": "Merging example/app 7", "record": "fix-export", "clearing": True}))
         said = self.look()
         for words in ("cleared after Merging example/app 7", "record bind fix-export", "record show fix-export"):
             self.assertIn(words, said, "session start did not bind it, so home's message does")

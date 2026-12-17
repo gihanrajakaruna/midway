@@ -59,7 +59,11 @@ def hold(event: dict, record: str) -> str:
     session = str(event.get("session_id") or "")
     for noted in FOLDER.glob("*.json"):
         seen = homewatch.read(noted)
-        if seen.get("session") != session or seen.get("record"):
+        if seen.get("session") != session:
+            continue
+        if seen.get("record"):  # held before: a turn that ends without its clear has let the ask go
+            if not seen.get("clearing") and not seen.get("spent"):
+                noted.write_text(json.dumps({**seen, "spent": True}), encoding="utf-8")
             continue
         now = homewatch.context(str(event.get("transcript_path") or ""))
         if not limit() or not record or now <= limit() or not restarted(str(seen.get("host") or "")):
@@ -76,12 +80,14 @@ def restarted(host: str) -> bool:
 
 
 def clearing(event: dict) -> None:
-    """Notes the clear a session that was asked makes itself, and forgets it where the clear fails or a message comes first."""
+    """Notes the clear a session that was asked makes itself, and forgets it for good where the clear fails or a message comes
+    first, as `hold` does where the turn ends without it: a clear made after that is for another reason."""
     asks = event.get("hook_event_name") == "PreToolUse"
     for noted in FOLDER.glob("*.json"):
         seen = homewatch.read(noted)
-        if seen.get("session") == event.get("session_id") and seen.get("record") and bool(seen.get("clearing")) != asks:
-            noted.write_text(json.dumps({**seen, "clearing": asks}), encoding="utf-8")
+        if seen.get("session") != event.get("session_id") or not seen.get("record") or seen.get("spent"):
+            continue
+        noted.write_text(json.dumps({**seen, "clearing": True} if asks else {**seen, "clearing": False, "spent": True}), encoding="utf-8")
 
 
 def again(event: dict) -> str:
