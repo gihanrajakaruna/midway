@@ -20,6 +20,7 @@ run record keeps its gates in records/<name>.d/state.json (lib/midway/records.py
 - In the home session, the home check (lib/midway/homecheck.py) adds its reminder to the principal's messages, refuses
   work, slow commands, polling and needless questions, and holds the end of a turn that leaves open work unwatched or home's
   context past its limit (lib/midway/homewatch.py).
+- PreToolUse on a helper, a message or a new session: what the call may spend (lib/midway/callguard.py).
 
 It fails open: an event or file it cannot read changes nothing for the session.
 """
@@ -211,6 +212,18 @@ def home(event: dict, kind: str) -> str:
     return ""
 
 
+def spend(event: dict) -> str:
+    """Why a call that costs more than its work needs is refused (lib/midway/callguard.py); it is loaded for those tools only."""
+    if str(event.get("tool_name") or "").rsplit("__", 1)[-1] not in ("Agent", "Task", "SendMessage", "start_session", "send_message"):
+        return ""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+        from midway import callguard
+        return callguard.refuse(event)
+    except Exception:  # noqa: BLE001 - a fault in it lets the call run, with the rules below
+        return ""
+
+
 def main() -> None:
     event = json.loads(sys.stdin.read() or "{}")
     kind = str(event.get("hook_event_name") or "")
@@ -221,6 +234,8 @@ def main() -> None:
                 print(json.dumps({"decision": "block", "reason": held_home}))
         return
     said_home = home(event, kind) if kind in ("UserPromptSubmit", "PreToolUse") else ""
+    if kind == "PreToolUse" and not said_home:
+        said_home = spend(event)
     if kind == "PreToolUse" and said_home:
         return print(json.dumps({"hookSpecificOutput": {"hookEventName": kind, "permissionDecision": "deny", "permissionDecisionReason": said_home}}))
     compiled = read(RULES, {})

@@ -2,6 +2,16 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## 0.13.0
+
+Two more limits on what a session spends, checked at the call (`lib/midway/callguard.py`, run by the rule hook in every session):
+
+- A general helper (an Agent call with no type, or of type general-purpose, claude or Explore) that names no model would run on its session's own, so the call is refused until it names one; the refusal says which work needs which. Midway's own agents name theirs, and reviews, design, security work and finding a cause stay on the strongest.
+- A review is asked for once a head is final. `midway ready <project> <iid> --sha <head>` reads the head's pipeline, whether it is behind its target or in conflict, and the automatic reviews and scans that settings name; a message or brief that asks a reviewer's session (its title starts with "Review") to review a head is refused until it has said ready. A gate that cannot be read is named and holds nothing up, and `--except "<why>"` goes ahead with the reason logged. How many reviews a change gets, and what each covers, is as it was.
+- settings.json: `"review_gate": {"results": [{"name": "...", "note": "<pattern in a note, {sha} for the head it names>"}, {"name": "...", "status": "<pattern in a commit status's name>", "projects": "<pattern>"}], "reviewers": "<pattern of a reviewer's title>"}`; `"review_gate": false` and `"helper_guard": false` switch them off.
+
+Two limits were measured and left out, since they would save little or cost more: compacting work sessions earlier (a session restarts from its summary at about 150,000 tokens, so it compacts more often and costs more), and refusing repeated looks at a pipeline (under 2% of calls, and most of what it would have refused was real reading).
+
 ## 0.12.0
 
 Home is woken only when something needs it, and is kept small.

@@ -63,7 +63,7 @@ MONITOR = "production-monitor"  # the one agent the skills have home dispatch it
 APPS_OWN = re.compile(r"mcp__(ccd_|scheduled-tasks__|visualize__)")  # the desktop app's session tools, home's to use
 CARDS = re.compile(r"AskUserQuestion|mcp__ccd_turn__wrap_up|mcp__ccd_session__(start_session|spawn_task)")
 OWN_COMMANDS = {"know", "memory", "record", "decide", "decisions", "status", "tool", "repo", "change", "restart", "watchdog",
-                "routines", "update", "home", "limits", "permissions", "root"}  # as the sessions skill's Home section names them
+                "routines", "ready", "update", "home", "limits", "permissions", "root"}  # as the sessions skill's Home section names them
 OWN_FOLDERS = ("memory", "records", "restart", "cache")  # in the Midway home: home's log and threads, records, hand-over
 NEUTRAL = {"date", "echo", "printf", "true", "sleep", "cd", "pwd", "wait", "test", "[", "[[", "for", "done", "fi", "}"}
 FILTERS = {"head", "tail", "cut", "wc", "grep", "sort", "uniq", "tr", "cat", "sed", "jq"}  # own on another command's output

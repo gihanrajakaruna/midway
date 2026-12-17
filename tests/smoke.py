@@ -1329,6 +1329,11 @@ elif fields.get("state_event") == "close":
     print(json.dumps({{"state": "closed"}}))
 elif path.endswith("/approvals"):
     print(json.dumps({{"approved_by": [], "approvals_left": 1}}))
+elif any(x in path for x in ("/notes?", "/statuses?", "/versions")):
+    name = d + "/" + next(x for x in ("notes", "statuses", "versions") if "/" + x in path) + ".json"
+    if not os.path.exists(name):
+        sys.exit("503 try later")
+    print(open(name).read())
 elif "/commits?" in path:
     print(open(d + "/commits.json").read() if path.endswith("&page=1") and os.path.exists(d + "/commits.json") else "[]")
 else:
@@ -2998,6 +3003,135 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         file.write_text("{ not json")
         self.midway("limits", "--apply", ok=False)
         self.assertEqual(file.read_text(), "{ not json", "a file it cannot read is left alone")
+
+    # ----- limits on what a call may spend: a helper's model, and one review per final head -----
+
+    def test_a_general_helper_says_which_model_its_work_needs(self):
+        for kind in ("general-purpose", "claude", "Explore", ""):
+            said = self.call("Agent", session="cc-work", prompt="Run the suite", description="Run the suite", **({"subagent_type": kind} if kind else {}))
+            for words in ("sonnet", "haiku", "opus", "review", "security", "cause"):
+                self.assertIn(words, said, kind)
+        for given in ({"subagent_type": "general-purpose", "model": "sonnet"}, {"subagent_type": "general-purpose", "model": "opus"},
+                      {"subagent_type": "midway:reviewer"}, {"subagent_type": "Plan"}, {"subagent_type": "fork"}, {"subagent_type": "coach"}):
+            self.assertEqual(self.call("Agent", session="cc-work", prompt="x", **given), "", given)
+        self.settings(helper_guard=False)
+        self.assertEqual(self.call("Agent", session="cc-work", prompt="x", subagent_type="general-purpose"), "")
+
+    def test_a_review_is_asked_for_only_once_the_heads_gates_are_read(self):
+        host = self.merge_request_host({"head_pipeline": {"status": "running", "sha": "a" * 40}})
+        config = self.sessions(rev=("idle", 1, 1), dev=("idle", 1, 1))
+        for name, title in (("rev", "Review App !7 as review-bot"), ("dev", "App: fix the export")):
+            file = config / "sessions" / f"{name}.json"
+            file.write_text(json.dumps({**json.loads(file.read_text()), "name": title}))
+        self.settings(review_gate={"results": [{"name": "Robot", "note": "ROBOT_REVIEW"}, {"name": "Scanner", "status": "^Scan: code"},
+                                               {"name": "Elsewhere", "note": "NEVER", "projects": "^other/"}]})
+        head = "a1" + "a" * 38
+        (host / "mr.json").write_text(json.dumps({**json.loads((host / "mr.json").read_text()), "sha": head, "head_pipeline": {"status": "running", "sha": head}}))
+        ask = lambda to="local_rev", text=f"!7 is ready for review at {head[:10]}": self.call("SendMessage", session="cc-work", to=to, message=text)  # noqa: E731
+        self.assertIn(f"midway ready <project> 7 --sha {head[:10]}", ask())
+        self.assertIn("midway ready", self.call("mcp__ccd_session__start_session", session="cc-work", title="Review App !7", prompt=f"Review !7 at {head}"))
+        for to, text in (("local_dev", f"!7 is ready for review at {head}"), ("local_rev", "!7 is coming for review; stand by"), ("local_gone", f"review !7 at {head}"),
+                         ("local_rev", f"!7 moves once more, past {head}"),
+                         ("local_rev", "Review !7 when local_0a1b2c3d-57fe-4234-935d-633c13ef2407 sends its head")):
+            self.assertEqual(ask(to, text), "", text)
+        ready = lambda *more, ok=True: self.midway("ready", "example/app", "7", "--sha", head, *more, ok=ok)  # noqa: E731
+        (host / "versions.json").write_text(json.dumps([{"head_commit_sha": head, "created_at": "2026-01-02T10:00:00Z"}]))
+        (host / "notes.json").write_text(json.dumps([{"body": "<!-- ROBOT_REVIEW --> fine", "created_at": "2026-01-01T10:00:00Z", "system": False}]))
+        (host / "statuses.json").write_text("[]")
+        said = ready(ok=False)
+        for words in ("pipeline is running", "Robot", "Scanner"):
+            self.assertIn(words, said)
+        self.assertTrue(ask(), "a head that is not ready stays refused")
+        mr = {**json.loads((host / "mr.json").read_text()), "head_pipeline": {"status": "success", "sha": head}}
+        (host / "mr.json").write_text(json.dumps({**mr, "diverged_commits_count": 2}))
+        (host / "notes.json").write_text(json.dumps([{"body": "<!-- ROBOT_REVIEW --> fine", "created_at": "2026-01-02T10:20:00Z", "system": False}]))
+        (host / "statuses.json").write_text(json.dumps([{"name": "Scan: code", "status": "failed"}]))
+        said = ready(ok=False)
+        self.assertIn("2 commits behind", said)
+        self.assertIn("Scanner is failed", said)
+        self.assertNotIn("Robot", said)
+        (host / "mr.json").write_text(json.dumps(mr))
+        (host / "statuses.json").write_text(json.dumps([{"name": "Scan: code", "status": "success"}]))
+        self.assertIn("ready", ready())
+        self.assertEqual(ask(), "")
+        self.assertIn("head is now", self.midway("ready", "example/app", "7", "--sha", "b1" + "b" * 38, ok=False))
+        self.assertIn("ready", self.midway("ready", "example/app", "7", "--sha", head[:9]), "a short commit, as the refusal prints it")
+        self.assertEqual(ask(text=f"Review !7 at {head}"), "")
+        self.assertEqual(ask(text=f"Any news on the review of !7 at {head[:8]}?"), "", "the same head again")
+        # the next head, named beside the one this reviewer was asked for before
+        self.assertIn("b1b1b1b1", ask(text=f"Please re-review !7: it moved from {head[:8]} to b1b1b1b1b1"))
+        for moved in (f"Re-review !7, new head for review: b1b1b1b1b1 (was {head[:8]})", f"Re-review !7, {head[:8]} -> b1b1b1b1b1", f"!7: please re-review at b1b1b1b1b1, not {head[:8]}",
+                      "Review !7 at b1b1b1b1b1. Do not read the run record."):
+            self.assertIn("--sha b1b1b1b1b1", ask(text=moved), moved)
+        for told in ("Hold off on the review of !7: b1b1b1b1b1 is still building", f"Re-review !7 at {head[:10]}; it was b1b1b1b1b1 last time",
+                     f"On your review of !7 at {head[:10]}: finding 2 was fixed in c3d4e5f6a7", f"Review !7 at {head} against main at c3d4e5f6a7"):
+            self.assertEqual([ask(text=told), ask(text=told)], ["", ""], told)
+        # what was ready no longer is: its target moved on, or time passed
+        file = Path(self.env["MIDWAY_HOME"]) / "cache" / "review-ready.json"
+        noted = json.loads(file.read_text())
+        file.write_text(json.dumps({"odd": "text", **{h: {**e, "time": e["time"] - 13 * 3600} for h, e in noted.items()}}))
+        self.assertTrue(ask())
+        ready()
+        self.assertEqual(ask(), "")
+        (host / "mr.json").write_text(json.dumps({**mr, "diverged_commits_count": 3}))
+        file.write_text(json.dumps({head[:10]: {"time": time.time()}}))  # noted by its short form while the host was down
+        ready(ok=False)
+        self.assertTrue(ask())
+
+    def test_only_this_heads_own_pipeline_and_results_count(self):
+        host, head = self.merge_request_host({}), "a1" + "a" * 38
+        (host / "versions.json").write_text(json.dumps([{"head_commit_sha": head, "created_at": "2026-01-02T10:00:00Z"}]))
+        self.settings(review_gate={"results": [{"name": "Robot", "note": "ROBOT.*{sha}"}, {"name": "Scanner", "status": "^Scan"},
+                                               {"name": "Odd", "note": "x", "projects": "*app"}, "text"]})
+        def ready(pipeline: dict, notes: str, *scans: str, ok: bool = False) -> str:
+            (host / "mr.json").write_text(json.dumps({"sha": head, "state": "opened", "diverged_commits_count": 0, "head_pipeline": {"status": "success", **pipeline}}))
+            (host / "notes.json").write_text(json.dumps([{"body": notes, "created_at": "2026-01-02T10:05:00Z"}]))
+            (host / "statuses.json").write_text(json.dumps([{"name": f"Scan: {i}", "status": s} for i, s in enumerate(scans)]))
+            return self.midway("ready", "example/app", "7", "--sha", head, ok=ok)
+        self.assertIn("no pipeline has run on this head", ready({"sha": "c" * 40, "ref": "refs/merge-requests/7/head"}, f"ROBOT {head}", "success"))
+        merged = {"sha": "c" * 40, "ref": "refs/merge-requests/7/merge"}
+        self.assertIn("no pipeline has run", ready({**merged, "created_at": "2026-01-02T09:00:00Z"}, f"ROBOT {head}", "success"))
+        merged["created_at"] = "2026-01-02T10:01:00Z"
+        self.assertIn("Robot has not", ready(merged, "ROBOT " + "c" * 40, "success"), "late, but of the head before")
+        self.assertIn("Scanner is failed", ready(merged, f"ROBOT {head}", "success", "failed"))
+        said = ready(merged, f"ROBOT {head}", "success", "success", ok=True)
+        self.assertIn("ready for review", said)
+        self.assertEqual(said.count("settings review_gate.results"), 2, "an odd setting is said, and stops nothing")
+
+    def test_on_github_what_was_read_counts_though_the_rest_could_not_be(self):
+        self.add("""
+            id:tool-host a mw:Tool ; rdfs:label "Host" ; mw:provides mw:CodeHost ; mw:provider "github" ; mw:reachedBy id:binding-host .
+            id:binding-host a mw:Binding ; rdfs:label "Host CLI" ; mw:mode "cli" ; mw:command "gh" .
+        """, graph="tools")
+        gh, pr = Path(self.tmp.name) / "fakebin" / "gh", Path(self.tmp.name) / "pr.json"
+        gh.write_text(f"""#!{sys.executable}
+import sys
+sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}).read())
+""")
+        gh.chmod(0o755)
+        self.settings(review_gate={"results": [{"name": "Robot", "note": "ROBOT"}]})
+        for result, ok in (("FAILURE", False), ("SUCCESS", True)):
+            pr.write_text(json.dumps({"headRefOid": "a1" + "a" * 38, "baseRefName": "main", "statusCheckRollup": [{"name": "tests", "conclusion": result}]}))
+            said = self.midway("ready", "example/app", "7", "--sha", "a1aaaaaaaa", ok=ok)
+            self.assertIn("Robot", said)
+            self.assertIn("behind its target", said)
+        self.assertIn("as far as it could be read", said)
+
+    def test_a_gate_that_cannot_be_read_lets_the_review_be_asked_for_and_says_so(self):
+        host = self.merge_request_host({"head_pipeline": {"status": "success"}})
+        self.settings(review_gate={"results": [{"name": "Robot", "note": "ROBOT_REVIEW"}]})
+        said = self.midway("ready", "example/app", "7", "--sha", "a" * 40)  # no notes are served
+        self.assertIn("could not be read", said)
+        self.assertIn("Robot", said)
+        (host / "mr.json").write_text("not json")
+        self.assertIn("could not be read", self.midway("ready", "example/app", "7", "--sha", "c1" + "c" * 38))
+        (host / "mr.json").write_text(json.dumps({"sha": "d" * 40, "state": "opened", "head_pipeline": {"status": "failed"}}))
+        self.midway("ready", "example/app", "7", "--sha", "d" * 40, ok=False)
+        said = self.midway("ready", "example/app", "7", "--sha", "d" * 40, "--except", "The review is of the failure itself")
+        self.assertIn("exception", said)
+        self.assertIn("The review is of the failure itself", "".join(p.read_text() for p in (Path(self.env["MIDWAY_HOME"]) / "memory" / "log").glob("*.md")))
+        self.settings(review_gate=False)
+        self.assertEqual(self.call("mcp__ccd_session__start_session", session="cc-work", title="Review App !7", prompt="Review !7 at e1e1e1e1e1"), "")
 
     # ----- clearing home, and the watchdog -----
 

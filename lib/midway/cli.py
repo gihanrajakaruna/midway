@@ -850,6 +850,13 @@ def main():
         r.set_defaults(fn=lambda a, name=name: getattr(__import__("midway.merges", fromlist=[name]), name)(
             a.project, a.iid, a.account, a.sha, a.body_file))
 
+    rd = sub.add_parser("ready", help="whether a review of this head may be asked for: its pipeline, the automatic reviews and scans, "
+                                      "and level with its target; a message asking a reviewer's session for one needs it first")
+    rd.add_argument("project", help="group/project or owner/repo")
+    rd.add_argument("iid", help="the merge request's or pull request's number")
+    rd.add_argument("--sha", required=True, help="the commit to be reviewed")
+    rd.add_argument("--except", dest="why", metavar="WHY", help="ask for the review anyway, for this reason, which is logged")
+    rd.set_defaults(fn=lambda a: __import__("midway.merges", fromlist=["ready"]).ready(a.project, a.iid, a.sha, a.why))
     m = sub.add_parser("merge", help="merge a clean merge request (GitLab) or pull request (GitHub) as the principal")
     m.add_argument("project", help="group/project on GitLab, owner/repo on GitHub")
     m.add_argument("iid", help="the merge request's iid, or the pull request's number")
