@@ -34,7 +34,7 @@ REQUEST = re.compile(r"[!#](\d+)\b")
 COMMIT = re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,40}\b")
 SESSION = re.compile(r"\b(?:local_)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b")  # an id, whose parts are no commits
 # words that put a review off, so the message asks for none
-LATER = re.compile(r"\b(?:hold off|stand(?:ing)? by|(?:do not|don't) (?:start|review)|not (?:yet )?(?:final|ready|green))\b", re.I)
+LATER = re.compile(r"\b(?:hold off|stand(?:ing)? by|wait (?:before|until|with)|not yet|(?:do not|don't) (?:start|review)|not (?:final|ready|green))\b", re.I)
 TOOLS = {"Agent", "Task", "SendMessage", "mcp__ccd_session__start_session", "mcp__ccd_session_mgmt__send_message"}
 
 HELPER = ("Midway: this helper would run on this session's own model. Make the same call with the `model` its work needs: "
@@ -78,12 +78,13 @@ def review(tool: str, args: dict) -> str:
     if not number or not commits or not re.search(r"\b(?:re-?)?review", text, re.I) or LATER.search(text) \
             or not re.match(str(given.get("reviewers") or REVIEWERS), title, re.I):
         return ""
-    ready = [e | {"head": h} for h, e in noted().items() if time.time() - e["time"] < FRESH and any(h.startswith(c) or c.startswith(h) for c in commits)]
+    fresh = {h: e for h, e in noted().items() if time.time() - e["time"] < FRESH}
+    ready = [e for h, e in fresh.items() if any(h.startswith(c) or c.startswith(h) for c in commits)]
     if not ready:
         return NOT_READY.format(sha=commits[0], iid=number.group(1))
     # a second request often names the head before, the target or a fix as well, and words do not tell which is which: the host does
-    now = head_now(max(ready, key=lambda e: e["time"]))
-    return "" if not now or any(now.startswith(e["head"]) for e in ready) else NOT_READY.format(sha=now[:12], iid=number.group(1))
+    now = head_now(max(ready, key=lambda e: (e.get("iid") == number.group(1), e["time"])))  # it may name the request it is stacked on
+    return "" if not now or any(now.startswith(h) for h in fresh) else NOT_READY.format(sha=now[:12], iid=number.group(1))
 
 
 def head_now(entry: dict) -> str:

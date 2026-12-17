@@ -137,7 +137,7 @@ def ready(project: str, iid: str, sha: str, why: str | None):
     if not re.fullmatch(r"[0-9a-f]{8,40}", sha):
         sys.exit("Give the head's commit, at least its first 8 characters.")
     given = (callguard.gate() or {}).get("results")
-    wanted, unread = [], []
+    wanted, unread, host = [], [], ""
     for w in given if isinstance(given, list) else []:
         try:
             if re.search(w.get("projects") or "", project) and re.compile(w.get("status") or w["note"]):
@@ -145,7 +145,8 @@ def ready(project: str, iid: str, sha: str, why: str | None):
         except (re.error, AttributeError, KeyError, TypeError) as e:
             unread.append(f"a result in settings review_gate.results ({e!r})")
     try:
-        head, problems, more = (ready_gitlab if provider() == "gitlab" else ready_github)(project, iid, sha, wanted)
+        host = provider()
+        head, problems, more = (ready_gitlab if host == "gitlab" else ready_github)(project, iid, sha, wanted)
         unread += more
     except (SystemExit, Exception) as e:  # noqa: BLE001 - the code host did not answer
         head, problems = sha, []
@@ -157,7 +158,7 @@ def ready(project: str, iid: str, sha: str, why: str | None):
         sys.exit(f"Not ready for review: {'; '.join(problems)}. Ask once these are settled, or give a reason: --except \"<why>\".")
     if problems:
         memory.log(f"Review of {project} {iid} at {head[:10]} asked for as an exception ({'; '.join(problems)}): {why}")
-    callguard.passed(head, why or ("not read: " + "; ".join(unread) if unread else "gates held"), provider(), project, iid)
+    callguard.passed(head, why or ("not read: " + "; ".join(unread) if unread else "gates held"), host, project, iid)
     print(f"{project} {iid} at {head[:10]}: " + (f"an exception, logged ({'; '.join(problems)})." if problems else
                                                 "ready for review" + (", as far as it could be read." if unread else ".")))
 

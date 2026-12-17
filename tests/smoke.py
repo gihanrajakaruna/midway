@@ -3059,19 +3059,25 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertEqual(ask(text=f"Review !7 at {head}"), "")
         self.assertEqual(ask(text=f"Any news on the review of !7 at {head[:8]}?"), "", "the same head again")
         # the host says which commit is the head, however the message names the others
+        file = Path(self.env["MIDWAY_HOME"]) / "cache" / "review-ready.json"
         new = "b1" + "b" * 38
         for told in (f"Review !7 at {head}. main is now at c3d4e5f6a7, merged in", f"Re-review !7: what you raised at c3d4e5f6a7 is fixed, new head {head[:9]}"):
             self.assertEqual([ask(text=told), ask(text=told)], ["", ""], told)
         (host / "mr.json").write_text(json.dumps({**mr, "sha": new}))
         for told in (f"Please re-review !7: it moved from {head[:8]} to {new[:8]}", f"Findings fixed in {new[:8]}; re-review !7 (last reviewed {head[:8]})", f"Review !7 at {head}"):
             self.assertIn(f"--sha {new[:12]}", ask(text=told), told)
-        self.assertEqual(ask(text=f"!7: hold off on the review, {new[:8]} is still building"), "")
+        for off in ("!7: hold off on the review, {} is still building", "Wait before you review !7 at {}: its pipeline is running", "Not yet, please: !7 is at {}. I will ask for the review"):
+            self.assertEqual(ask(text=off.format(new[:8])), "", off)
         self.assertIn("midway ready", ask(text=f"Review !7 at {new[:10]}. Do not read the run record."))
+        noted = json.loads(file.read_text())
+        file.write_text(json.dumps({**noted, "d1" + "d" * 38: {"time": time.time() + 5, "host": "gitlab", "project": "example/other", "iid": "6"}, new: {"time": time.time()}}))
+        self.assertEqual(ask(text=f"Re-review !7: the finding at {head[:8]} is fixed and pushed"), "", "the new head is ready, though it is not named")
+        self.assertEqual(ask(text=f"Review !7 at {new[:8]}, stacked on !6, which was at d1ddddddd1"), "")
+        file.write_text(json.dumps(noted))
         (host / "mr.json").write_text("not json")
         self.assertEqual(ask(text=f"Re-review !7: it moved from {head[:8]} to {new[:8]}"), "", "the host does not say, so nothing is refused")
         (host / "mr.json").write_text(json.dumps(mr))
         # what was ready no longer is: its target moved on, or time passed
-        file = Path(self.env["MIDWAY_HOME"]) / "cache" / "review-ready.json"
         noted = json.loads(file.read_text())
         file.write_text(json.dumps({"odd": "text", **{h: {**e, "time": e["time"] - 13 * 3600} for h, e in noted.items()}}))
         self.assertTrue(ask())
@@ -3120,6 +3126,10 @@ sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}
             self.assertIn("Robot", said)
             self.assertIn("behind its target", said)
         self.assertIn("as far as it could be read", said)
+
+    def test_with_no_code_host_known_a_head_can_still_be_noted(self):
+        self.assertIn("could not be read", self.midway("ready", "example/app", "7", "--sha", "a1" + "a" * 38, "--except", "no host is set up"))
+        self.assertIn("a1" + "a" * 38, (Path(self.env["MIDWAY_HOME"]) / "cache" / "review-ready.json").read_text())
 
     def test_a_gate_that_cannot_be_read_lets_the_review_be_asked_for_and_says_so(self):
         host = self.merge_request_host({"head_pipeline": {"status": "success"}})
