@@ -182,7 +182,12 @@ def compact_hook(when: str) -> None:
         followed = followed_sessions()
     except Exception:  # noqa: BLE001 - unreadable threads still leave the reminder
         followed = "Midway's open threads could not be read: run `midway memory threads`."
-    print(f"This session's context was just compacted. {followed}\n{REMINDER}")
+    try:
+        from . import homewatch
+        watching = homewatch.limits()["watch"]
+    except Exception:  # noqa: BLE001
+        watching = True
+    print(f"This session's context was just compacted. {followed}" + (f"\n{REMINDER}" if watching else ""))
 
 
 def followed_sessions() -> str:
