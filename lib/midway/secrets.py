@@ -6,6 +6,8 @@ and optionally `check` (succeeds when the store is signed in). Any password mana
 fits; Midway names none (see operations.py). Each shared secret is named as Midway's keychain names it, such as
 DATABASE_PASSWORD. Values pass between the two stores inside this process and are never printed or put on a command line.
 """
+from __future__ import annotations
+
 import os
 import subprocess
 

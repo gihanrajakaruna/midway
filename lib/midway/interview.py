@@ -5,6 +5,8 @@ A topic is done when the ontology covers it or the principal has answered it, an
 have been asked twice: nothing is asked a third time unless they pick the topic themselves. Which topics are settled is
 kept in settings.json (`interview`), so setup run again carries on rather than starting over.
 """
+from __future__ import annotations
+
 import json
 import subprocess
 from datetime import date

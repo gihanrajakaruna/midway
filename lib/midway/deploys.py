@@ -20,6 +20,8 @@ The job must be manual and every guard must pass; otherwise nothing is played an
 Once played, the job is read every 15 seconds for up to 15 minutes, and the last lines of its log and how it ended
 are printed. Only this move is offered here, so a permission rule for this command grants nothing else.
 """
+from __future__ import annotations
+
 import json
 import re
 import sys

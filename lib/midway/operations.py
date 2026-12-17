@@ -13,6 +13,8 @@ A command runs in the shell. Each {placeholder} Midway fills is shell-quoted, so
 secret value goes on stdin, never on the command line. Settings come from the binding's mw:env and its secrets from
 mw:secretEnv, filled from the environment or the keychain.
 """
+from __future__ import annotations
+
 import os
 import re
 import shlex

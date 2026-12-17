@@ -19,6 +19,8 @@ start, by `midway routines --check` and in each check-in's log line, so a routin
 than by someone noticing.
 
 Session start names whatever is missing, stale or late, so it is never left to memory, and `midway routines` lists them all."""
+from __future__ import annotations
+
 import json
 import os
 import re

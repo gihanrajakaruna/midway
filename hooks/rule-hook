@@ -229,7 +229,7 @@ def home(event: dict, kind: str) -> str:
 
 def spend(event: dict) -> str:
     """Why a call that costs more than its work needs is refused (lib/midway/callguard.py); it is loaded for those tools only."""
-    if str(event.get("tool_name") or "").rsplit("__", 1)[-1] not in ("Agent", "Task", "SendMessage", "start_session", "send_message"):
+    if str(event.get("tool_name") or "").rsplit("__", 1)[-1] not in ("Agent", "Task", "SendMessage", "start_session", "send_message"):  # callguard.TOOLS
         return ""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
