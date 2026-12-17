@@ -3786,6 +3786,8 @@ sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}
         check, tidy = watchdog.index(f"`{launcher} watchdog check`"), watchdog.index("archive_session")
         self.assertLess(check, tidy, "the check runs before any archive: auto mode gives no verdict on a command beside one")
         self.assertIn("Send each shell command and each archive in a response of its own", watchdog[:check])
+        self.assertIn("Any call that comes back with no verdict", watchdog[:check], "an archive's input is changed by a hook, so it comes back once")
+        self.assertIn("exactly the input its reply quotes", watchdog[:check])
         steps = watchdog[check:watchdog.index("To tidy up")]
         ends = list(re.finditer(r"\bstop\b|[Rr]eply in one line", steps))
         self.assertEqual(len(ends), 4)
