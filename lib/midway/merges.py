@@ -135,7 +135,7 @@ def ready(project: str, iid: str, sha: str, why: str | None):
     result settings review_gate.results names is in: {"name", "note": a pattern in a note made since the head came, which may
     hold {sha} where the note names the head it read} or {"name", "status": a pattern in a commit status's name}, with
     "projects", a pattern, where only some projects have it. A gate that cannot be read is said and holds nothing up."""
-    from . import callguard, memory
+    from . import callguard, memory, stage
     if not re.fullmatch(r"[0-9a-f]{8,40}", sha):
         sys.exit("Give the head's commit, at least its first 8 characters.")
     given = (callguard.gate() or {}).get("results")
@@ -163,6 +163,7 @@ def ready(project: str, iid: str, sha: str, why: str | None):
     if problems:
         memory.log(f"Review of {project} {iid} at {head[:10]} asked for as an exception ({'; '.join(problems)}): {why}")
     callguard.passed(head, why or ("not read: " + "; ".join(unread) if unread else "gates held"), host, project, iid)
+    stage.ended(f"Asking for review of {project} {iid} at {head[:10]}")  # what the session read to build this head is done with
     print(f"{project} {iid} at {head[:10]}: " + (f"an exception, logged ({'; '.join(problems)})." if problems else
                                                 "ready for review" + (", as far as it could be read" if unread else "") + ". Ask every reviewer for this head now, and answer all their findings in one new head."))
 

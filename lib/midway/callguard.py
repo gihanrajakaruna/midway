@@ -10,8 +10,12 @@
   the word review, in a sentence that does not stop one, say none is needed or give thanks for one. Words do not say which of the
   heads named is asked about, so any of them made ready lets the message through; where all that is ready is one merge
   request's, the code host says whether its head has moved since.
+- Each round of review goes to a fresh reviewer, since a reviewer that carries earlier rounds reads them all again at every
+  call. A message that asks a reviewer's session for a head that the earlier asks in its transcript (its brief included) did
+  not name is refused, and so is any review ask to one past settings "fresh_reviewer" tokens (LARGE). A follow-up about the
+  head it reviewed goes through. A reviewer that cleared has a new transcript, so it counts as fresh.
 
-Settings "helper_guard": false, and "review_gate": false, switch them off. Standard library only; a fault lets the call run.
+Settings "helper_guard": false, "review_gate": false and "fresh_reviewer": false switch them off. Standard library only; a fault lets the call run.
 """
 from __future__ import annotations
 
@@ -32,6 +36,7 @@ READY = HOME / "cache" / "review-ready.json"
 ASKING = 3  # seconds the code host has to answer, inside the hook's five
 FRESH = 12 * 3600  # seconds a head stays ready: its target moves on
 KEPT = 200
+LARGE = 350000  # tokens past which even a follow-up goes to a fresh reviewer: above nine in ten review asks of 9-18 Dec 2026
 REVIEWERS = r"(re-?)?review(er|ing)?\b"
 # a merge request, as "!7", a link or in words
 NAMED = r"(?:(?<!\bissue )(?<!\bticket )(?<!\bbug )[!#]|/(?:merge_requests|pull)/|\b(?:MR|PR|merge request|pull request)\s*[!#]?)(\d+)\b"
@@ -51,6 +56,7 @@ UNASKED = re.compile(r"\b(?:no|not|never|nothing|none|without|cannot|\w+n['’]t
                      r"\breview\w*(?: (?:of|for|on) [^,;:]{0,60}?| [!#]\d+(?: at \S+)?| \([^)]*\))?(?: is| was)? " + OFF + r"|\bthe review of [^,;:]{0,60}? was\b|"
                      r"\breview\w*\b[^,;:.]{0,60}? (?:when|once) (?!you\b|more\b|again\b)[\w'’-]+(?: [\w'’-]+)? (?:sends|is|has|lands|arrives|comes|gets|passes|turns)\b|"
                      r"\bthank(?:s| you) for (?:[\w'’-]+ ){0,4}?(?:re-?)?review", re.I)
+BOT = re.compile(r"@[\w.-]+ (?:re-?)?review\w*", re.I)  # a review bot's command quoted in a message asks no reviewer's session for one
 REVIEW = re.compile(r"\b(?:re-?)?review(?!ers?\b)", re.I)  # the reviewers' points are no request for a review
 TOOLS = {"Agent", "Task", "SendMessage", "start_session", "send_message"}  # by the name's last part, as hooks/rule-hook reads it
 
@@ -58,6 +64,11 @@ HELPER = ("Midway: this helper would run on this session's own model. Make the s
           "a rule of this install's names, where one does (`midway know run rules-for text=model`), else \"haiku\" to run one command, count or wait; \"sonnet\" to run suites, collect results and evidence, search widely or "
           "probe an environment; \"opus\" for a review, a design, security work or finding a cause. For a wide code search or a "
           "pipeline, midway:explorer and midway:pipeline-watcher already run on a cheap one.")
+STALE = ("Midway: {why}. Each round of review goes to a fresh reviewer, since one that carries earlier rounds reads them all again "
+         "at every call. Start one with start_session (initiation \"user_asked\", the same title and model), briefed with the merge "
+         "request's link, the head to review, the last round's findings (the merge request's notes), what changed since the head last "
+         "reviewed, and the gates; then say in your report that this reviewer is no longer needed. Where the app will not start it, "
+         "ask your orchestrator to. A question about the head it reviewed, naming only that head, still goes to this reviewer.")
 NOT_READY = ("Midway: a review is asked for once, when the head is final, since each one reads the whole change. Nothing says that {sha} "
              "is: run `midway ready <project> {iid} --sha {sha}`, which reads its pipeline, the automatic reviews and scans, and "
              "whether it is behind its target. When it says ready, send this again. Where the review must go ahead before that, "
@@ -75,10 +86,59 @@ def helper(args: dict) -> str:
     return HELPER if str(args.get("subagent_type") or "") in GENERAL else ""
 
 
+def live(session: str) -> dict:
+    """A session Claude Code runs here, told by its id or by its title; {} when it is not known."""
+    found, name = homewatch.sessions(), re.sub(r" \[\w+\]$", "", session)
+    return found.get(session) or next((s for s in found.values() if s.get("name") == name), {})
+
+
 def title_of(session: str) -> str:
-    """The title of a session Claude Code runs here, told by its id or by its title; "" when it is not known."""
-    live, name = homewatch.sessions(), re.sub(r" \[\w+\]$", "", session)
-    return str((live.get(session) or next((s for s in live.values() if s.get("name") == name), {})).get("name") or "")
+    return str(live(session).get("name") or "")
+
+
+def heads(text: str) -> list[str]:
+    """The commits a message asks a review of, with the merge request it names; [] for a message that asks for none."""
+    text = BOT.sub("", SESSION.sub("", text))
+    commits, named = COMMIT.findall(text), REQUEST.search(text)
+    asked = any(REVIEW.search(part) and not UNASKED.search(part) for part in re.split(r"(?<=[.?;])\s|\n", text))
+    return [c.lower() for c in commits] if commits and named and asked and not LATER.search(text) else []
+
+
+def reviewed(transcript: str) -> set[str]:
+    """The heads earlier messages to this session (its brief first) asked it to review."""
+    found: set[str] = set()
+    try:
+        with open(transcript, encoding="utf-8", errors="replace") as lines:
+            for line in lines:
+                if '"user"' not in line:
+                    continue
+                try:
+                    said = json.loads(line).get("message", {}).get("content")
+                except (ValueError, AttributeError):
+                    continue
+                text = said if isinstance(said, str) else "\n".join(str(b.get("text") or "") for b in said if isinstance(b, dict) and b.get("type") == "text") \
+                    if isinstance(said, list) else ""
+                found.update(heads(text[:20000]))
+    except OSError:
+        pass
+    return found
+
+
+def worn(session: str, commits: list[str]) -> str:
+    """Why this reviewer must not take another round: it reviewed another head, or it is past its size; "" when it may."""
+    given = settings().get("fresh_reviewer", LARGE)
+    if given is False:
+        return ""
+    limit = int(given) if isinstance(given, (int, float)) and given is not True else LARGE
+    transcript = str(live(session).get("transcript") or "")
+    if not transcript:
+        return ""
+    earlier = reviewed(transcript)
+    new = [c for c in commits if not any(c.startswith(h) or h.startswith(c) for h in earlier)]
+    if earlier and new:
+        return STALE.format(why=f"this reviewer has reviewed {sorted(earlier)[0][:10]} already, and this asks about {new[0][:10]}")
+    size = homewatch.context(transcript)
+    return STALE.format(why=f"this reviewer holds {size:,} tokens") if size > limit else ""
 
 
 def review(tool: str, args: dict) -> str:
@@ -92,11 +152,13 @@ def review(tool: str, args: dict) -> str:
         if not COMMIT.search(text):
             return ""
         title = title_of(str(args.get("to") or args.get("session_id") or ""))
-    commits, named = COMMIT.findall(text), {m.group(1) for m in REQUEST.finditer(text)}
-    asked = any(REVIEW.search(part) and not UNASKED.search(part) for part in re.split(r"(?<=[.?;])\s|\n", text))
-    if not named or not commits or not asked or LATER.search(text) \
-            or not re.match(str(given.get("reviewers") or REVIEWERS), title, re.I):
+    commits, named = heads(text), {m.group(1) for m in REQUEST.finditer(text)}
+    if not commits or not re.match(str(given.get("reviewers") or REVIEWERS), title, re.I):
         return ""
+    if not tool.endswith("start_session"):
+        stale = worn(str(args.get("to") or args.get("session_id") or ""), commits)
+        if stale:
+            return stale
     # Words do not settle which of the commits and merge requests named is asked about, and a review held up costs more than one
     # asked too early. So any head named that is ready lets the message through, and no number is guessed.
     fresh = {h: e for h, e in noted().items() if time.time() - e["time"] < FRESH}

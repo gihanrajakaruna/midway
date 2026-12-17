@@ -2,6 +2,15 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## 0.16.0
+
+Each round of review goes to a fresh reviewer, and the change's session clears where it asks for one.
+
+- A reviewer kept for later rounds read all of its earlier rounds again at every call. Midway now refuses a message that asks a reviewer's session about a head its earlier review asks did not name, and any review ask to one past 350,000 tokens (settings `fresh_reviewer`: a number of tokens, or false to switch it off). The refusal says how to start a fresh one and what to brief it with. A question about the head it reviewed still goes to it. Over 102 real review asks of 10 to 18 December, it would have refused 73, one of them wrongly (a reviewer past the size, asked to confirm its head).
+- A quoted review bot's command (`@bot review`) no longer counts as asking a reviewer's session for a review.
+- `midway ready` now ends a stage, as a merge does: a change's session past settings `stage_clear` tokens is asked once, at the end of that turn, to clear and carry on from its run record.
+- The sessions and deliver skills say the change's session starts each later round's reviewers itself, which the app allows in a turn another session's message began.
+
 ## 0.15.1
 
 `midway routines` no longer calls a desktop task present from its folder alone.

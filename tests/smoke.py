@@ -3551,6 +3551,60 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         ready(ok=False)
         self.assertTrue(ask())
 
+    def test_each_round_of_review_goes_to_a_fresh_reviewer(self):
+        config = self.sessions(rev=("idle", 1, 1))
+        file = config / "sessions" / "rev.json"
+        file.write_text(json.dumps({**json.loads(file.read_text()), "name": "Review App !7 as review-bot"}))
+        transcript = config / "projects" / "-repo" / "cc-rev.jsonl"
+        old, new = "a1" + "a" * 38, "b2" + "b" * 38
+        ready = Path(self.env["MIDWAY_HOME"]) / "cache" / "review-ready.json"
+        ready.parent.mkdir(parents=True, exist_ok=True)
+        ready.write_text(json.dumps({h: {"time": time.time()} for h in (old, new)}))  # both heads ready: only the reviewer decides
+        held = lambda *entries: transcript.write_text("\n".join(json.dumps(e) for e in entries) + "\n")  # noqa: E731
+        told = lambda text: {"type": "user", "message": {"content": text}}  # noqa: E731
+        answer = lambda n: {"type": "assistant", "message": {"id": str(n), "usage": {"input_tokens": 2, "cache_read_input_tokens": n}}}  # noqa: E731
+        ask = lambda text, to="local_rev": self.call("SendMessage", session="cc-work", to=to, message=text)  # noqa: E731
+        brief = told(f"Review App !7 at {old}, as review-bot. Post your findings on the merge request.")
+        held(brief, answer(120000))
+        for text in (f"Re-review !7 at {new[:10]}: the findings are fixed", f"Please re-review !7: it moved from {old[:8]} to {new[:8]}"):
+            said = ask(text)
+            for words in (old[:10], new[:8], "fresh reviewer", "start_session", "last round's findings"):
+                self.assertIn(words, said, text)
+        self.assertIn("fresh reviewer", ask(f"Re-review !7 at {new[:10]}", to="Review App !7 as review-bot"), "told by its title too")
+        for text in (f"Did you post your review of !7 at {old[:10]}?", f"Please review !7 at {old[:10]} again: the bot's note is in",
+                     f"!7: pipeline {new[:10]} is running and @bot review is asked again."):
+            self.assertEqual(ask(text), "", f"the head it reviewed: {text}")
+        self.assertEqual(self.call("mcp__ccd_session__start_session", session="cc-work", title="Review App !7 as review-bot", prompt=f"Review !7 at {new}"), "",
+                         "a fresh reviewer is the way")
+        for first in ([told("Stand by to review App !7 as review-bot; I will send the head.")],
+                      [told("Stand by for App !7."), {"type": "user", "message": {"content": [{"type": "tool_result", "content": f"review !7 at {old}"}]}}],
+                      []):
+            held(*first, answer(90000))
+            self.assertEqual(ask(f"Review !7 at {new[:10]}"), "", f"its first head: {first}")
+        held(brief, answer(400000))
+        said = ask(f"Did you post your review of !7 at {old[:10]}?")
+        self.assertIn("400,002", said, "past its size, even for the head it reviewed")
+        self.assertIn("fresh reviewer", said)
+        self.settings(fresh_reviewer=500000)
+        self.assertEqual(ask(f"Did you post your review of !7 at {old[:10]}?"), "", "the install's own size")
+        self.assertIn("fresh reviewer", ask(f"Re-review !7 at {new[:10]}"))
+        self.settings(fresh_reviewer=False)
+        self.assertEqual(ask(f"Re-review !7 at {new[:10]}"), "", "an install can switch it off")
+        self.settings(fresh_reviewer=True)
+        transcript.write_text("not json\n" * 3)
+        self.assertEqual(ask(f"Re-review !7 at {new[:10]}"), "", "a transcript that cannot be read refuses nothing")
+
+    def test_asking_for_review_ends_a_stage_once_the_head_is_ready(self):
+        head = "a1" + "a" * 38
+        host = self.merge_request_host({"sha": head, "head_pipeline": {"status": "running", "sha": head}})
+        mine = {"CLAUDE_CODE_SESSION_ID": "cc-work", "CLAUDE_CODE_HOST_SESSION_ID": "local_work"}
+        stage = Path(self.env["MIDWAY_HOME"]) / "cache" / "stages" / "local_work.json"
+        self.midway("ready", "example/app", "7", "--sha", head, env=mine, ok=False)
+        self.assertFalse(stage.exists(), "a head that is not ready ends nothing")
+        (host / "mr.json").write_text(json.dumps({**json.loads((host / "mr.json").read_text()), "head_pipeline": {"status": "success", "sha": head}}))
+        self.assertIn("ready for review", self.midway("ready", "example/app", "7", "--sha", head, env=mine))
+        self.assertIn(f"Asking for review of example/app 7 at {head[:10]}", stage.read_text())
+
     def test_the_review_gate_reads_which_request_is_asked_about_however_it_is_named(self):
         host, head = self.merge_request_host({}), "a1" + "a" * 38
         config = self.sessions(rev=("idle", 1, 1))
@@ -3786,6 +3840,8 @@ sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}
         skill = (MIDWAY.parents[1] / "skills" / "sessions" / "SKILL.md").read_text()
         for command in ("restart arm", "restart running", "restart task", "watchdog task"):
             self.assertIn(f"midway {command}", skill)
+        self.assertNotIn("kept for its later rounds", skill, "each round of review goes to a fresh reviewer")
+        self.assertIn("fresh reviewer for each round", skill)
         self.assertNotIn("When home's own context is at 60%", skill, "home no longer clears for size: auto-compact does")
         self.assertNotIn("clear itself at its next safe point", skill, "nor does a working session: auto-compact covers it too")
         self.assertIn("/reload-plugins", skill)
