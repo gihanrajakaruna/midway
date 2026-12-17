@@ -3220,7 +3220,10 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
             self.assertIn("<project> <number> ", ask(text), "it does not guess which is meant")
         self.assertEqual(ask(f"Review !7 at {head[:10]}, stacked on !6 at d1dddddddd"), "", "a head it names is ready: words do not say which is asked about")
         for text in (f"!7 is merged as {head[:10]}, thanks for the review.", f"!7 was merged at {head[:10]}; no further review is needed.", f"No re-review of !7 at {head[:10]} is needed: only the changelog changed.",
-                     f"I will ask for a review of !7 at {head[:10]} once the pipeline is green.", f"Cancel the review of !7 at {head[:10]}"):
+                     f"I will ask for a review of !7 at {head[:10]} once the pipeline is green.", f"Cancel the review of !7 at {head[:10]}",
+                     f"Stop reviewing !7 at {head[:10]}: a new head is coming.", f"Pause the review of !7 at {head[:10]}, I am pushing a fix.", f"The review of !7 at {head[:10]} is no longer needed.",
+                     f"!7 at {head[:10]} doesn't need a review.", f"No need for another review of !7 at {head[:10]}.", f"Hold the review of !7 at {head[:10]} until the pipeline is green.",
+                     f"Skip the review of !7 at {head[:10]}.", f"!7 is merged at {head[:10]}. Nothing more to review."):
             self.assertEqual(ask(text), "", text)
         for text in (f"Please don't review the app's !7 at {head[:10]}: a new head is coming", f"Don't start a review round on !7 at {head[:10]}. An answer is due",
                      f"Do not review !7 yet: {head[:10]} is still building", f"Don't start until !7 at {head[:10]} is green",
