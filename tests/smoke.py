@@ -1336,7 +1336,11 @@ elif any(x in path for x in ("/notes?", "/statuses?", "/versions")):
     print(open(name).read())
 elif "/commits?" in path:
     print(open(d + "/commits.json").read() if path.endswith("&page=1") and os.path.exists(d + "/commits.json") else "[]")
+elif path.split("/merge_requests/")[-1].split("?")[0].split("/")[0] not in ("7", path):
+    sys.exit("glab: 404 Not Found")
 else:
+    if os.path.exists(d + "/slow"):
+        __import__("time").sleep(10)
     print(open(d + "/mr.json").read())
 """)
         glab.chmod(0o755)
@@ -3014,6 +3018,8 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         for given in ({"subagent_type": "general-purpose", "model": "sonnet"}, {"subagent_type": "general-purpose", "model": "opus"},
                       {"subagent_type": "midway:reviewer"}, {"subagent_type": "Plan"}, {"subagent_type": "fork"}, {"subagent_type": "coach"}):
             self.assertEqual(self.call("Agent", session="cc-work", prompt="x", **given), "", given)
+        self.assertIn("rules-for", self.call("Agent", session="cc-work", prompt="x"), "a rule of the install's comes first")
+        self.assertIn("sonnet", self.call("Task", session="cc-work", prompt="x", subagent_type="general-purpose"))
         self.settings(helper_guard=False)
         self.assertEqual(self.call("Agent", session="cc-work", prompt="x", subagent_type="general-purpose"), "")
 
@@ -3087,6 +3093,40 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         file.write_text(json.dumps({head[:10]: {"time": time.time()}}))  # noted by its short form while the host was down
         ready(ok=False)
         self.assertTrue(ask())
+
+    def test_the_review_gate_reads_which_request_is_asked_about_however_it_is_named(self):
+        host, head = self.merge_request_host({}), "a1" + "a" * 38
+        config = self.sessions(rev=("idle", 1, 1))
+        file = config / "sessions" / "rev.json"
+        file.write_text(json.dumps({**json.loads(file.read_text()), "name": "Review App !7"}))
+        (host / "mr.json").write_text(json.dumps({**json.loads((host / "mr.json").read_text()), "sha": head}))
+        ready = Path(self.env["MIDWAY_HOME"]) / "cache" / "review-ready.json"
+        ready.parent.mkdir(parents=True, exist_ok=True)
+        ready.write_text(json.dumps({"d1" + "d" * 38: {"time": time.time(), "host": "gitlab", "project": "example/app", "iid": "6"}}))
+        ask = lambda text: self.call("SendMessage", session="cc-work", to="local_rev", message=text)  # noqa: E731
+        for text in (f"Review !7 at {head[:10]}, stacked on !6 at d1dddddddd",
+                     f"Review https://gitlab.example.com/example/app/-/merge_requests/7 at {head[:10]}",
+                     f"Review https://github.com/example/app/pull/7 at {head[:10]}",
+                     f"Review MR 7 at {head[:10]}", f"Please review PR #7 at {head[:10]}",
+                     f"Review !7 at {head[:10]}. Do not review the generated files."):
+            self.assertIn("midway ready", ask(text), text)
+        self.assertIn("--sha <head>", ask(f"Re-review !7: main at c3d4e5f6a7 is merged in, new head {head[:10]}"), "it cannot tell which is the head")
+        for text in (f"Do not review !7 yet: {head[:10]} is still building", f"Don't start until !7 at {head[:10]} is green"):
+            self.assertEqual(ask(text), "", text)
+        self.assertIn("not found", self.midway("ready", "example/app", "77", "--sha", head, ok=False))
+        self.assertNotIn(head, ready.read_text(), "a merge request that is not there notes nothing")
+        # the host is asked for the head for at most three seconds, on GitLab and on GitHub
+        ready.write_text(json.dumps({head: {"time": time.time(), "host": "gitlab", "project": "example/app", "iid": "7"}}))
+        (host / "slow").write_text("")
+        began = time.time()
+        self.assertEqual(ask(f"Re-review !7: it moved from {head[:8]} to b1bbbbbbbb"), "", "no answer refuses nothing")
+        self.assertLess(time.time() - began, 5)
+        (host / "slow").unlink()
+        gh = Path(self.tmp.name) / "fakebin" / "gh"
+        gh.write_text(f"#!{sys.executable}\nimport json, sys\nprint(json.dumps({{'head': {{'sha': 'b1' + 'b' * 38}}}}) if sys.argv[2] == 'repos/example/app/pulls/7' else sys.exit(1))\n")
+        gh.chmod(0o755)
+        ready.write_text(json.dumps({head: {"time": time.time(), "host": "github", "project": "example/app", "iid": "7"}}))
+        self.assertIn("--sha b1bbbbbbbbbb", ask(f"Re-review #7: it moved from {head[:8]} to b1bbbbbbbb"))
 
     def test_only_this_heads_own_pipeline_and_results_count(self):
         host, head = self.merge_request_host({}), "a1" + "a" * 38
