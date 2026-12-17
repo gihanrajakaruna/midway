@@ -1,8 +1,9 @@
 """What each session has cost, read from Claude Code's transcripts when it is asked for, with no model.
 
 A transcript notes the tokens of every request. Each request is counted once, though it is written once for every part of its
-answer and copied when a session is forked, and what a session's helpers spent is its own. Sessions are told by their title, so
-one that cleared, and the runs of one scheduled task, are one line. Only counts, times, models and titles are read out, never what
+answer and copied when a session is forked (it is the session's whose id it carries), and what a session's helpers spent is its
+own. Sessions are told by their title in their project's folder, so one that cleared, and the runs of one scheduled task, are
+one line. Only counts, times, models and titles are read out, never what
 was said. The amounts are list prices in US dollars: a plan or a discount makes the bill another figure, not the order.
 
 Settings `"cost": {"warn": 40, "prices": {...}}`: the dollars in a day past which `midway status` names the session (0 is off),
@@ -44,14 +45,28 @@ def price(model: str, usage: dict, prices: dict) -> float | None:
     return cost * (FAST if usage.get("speed") == "fast" else 1)
 
 
-def sessions(since: datetime) -> tuple[dict[str, dict], set[str]]:
-    """Each title's cost and requests since then, and the models with no price."""
-    given = settings().get("cost")
-    prices = {**PRICES, **{k: v for k, v in ((given or {}).get("prices") or {}).items() if isinstance(v, list) and len(v) == 5}} if isinstance(given, dict) else PRICES
+def given() -> tuple[dict, float]:
+    """The prices, an install's own added where each is five numbers, and the dollars past which a day is named (0 is off)."""
+    cost = settings().get("cost")
+    cost = cost if isinstance(cost, dict) else {}
+    own = cost.get("prices") if isinstance(cost.get("prices"), dict) else {}
+    number = lambda n: isinstance(n, (int, float)) and not isinstance(n, bool) and n >= 0  # noqa: E731
+    prices = {**PRICES, **{k: tuple(v) for k, v in own.items() if isinstance(v, list) and len(v) == 5 and all(map(number, v))}}
+    warn = cost.get("warn", WARN)
+    return prices, float(warn) if number(warn) else WARN
+
+
+def sessions(since: datetime, today: datetime | None = None) -> tuple[dict[str, dict], set[str], dict[str, dict]]:
+    """Each session's cost and requests since then, the models with no price, and the same since `today`. A session is its
+    title in its project's folder, so one that cleared and the runs of one scheduled task are one line, and a session of
+    another project with the same title is another."""
+    prices = given()[0]
     root = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
     titles: dict[Path, str] = {}
-    requests: dict[str, tuple[Path, str, dict]] = {}
-    for file in sorted(root.glob("*/**/*.jsonl"), key=lambda p: len(p.parts)):
+    made: dict[tuple[str, str], Path | None] = {}  # (folder, session id): that session's transcript, where there is one
+    requests: dict[str, tuple] = {}  # message id: (session, model, counts, time)
+    keep = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+    for file in sorted(root.glob("*/**/*.jsonl"), key=lambda p: (len(p.parts), str(p))):
         parts = file.relative_to(root).parts
         main = root / parts[0] / (parts[1] if len(parts) == 2 else parts[1] + ".jsonl")  # a helper's file is in its session's folder
         try:
@@ -66,27 +81,42 @@ def sessions(since: datetime) -> tuple[dict[str, dict], set[str]]:
                         if str(entry.get("type")).endswith("-title"):
                             if entry["type"] == "custom-title" or main not in titles:
                                 titles[main] = str(entry.get("customTitle") or entry.get("aiTitle") or "")
-                        elif entry.get("type") == "assistant" and datetime.fromisoformat(entry["timestamp"].replace("Z", "+00:00")) >= since:
-                            said, usage = entry["message"], entry["message"]["usage"]
+                        elif entry.get("type") == "assistant":
+                            stamp, said = entry["timestamp"], entry["message"]
+                            if datetime.fromisoformat(stamp.replace("Z", "+00:00")) < since:
+                                continue
+                            usage = said["usage"]
+                            counts = {k: int(usage.get(k) or 0) for k in keep}
+                            counts["hour"] = int((usage.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0)
+                            counts["fast"] = usage.get("speed") == "fast"
+                            sid = (parts[0], str(entry.get("sessionId") or ""))  # a copy keeps the id of the session that made it
+                            if sid not in made:
+                                made[sid] = root / sid[0] / f"{sid[1]}.jsonl" if sid[1] and (root / sid[0] / f"{sid[1]}.jsonl").exists() else None
                             before = requests.get(said["id"])
-                            if not before or int(usage.get("output_tokens") or 0) > int(before[2].get("output_tokens") or 0):
-                                requests[said["id"]] = (before[0] if before else main, str(said.get("model") or ""), usage)
+                            best = counts if not before or counts["output_tokens"] > before[2]["output_tokens"] else before[2]
+                            requests[said["id"]] = (made[sid] or (before[0] if before else main), before[1] if before else str(said.get("model") or ""), best, stamp)
                     except (ValueError, KeyError, TypeError, AttributeError):
                         continue  # a line still being written, or of a kind this does not know
         except OSError:
             continue
     out: dict[str, dict] = {}
+    day: dict[str, dict] = {}
     unknown = set()
-    for main, model, usage in requests.values():
+    for main, model, counts, stamp in requests.values():
+        usage = {**{k: counts[k] for k in keep}, "cache_creation": {"ephemeral_1h_input_tokens": counts["hour"]}, "speed": "fast" if counts["fast"] else ""}
         cost = price(model, usage, prices)
         if cost is None:
             if model != "<synthetic>":  # Claude Code's own words, which cost nothing
                 unknown.add(model)
             continue
-        row = out.setdefault(titles.get(main) or f"(no title) {main.stem[:8]}", {"cost": 0.0, "requests": 0})
-        row["cost"] += cost
-        row["requests"] += 1
-    return out, unknown
+        name = (main.parent.name, titles.get(main) or f"(no title) {main.stem[:8]}")
+        for rows, counted in ((out, True), (day, today is not None and datetime.fromisoformat(stamp.replace("Z", "+00:00")) >= today)):
+            if counted:
+                row = rows.setdefault(name, {"cost": 0.0, "requests": 0})
+                row["cost"] += cost
+                row["requests"] += 1
+    named = lambda rows: {f"{t}" if sum(n[1] == t for n in rows) == 1 else f"{t} ({p})": r for (p, t), r in rows.items()}  # noqa: E731
+    return named(out), unknown, named(day)
 
 
 def midnight(days: int = 1) -> datetime:
@@ -95,15 +125,13 @@ def midnight(days: int = 1) -> datetime:
 
 
 def warning(rows: dict[str, dict]) -> str:
-    """One line for the session that has cost the most today, once past the amount; "" under it."""
-    given = settings().get("cost")
-    past = given.get("warn", WARN) if isinstance(given, dict) else WARN
-    title, row = max(rows.items(), key=lambda r: r[1]["cost"], default=("", {"cost": 0}))
-    if not past or isinstance(past, bool) or row["cost"] < float(past):
+    """One line naming each session past the amount today; "" where none is."""
+    past = given()[1]
+    over = sorted(((t, r["cost"]) for t, r in rows.items() if past and r["cost"] >= past), key=lambda r: -r[1])
+    if not over:
         return ""
-    more = sum(r["cost"] >= float(past) for r in rows.values()) - 1
-    return (f"{title} has cost US${row['cost']:.2f} today at list price, past the {float(past):g} set to be told of"
-            + (f", and {more} more" if more else "") + ": `midway status --cost`.")
+    names = "; ".join(f"{t[:60]} US${c:.2f}" for t, c in over[:5]) + (f"; and {len(over) - 5} more" if over[5:] else "")
+    return f"Past US${past:g} today at list price: {names}. `midway status --cost`."
 
 
 def today() -> str:
@@ -115,7 +143,7 @@ def today() -> str:
 
 
 def report(days: int = 1) -> str:
-    rows, unknown = sessions(midnight(days))
+    rows, unknown, day = sessions(midnight(days), midnight())
     if not rows and not unknown:
         return "No request noted in that time."
     total = sum(r["cost"] for r in rows.values())
@@ -126,5 +154,5 @@ def report(days: int = 1) -> str:
         out.append(f"{sum(r['cost'] for _, r in ranked[15:]):9.2f}  {sum(r['requests'] for _, r in ranked[15:]):8d}  {len(ranked) - 15} more")
     if unknown:
         out.append(f"Not counted, with no price known: {', '.join(sorted(unknown))} (settings `cost.prices`).")
-    warned = warning(rows if days <= 1 else sessions(midnight())[0])
+    warned = warning(day)
     return "\n".join(out + ([warned] if warned else []))

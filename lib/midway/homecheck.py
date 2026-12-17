@@ -166,8 +166,15 @@ def principals(prompt: str) -> bool:
 def is_note(prompt: str) -> bool:
     """The prompt is a note to the session (another session's, a finished task's) and holds no word of the principal's; a
     command they typed does."""
-    found = NOTES.match(REMINDERS.sub("", prompt).strip())
-    return bool(found) and found.group(1) != "command-"
+    words = REMINDERS.sub("", prompt).strip()
+    found = NOTES.match(words)
+    return not words or bool(found) and found.group(1) != "command-"  # the app's own note alone holds no word of theirs
+
+
+def command(prompt: str) -> str:
+    """The command in the prompt, as typed or as the app writes it; "" for anything else. A wake-up repeats one word for word."""
+    words = REMINDERS.sub("", prompt).strip()
+    return words if TYPED.match(words) or words.startswith("<command-") else ""
 
 
 def prompt(event: dict) -> str:

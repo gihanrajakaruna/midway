@@ -99,13 +99,15 @@ def fresh(session: str, rules: list[dict], minutes: float) -> list[dict]:
 
 def unheard(session: str, prompt: str, rules: list[dict]) -> list[dict]:
     """The rules to put with this prompt: all of them with the principal's own words; with a note to the session (another
-    session's, a finished task's), those its context does not hold yet."""
+    session's, a finished task's, a command seen before in this context), those its context does not hold yet."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
         from midway import homecheck
         key = lambda r: f"prompt {r.get('id')} {zlib.crc32(str(r.get('statement')).encode())}"  # noqa: E731 - new words are said again
+        typed = homecheck.command(prompt)  # the same command again in this context is a wake-up's, which repeats it word for word
+        again = bool(typed) and not fresh(session, [{"id": f"prompt command {zlib.crc32(typed.encode())}"}], float("inf"))
         new = {r["id"] for r in fresh(session, [{"id": key(r)} for r in rules], float("inf"))}
-        return [r for r in rules if key(r) in new] if homecheck.is_note(prompt) else rules
+        return [r for r in rules if key(r) in new] if again or homecheck.is_note(prompt) else rules
     except Exception:  # noqa: BLE001 - not known: the rules are said
         return rules
 

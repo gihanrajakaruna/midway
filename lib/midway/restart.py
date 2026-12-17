@@ -12,6 +12,7 @@ in from the ontology and the launcher, for the orchestrator to give the schedule
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -275,6 +276,23 @@ REMINDER = ("If this is the home session: make sure `midway home wait` still run
             "again if not), so home is woken when something needs it and the watchdog sees it is live.")
 
 
+def forget_prompt_rules(session: str) -> None:
+    """Takes the rules said with prompts out of what hooks/rule-hook notes as heard in this session; those beside a tool call or
+    a failure keep their times, as they wait the same minutes whatever the context holds."""
+    import fcntl
+    shown = HOME / "cache" / "rules-shown"
+    file = shown / (re.sub(r"[^A-Za-z0-9_-]", "_", session)[:120] + ".json")
+    if not file.exists():
+        return
+    with (shown / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        heard = json.loads(file.read_text(encoding="utf-8"))
+        kept = {k: v for k, v in heard.items() if not k.startswith("prompt ")}
+        tmp = file.with_name(file.name + f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(kept, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(file)
+
+
 def compact_hook(when: str) -> None:
     """The PreCompact hook prints KEEP; the SessionStart hook for a compaction prints the sessions this one follows and the
     check-in reminder. Neither ever fails: a PreCompact hook that exits 2 blocks the compaction (hooks.json adds `|| true`
@@ -286,10 +304,10 @@ def compact_hook(when: str) -> None:
     if when == "before":
         print(KEEP)
         return
-    if session:  # the rules it heard may be gone from its context, so hooks/rule-hook says them again
+    if session:  # the rules it heard with prompts may be gone from its context, so hooks/rule-hook says them again
         try:
-            (HOME / "cache" / "rules-shown" / (re.sub(r"[^A-Za-z0-9_-]", "_", session)[:120] + ".json")).unlink(missing_ok=True)
-        except OSError:
+            forget_prompt_rules(session)
+        except Exception:  # noqa: BLE001
             pass
     try:
         from . import homecheck

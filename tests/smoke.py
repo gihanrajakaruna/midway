@@ -2043,6 +2043,51 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.midway("compact-hook", "after", stdin=json.dumps({"session_id": "s1"}))
         self.assertIn("Answer first", told(note), "a compaction may have dropped them")
         self.assertNotIn("Answer first", told(note, "s2"))
+        alone = "<system-reminder>\nThe session \"Export\" finished a turn.\n</system-reminder>"
+        self.assertIn("Answer first", told(alone, "s3"))
+        self.assertEqual(told(alone, "s3"), "{}", "the app's own note alone holds no word of the principal's")
+        self.assertIn("Answer first", told("Fix the export", "s4"))
+        self.assertNotIn("Answer first", told(note, "s4"), "what came with the principal's words is heard too")
+        self.assertIn("Answer first", told("/loop check the CI", "s4"), "a command they typed")
+        self.assertEqual(told("/loop check the CI", "s4"), "{}", "the same command again is the loop waking itself")
+        self.assertIn("Answer first", told("/loop check the deploy", "s4"))
+        push = {"hook_event_name": "PreToolUse", "session_id": "s5", "tool_name": "Bash", "tool_input": {"command": "git push origin fix"}}
+        self.assertIn("Watch CI", json.dumps(self.rule_hook(push)))
+        self.midway("compact-hook", "after", stdin=json.dumps({"session_id": "s5"}))
+        self.assertEqual(self.rule_hook(push), {}, "a rule beside a call waits its minutes, compaction or not")
+        shown = Path(self.env["MIDWAY_HOME"]) / "cache" / "rules-shown"
+        os.utime(shown / "s4.json", (time.time() - 8 * 86400, time.time() - 8 * 86400))
+        self.midway("context")
+        self.assertFalse((shown / "s4.json").exists(), "a session not heard from in a week is over")
+        self.assertTrue((shown / "s5.json").exists())
+
+    def test_the_cost_report_counts_each_request_once_for_the_session_that_made_it(self):
+        config = self.sessions()
+        now = datetime.now().astimezone()
+        def said(ident, session, model="claude-opus-5-5", **usage):
+            return json.dumps({"type": "assistant", "timestamp": now.isoformat(), "sessionId": session,
+                               "message": {"id": ident, "model": model, "usage": usage}}) + "\n"
+        title = lambda text, kind="custom": json.dumps({"type": f"{kind}-title", f"{kind}Title": text}) + "\n"  # noqa: E731
+        one, two = config / "projects" / "-one", config / "projects" / "-two"
+        one.mkdir(parents=True)
+        two.mkdir(parents=True)
+        (one / "z-parent.jsonl").write_text(title("Parent") + said("m1", "z-parent", output_tokens=1_000_000))  # 20
+        (one / "a-fork.jsonl").write_text(title("Fork") + said("m1", "z-parent", output_tokens=1_000_000) + said("m2", "a-fork", output_tokens=500_000))  # 10
+        (one / "parts.jsonl").write_text(title("Parts") + title("Other", "ai") + said("m3", "parts", output_tokens=10)
+                                         + said("m3", "parts", output_tokens=2_250_000) + said("m4", "parts", model="<synthetic>"))  # 45
+        (one / "long.jsonl").write_text(title("Long") + said("m5", "long", model="claude-haiku-5-5", input_tokens=200_000))  # 0.02, five times
+        (two / "same.jsonl").write_text(title("Parent") + said("m6", "same", output_tokens=2_100_000))  # 42
+        out = self.midway("status", "--cost")
+        self.assertRegex(out, r"20\.00\s.*Parent \(-one\)", "a copied request is the session's that made it")
+        self.assertRegex(out, r"10\.00\s.*Fork")
+        self.assertRegex(out, r"42\.00\s.*Parent \(-two\)", "another project's session of the same title is another")
+        self.assertRegex(out, r"45\.00\s.*Parts", "the whole answer counts, and a title the principal gave is kept")
+        self.assertRegex(out, r"0\.10\s.*Long", "a long prompt costs more")
+        self.assertNotIn("synthetic", out)
+        self.assertIn("Past US$40 today at list price: Parts US$45.00; Parent (-two) US$42.00.", self.midway("status"), "each one past it")
+        self.settings(cost={"warn": "forty", "prices": {"claude-opus": ["1", 2, 3, 4, 5], "claude-new": [None, 1, 1, 1, 1]}})
+        self.assertRegex(self.midway("status", "--cost"), r"20\.00\s.*Parent", "settings that are no numbers are left out")
+        self.assertIn("Past US$40", self.midway("status"))
 
     def test_what_each_session_costs_is_read_from_claude_codes_transcripts(self):
         config = self.sessions()
@@ -2067,16 +2112,18 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertIn("41.50", out)
         self.assertIn("claude-new-9", out, "a model with no price is named, never counted as free")
         self.assertNotIn("SECRET", out)
-        self.assertEqual(out.count("has cost"), 1, "one warning")
-        self.assertRegex(self.midway("status", "--cost", "--days", "3"), r"60\.50\s.*The export")
-        self.assertIn("The export has cost", self.midway("status"))
+        self.assertEqual(out.count("Past US$"), 1, "one warning")
+        week = self.midway("status", "--cost", "--days", "3")
+        self.assertRegex(week, r"60\.50\s.*The export")
+        self.assertIn("The export US$40.50.", week, "the warning is of today, whatever the days shown")
+        self.assertIn("Past US$40 today at list price: The export US$40.50.", self.midway("status"))
         self.settings(cost={"warn": 50, "prices": {"claude-new": [0, 100000, 0, 0, 0]}})
         out = self.midway("status", "--cost")
-        self.assertNotIn("has cost", out)
+        self.assertNotIn("Past US$", out)
         self.assertRegex(out, r"2\.00\s.*Small", "an install's own price")
-        self.assertNotIn("has cost", self.midway("status"))
+        self.assertNotIn("Past US$", self.midway("status"))
         self.settings(cost={"warn": 0})
-        self.assertNotIn("has cost", self.midway("status"), "0 is off")
+        self.assertNotIn("Past US$", self.midway("status"), "0 is off")
 
     def test_a_refusal_is_kept_for_the_next_check_in_and_the_record(self):
         self.gated()
