@@ -3571,8 +3571,9 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
             for words in (old[:10], new[:8], "fresh reviewer", "start_session", "last round's findings"):
                 self.assertIn(words, said, text)
         self.assertIn("fresh reviewer", ask(f"Re-review !7 at {new[:10]}", to="Review App !7 as review-bot"), "told by its title too")
+        self.assertIn("fresh reviewer", ask(f"@review-bot review !7 at {new[:10]}, the head is final"), "a mention asks for a review")
         for text in (f"Did you post your review of !7 at {old[:10]}?", f"Please review !7 at {old[:10]} again: the bot's note is in",
-                     f"!7: pipeline {new[:10]} is running and @bot review is asked again."):
+                     f"!7: pipeline {new[:10]} is running and @bot review is re-asked."):
             self.assertEqual(ask(text), "", f"the head it reviewed: {text}")
         self.assertEqual(self.call("mcp__ccd_session__start_session", session="cc-work", title="Review App !7 as review-bot", prompt=f"Review !7 at {new}"), "",
                          "a fresh reviewer is the way")
@@ -3588,6 +3589,9 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.settings(fresh_reviewer=500000)
         self.assertEqual(ask(f"Did you post your review of !7 at {old[:10]}?"), "", "the install's own size")
         self.assertIn("fresh reviewer", ask(f"Re-review !7 at {new[:10]}"))
+        for odd in (0, -1, 10 ** 12):
+            self.settings(fresh_reviewer=odd)
+            self.assertIn("400,002", ask(f"Did you post your review of !7 at {old[:10]}?"), f"{odd} is no size: the default holds")
         self.settings(fresh_reviewer=False)
         self.assertEqual(ask(f"Re-review !7 at {new[:10]}"), "", "an install can switch it off")
         self.settings(fresh_reviewer=True)

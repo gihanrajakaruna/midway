@@ -56,7 +56,8 @@ UNASKED = re.compile(r"\b(?:no|not|never|nothing|none|without|cannot|\w+n['’]t
                      r"\breview\w*(?: (?:of|for|on) [^,;:]{0,60}?| [!#]\d+(?: at \S+)?| \([^)]*\))?(?: is| was)? " + OFF + r"|\bthe review of [^,;:]{0,60}? was\b|"
                      r"\breview\w*\b[^,;:.]{0,60}? (?:when|once) (?!you\b|more\b|again\b)[\w'’-]+(?: [\w'’-]+)? (?:sends|is|has|lands|arrives|comes|gets|passes|turns)\b|"
                      r"\bthank(?:s| you) for (?:[\w'’-]+ ){0,4}?(?:re-?)?review", re.I)
-BOT = re.compile(r"@[\w.-]+ (?:re-?)?review\w*", re.I)  # a review bot's command quoted in a message asks no reviewer's session for one
+# a review bot's command a message reports as asked ("@bot review is re-asked") asks no reviewer's session for a review
+BOT = re.compile(r"@[\w.-]+ (?:re-?)?review\w* (?:is|was|has been|got) (?:re-?)?(?:asked|requested|run|triggered|posted)\b", re.I)
 REVIEW = re.compile(r"\b(?:re-?)?review(?!ers?\b)", re.I)  # the reviewers' points are no request for a review
 TOOLS = {"Agent", "Task", "SendMessage", "start_session", "send_message"}  # by the name's last part, as hooks/rule-hook reads it
 
@@ -92,10 +93,6 @@ def live(session: str) -> dict:
     return found.get(session) or next((s for s in found.values() if s.get("name") == name), {})
 
 
-def title_of(session: str) -> str:
-    return str(live(session).get("name") or "")
-
-
 def heads(text: str) -> list[str]:
     """The commits a message asks a review of, with the merge request it names; [] for a message that asks for none."""
     text = BOT.sub("", SESSION.sub("", text))
@@ -110,7 +107,7 @@ def reviewed(transcript: str) -> set[str]:
     try:
         with open(transcript, encoding="utf-8", errors="replace") as lines:
             for line in lines:
-                if '"user"' not in line:
+                if '"user"' not in line or '"tool_use_id"' in line:  # a tool's result is no message to it
                     continue
                 try:
                     said = json.loads(line).get("message", {}).get("content")
@@ -124,13 +121,13 @@ def reviewed(transcript: str) -> set[str]:
     return found
 
 
-def worn(session: str, commits: list[str]) -> str:
+def worn(reviewer: dict, commits: list[str]) -> str:
     """Why this reviewer must not take another round: it reviewed another head, or it is past its size; "" when it may."""
     given = settings().get("fresh_reviewer", LARGE)
     if given is False:
         return ""
-    limit = int(given) if isinstance(given, (int, float)) and given is not True else LARGE
-    transcript = str(live(session).get("transcript") or "")
+    limit = int(given) if isinstance(given, (int, float)) and given is not True and 0 < given < 10 ** 9 else LARGE
+    transcript = str(reviewer.get("transcript") or "")
     if not transcript:
         return ""
     earlier = reviewed(transcript)
@@ -151,12 +148,13 @@ def review(tool: str, args: dict) -> str:
         text = SESSION.sub("", str(args.get("message") or ""))
         if not COMMIT.search(text):
             return ""
-        title = title_of(str(args.get("to") or args.get("session_id") or ""))
+        reviewer = live(str(args.get("to") or args.get("session_id") or ""))
+        title = str(reviewer.get("name") or "")
     commits, named = heads(text), {m.group(1) for m in REQUEST.finditer(text)}
     if not commits or not re.match(str(given.get("reviewers") or REVIEWERS), title, re.I):
         return ""
     if not tool.endswith("start_session"):
-        stale = worn(str(args.get("to") or args.get("session_id") or ""), commits)
+        stale = worn(reviewer, commits)
         if stale:
             return stale
     # Words do not settle which of the commits and merge requests named is asked about, and a review held up costs more than one
