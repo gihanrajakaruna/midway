@@ -4,6 +4,8 @@ Each job runs as a headless Claude session using the refresh skill, writes only 
 a digest in ~/.midway/jobs/. The journeys job runs the suite directly. Jobs run on this machine (launchd on
 macOS, systemd user timers on Linux) or in the cloud, as the install's settings say.
 """
+from __future__ import annotations
+
 import os
 import plistlib
 import re

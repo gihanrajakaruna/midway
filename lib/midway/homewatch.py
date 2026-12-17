@@ -38,11 +38,11 @@ from .home import HOME, settings
 WATCH = HOME / "cache" / "home-watch.json"
 MARK = HOME / "cache" / "home-session.json"
 LIMITS = {"watch": True, "context": 250000, "fresh": 160000, "rest": 50, "talking": 10, "stuck": 30, "quiet": 180}
-EVERY = 60  # seconds between looks
-ALIVE = 5 * 60  # seconds without a look after which a watch is taken to have died
+FAULTS = 3  # looks in a row that fail before the watch ends and says why
+ALIVE = 5 * 60  # seconds without a look after which a watch is taken to have died, or two of its looks where they are further apart
 AGAIN = 3600  # seconds until what still holds is said a second time; the wait doubles each time
 RESTING = ("idle", "shell")  # Claude Code's words for a session whose turn is over; "shell" while a background command of its own runs
-WAITING = ("waiting", "parked", "blocked")  # states of a thread only the principal can move
+WAITING = ("parked", "blocked")  # states of a thread only the principal can move, with any that starts "waiting", as memory.status reads them
 LOCAL = re.compile(r"\blocal_[0-9A-Za-z-]+")
 RESTS = 30  # minutes home has done nothing before it is told to sweep
 MISSED = 10  # minutes an ended turn may wait for home before its note is taken to be lost
@@ -92,7 +92,7 @@ def alive(now: float | None = None) -> bool:
     """A watch for the session that is home now is looking, and the Claude Code it would wake still runs."""
     seen = read(WATCH)
     return bool(seen.get("pid")) and seen.get("session") == read(MARK).get("session") and running(seen.get("claude") or seen["pid"]) \
-        and (now or time.time()) - float(seen.get("at") or 0) < ALIVE and running(seen["pid"])
+        and (now or time.time()) - float(seen.get("at") or 0) < max(ALIVE, 2 * float(seen.get("every") or 0)) and running(seen["pid"])
 
 
 def ended() -> datetime | None:
@@ -107,7 +107,8 @@ def active() -> list[dict]:
 
 
 def waits(thread: dict) -> bool:
-    return str(thread.get("state", "")).startswith(WAITING)
+    """Only the principal can move it, as memory.status reads a thread's state."""
+    return str(thread.get("state", "")).startswith("waiting") or thread.get("state") in WAITING
 
 
 def needed() -> bool:
@@ -176,13 +177,14 @@ def clock(at: float) -> str:
 
 def state(one: str, live: dict, here: dict, limit: dict, now: float, thread: dict | None) -> tuple[str, str] | None:
     """What is wrong with a thread's session: its own (the thread is given), or another its note names, which may well have
-    finished. One that waits on the principal, or is archived while its thread stays open (a release that is watched), may rest
-    or be gone; and the principal sees the end of a turn in a conversation they started themselves."""
-    own = bool(thread) and not waits(thread) and thread.get("archive") != "done"
+    finished. One that waits on the principal may rest or be gone, but home hears once that it ended a turn: they answered it
+    there, and the app sends home no note of a turn they drive. One archived while its thread stays open (a release that is
+    watched) may be gone. The principal sees the end of a turn in a conversation they started themselves."""
+    own = bool(thread) and not waits(thread)
     noted = bool(thread) and not memory.started_by_principal(thread)
     s = live.get(one)
     if not s:  # with no note of any session, this Claude Code keeps none
-        return ("gone", "its session is not running, and its thread is open.") if own and live else None
+        return ("gone", "its session is not running, and its thread is open.") if own and live and thread.get("archive") != "done" else None
     rested, since = (now - s["since"]) / 60, f"{s['since']:.0f}"
     if s["status"] in RESTING:
         if rested >= MISSED and broke(s):
@@ -272,13 +274,14 @@ def new(now: float, by: str) -> list[str]:
     return fresh
 
 
-def moment(text: str) -> float:
-    """HH:MM as the next such time, or the last one when it is under an hour gone: it has come."""
+def moment(text: str, now: datetime | None = None) -> float:
+    """HH:MM as the next such time, or the last one when it is under an hour gone (yesterday's too, just after midnight): it has come."""
+    now = now or datetime.now()
     try:
-        at = datetime.now().replace(hour=int(text.split(":")[0]), minute=int(text.split(":")[1]), second=0, microsecond=0)
+        at = now.replace(hour=int(text.split(":")[0]), minute=int(text.split(":")[1]), second=0, microsecond=0)
     except (ValueError, IndexError):
         raise SystemExit(f"{text} is not a time: give --until HH:MM.") from None
-    return (at if at > datetime.now() - timedelta(hours=1) else at + timedelta(days=1)).timestamp()
+    return next(t for t in (at - timedelta(days=1), at, at + timedelta(days=1)) if t > now - timedelta(hours=1)).timestamp()
 
 
 def command() -> str:
@@ -300,11 +303,19 @@ def wait(until: str | None, every: int, once: bool) -> None:
         print("The home watch is already running" + (f", and ends at {until} too" if until else "") + ". Nothing to act on.")
         return
     claude = home(sessions()).get("pid") or pid
-    note(session=home_id, pid=pid, claude=claude, at=time.time())
+    note(session=home_id, pid=pid, claude=claude, at=time.time(), every=max(1, every))
+    faults = 0
     while homesession.home_session() == home_id and read(WATCH).get("pid") == pid:
         if not running(claude):  # nobody is left to wake, so nothing is noted as said
             return
-        lines = new(time.time(), home_id)
+        try:
+            lines = new(time.time(), home_id)
+            faults = 0
+        except Exception as e:  # noqa: BLE001 - a file read as it changes is read again at the next look; ending would wake home for nothing
+            faults, lines = faults + 1, []
+            if faults >= FAULTS:
+                print(f"Home watch: it could not look {FAULTS} times running ({e!r}). Find why, then watch again: `{command()}` in the background.")
+                return
         if lines:
             note(pid=0, at=time.time())
             print("\n".join(["Home watch: this needs you.", *(f"- {line}" for line in lines),

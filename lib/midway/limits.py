@@ -53,6 +53,7 @@ def offer() -> str:
 
 
 def write(file: Path, key: str, value) -> None:
+    file = file.resolve()  # a settings file linked from elsewhere is changed where it lives, and stays a link
     found = load(file)
     file.parent.mkdir(parents=True, exist_ok=True)
     if file.exists():

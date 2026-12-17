@@ -92,6 +92,8 @@ def update(thread_id: str, dropped: str | None = None, **fields: str | None) -> 
                     records.unbind(record)
             if started_by_principal(thread):
                 thread["principal"] = True  # kept when a new note replaces the one the prompt hook wrote
+            if changes.get("session") and thread.get("archive") == "done":
+                del thread["archive"]  # another session, or the same one brought back: the mark was of the one that was archived
             thread.update(changes, updated=now().isoformat(timespec="minutes"))
             if changes.get("state") == CLOSED:
                 if str(thread.get("session", "")).startswith("local_") and thread.get("archive") != "done" and not started_by_principal(thread):
