@@ -3623,6 +3623,9 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         for text in (f'Principal approves your approval of !7 at {old[:10]} as review-bot: "approve it"',
                      f"Post your review of !7 at {old[:10]} as review-bot now.", f"Did you post your review of !7 at {old[:10]}?"):
             self.assertEqual(ask(text), "", f"past its size, the review it finished is still its own: {text}")
+        for text in (f"Post your review of {old[:10]} now.", f"Did you post your review of {old[:10]}?"):
+            self.assertEqual(ask(text), "", f"naming only the head it reviewed, as the refusal says, with no merge request: {text}")
+        self.assertIn("asks about " + new[:10], ask(f"Please review {new[:10]} too."), "a new head with no merge request named")
         standing = told("Stand by for App !7.")
         held(standing, answer(400000))
         said = ask(f"Review !7 at {new[:10]}")
