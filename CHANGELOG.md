@@ -17,6 +17,7 @@ From its review:
 - A message about the head a reviewer reviewed, naming only heads it reviewed, goes through at any size, so passing on the principal's approval, or having it post its review, is never refused and its finished review never thrown away.
 - An ask that names no head is a new round too, once the reviewer has reviewed one; a review ask queued while the reviewer worked, or in a brief that also says to stand by, counts as one it reviewed; and the check holds with the readiness gate switched off. A refused message that asks for no review goes through begun with "No review needed".
 - A bot's command reported as run in other words ("posted @bot review") asks no reviewer for a review either, two reviewers sharing a title are read in a fixed order, and a message naming no commit reads a transcript only when it asks for a review.
+- A change's session that starts a later round's reviewers sends home their ids, which home adds to the thread's note, so its watch follows them as it does those home starts.
 
 ## 0.15.2
 
