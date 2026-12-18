@@ -2,6 +2,12 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## 0.15.2
+
+The check-in watchdog's check is no longer refused by auto mode.
+
+- Its prompt had each run archive the earlier runs and run `midway watchdog check` together. Auto mode gives no verdict on a command sent in the same response as an archive, so the check was refused in 87 of 89 runs that did that, and the run had to send it again. The check now comes first, in a response of its own, and every shell command and archive is sent alone; any call that comes back with no verdict, as an archive often does once, is sent again once with the input its reply quotes. The run tidies up its earlier runs at whichever step it ends. A watchdog task made before this is listed as stale, and home updates it.
+
 ## 0.15.1
 
 `midway routines` no longer calls a desktop task present from its folder alone.
