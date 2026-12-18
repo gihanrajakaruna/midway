@@ -2,11 +2,17 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## 0.16.1
+
+A follow-up to a reviewer about the head it reviewed goes through without naming the merge request, as the refusal says.
+
+- 0.16.0 let a reviewer's own head through only in a message that also named the merge request ("!7"), so "Post your review of a1b2c3d4e5" was refused as naming no head, though the refusal itself says a message naming only that head goes through. Every commit a review ask names is now read, with or without its merge request. The 0.16.0 entry below now says the rule as the code keeps it.
+
 ## 0.16.0
 
 Each round of review goes to a fresh reviewer, and the change's session clears where it asks for one.
 
-- A reviewer kept for later rounds read all of its earlier rounds again at every call. Midway now refuses a message that asks a reviewer's session about a head its earlier review asks did not name, and any review ask to one past 350,000 tokens (settings `fresh_reviewer`: a number of tokens, or false to switch it off). The refusal says how to start a fresh one and what to brief it with. A question about the head it reviewed still goes to it. Over 102 real review asks of 10 to 18 December, it would have refused 73, one of them wrongly (a reviewer past the size, asked to confirm its head, which now goes through).
+- A reviewer kept for later rounds read all of its earlier rounds again at every call. Once a reviewer's session has reviewed a head, Midway refuses a review ask to it about any other head, or one naming no head; and it refuses a review ask to a reviewer past 350,000 tokens (settings `fresh_reviewer`: a positive number of tokens, or false to switch off this whole check). A review ask naming only heads the reviewer has reviewed goes through at any size, such as passing on an approval or asking it to post its review; a message that asks for no review is not checked. The refusal says how to start a fresh one and what to brief it with. An ask that names its merge request is still held by the readiness gate unless `midway ready` passed that head in the last 12 hours and it is still the merge request's head. Over 102 real review asks of 10 to 18 December, it would have refused 73, one of them wrongly (a reviewer past the size, asked to confirm its head, which now goes through).
 - A review bot's command that a message reports as asked ("@bot review is re-asked") no longer counts as asking a reviewer's session for a review; a mention that asks one ("@reviewer review !7 at …") still does.
 - `midway ready` now ends a stage, as a merge does: at every head it makes ready for review, the change's session is asked once, at the end of that turn, to write its state to its run record, clear and carry on from it, so each round of fixes starts fresh. Settings `review_clear` (0 tokens, so every head; a number of tokens asks only past it; false switches it off). A merge and a closed change still ask only past `stage_clear` (220,000).
 - The sessions skill has each `archive_session` sent in a response of its own, with the session's label: a call sent beside an archive gets no verdict from auto mode (94 of 201 such calls from 10 to 18 December), which Midway logged as "Classifier unavailable".

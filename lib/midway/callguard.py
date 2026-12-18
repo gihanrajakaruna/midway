@@ -179,12 +179,13 @@ def review(tool: str, args: dict) -> str:
         title = str(reviewers[0].get("name") or "") if reviewers else ""
         if not re.match(pattern, title, re.I):
             return ""
-        commits = heads(text)
-        if fresh_on and (commits or asks(text)):
+        if fresh_on and asks(text):
+            # every commit a review ask names, with or without its merge request: a reviewer knows which request its head is in
+            named_heads = [c.lower() for c in COMMIT.findall(BOT.sub("", text))]
             # where two sessions share the title (an old reviewer and the fresh one), the message may reach either: refuse only if both would
             stale = ""
             for r in reviewers:
-                stale = worn(r, commits)
+                stale = worn(r, named_heads)
                 if not stale:
                     break
             if stale:
