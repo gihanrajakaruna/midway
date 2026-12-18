@@ -4708,8 +4708,12 @@ if mode == "slow":""", 1))
         out = self.midway("update")
         self.assertEqual(self.claude_ran()[0], ["plugin", "marketplace", "update", "tools-market"], "asked for, so it refreshes whatever the switches")
         self.assertIn(f"Midway {newer} is installed", out, "what the marketplace has now, not what the last refresh saw")
+        stamp = Path(self.env["MIDWAY_HOME"]) / "cache" / "update-check"
         self.marketplace(self.running(), refresh=True)
         (Path(self.tmp.name) / "claude-ran").unlink()
+        self.midway("update")
+        self.assertTrue(stamp.exists(), "a refresh that worked is today's: session start does not fetch it again")
+        stamp.unlink()
         self.env["FAKE_CLAUDE"] = "fail"
         out = self.midway("update")
         self.assertIn("did not refresh (network unreachable)", out)
@@ -4725,8 +4729,33 @@ if mode == "slow":""", 1))
         self.midway("context")
         self.assertTrue(stamp.exists(), "FORCE_AUTOUPDATE_PLUGINS asks for plugin updates all the same")
         self.assertIn(["plugin", "marketplace", "update", "tools-market"], self.claude_ran(1))
+        for force, more, fetched in (("on", {}, True), ("0", {}, False), ("false", {}, False), ("1", {"DISABLE_UPDATES": "1"}, False),
+                                     ("1", {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}, False)):
+            stamp.unlink(missing_ok=True)
+            self.env.update(FORCE_AUTOUPDATE_PLUGINS=force, **more)
+            self.midway("context")
+            self.assertEqual(stamp.exists(), fetched, f"FORCE_AUTOUPDATE_PLUGINS={force} with {more or 'the updater off'}")
+            for name in more:
+                self.env.pop(name)
         for name in ("DISABLE_AUTOUPDATER", "FORCE_AUTOUPDATE_PLUGINS"):
             self.env.pop(name)
+        clone = self.marketplace(self.running(), refresh=True)
+        (Path(self.tmp.name) / "claude-ran").unlink(missing_ok=True)
+        fake = Path(self.env["MIDWAY_CLAUDE"])
+        fake.chmod(0o644)  # there, but it cannot start
+        out = self.midway("update")
+        self.assertIn("did not refresh", out, "a claude that cannot start is said, and the copy it has read")
+        self.assertIn(f"Midway {self.running()} is the newest", out)
+        self.marketplace(self.newer(), refresh=True)
+        fake.chmod(0o644)
+        out = self.midway("update", ok=False)
+        self.assertIn("could not start", out)
+        self.assertNotIn("Traceback", out)
+        self.marketplace(self.running(), refresh=True)
+        self.env["MIDWAY_CLAUDE"] = str(Path(self.tmp.name) / "no-claude-here")
+        out = self.midway("update")
+        self.assertIn("did not refresh", out, "no claude to refresh with: said, not passed over")
+        self.assertIn("is the newest", out)
 
     def stopped_within(self, seconds: float) -> bool:
         """Whether the slow stand-in claude has started and is gone within `seconds`."""
@@ -4754,6 +4783,16 @@ if mode == "slow":""", 1))
         (Path(self.tmp.name) / "slow-pid").unlink()
         self.env["FAKE_CLAUDE"] = "slow-install"  # Claude Code installs it, then is slow to finish
         self.assertIn(f"Midway {self.newer()} is installed", self.midway("update"), "what was installed, read again after the stop")
+        self.marketplace(self.running())
+        (Path(self.tmp.name) / "slow-pid").unlink()
+        self.env.update(FAKE_CLAUDE="slow")
+        self.assertIn("did not refresh in 2 seconds", self.midway("update"))
+        self.assertTrue(self.stopped_within(5), "a refresh that hangs is stopped with what it started")
+        self.marketplace(self.newer())
+        self.env.update(MIDWAY_UPDATE_LIMIT="6", MIDWAY_FETCH_LIMIT="5")
+        started = time.time()
+        self.assertIn("was stopped", self.midway("update", ok=False))
+        self.assertLess(time.time() - started, 9, "the refresh and the update share one limit, inside the two minutes a session's command gets")
 
     def test_a_copy_only_a_project_install_names_is_left_to_that_project(self):
         self.add(INSTALL, graph="install")
@@ -4783,7 +4822,9 @@ if mode == "slow":""", 1))
     def test_a_declined_version_is_not_offered_again_but_a_newer_one_is(self):
         self.add(INSTALL, graph="install")
         self.marketplace(self.newer())
+        (Path(self.tmp.name) / "claude-ran").unlink(missing_ok=True)
         self.assertIn("Not offering", self.midway("update", "--skip"))
+        self.assertEqual(self.claude_ran(), [], "a version declined needs no refresh")
         self.assertNotIn("## Update", self.midway("context"))
         self.marketplace(self.newer(2))
         self.assertIn(f"Midway {self.newer(2)} is waiting", self.midway("context"))

@@ -42,8 +42,8 @@ def seconds(name: str, default: int) -> int:
 
 
 REFRESH_LIMIT = seconds("MIDWAY_REFRESH_LIMIT", 300)  # seconds a background refresh may take
-UPDATE_LIMIT = seconds("MIDWAY_UPDATE_LIMIT", 110)  # within the two minutes a session's command gets
-FETCH_LIMIT = seconds("MIDWAY_FETCH_LIMIT", 45)  # seconds `midway update` waits for the marketplace's refresh
+UPDATE_LIMIT = seconds("MIDWAY_UPDATE_LIMIT", 110)  # all of `midway update`, refresh included: within the two minutes a session's command gets
+FETCH_LIMIT = seconds("MIDWAY_FETCH_LIMIT", 45)  # seconds of that the marketplace's refresh may take
 LARGEST = 512 * 1024  # bytes read from any file in the marketplace's copy
 FILLERS = {0x115F, 0x1160, 0x3164, 0xFFA0}  # letters by category, yet shown as nothing
 FORCE = "FORCE_AUTOUPDATE_PLUGINS"  # Claude Code's: plugins update though its own updater is off
@@ -53,7 +53,7 @@ def off() -> bool:
     """Claude Code's own switches keep the background refresh from running."""
     if os.environ.get("DISABLE_UPDATES") or os.environ.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"):
         return True
-    return bool(os.environ.get("DISABLE_AUTOUPDATER")) and os.environ.get(FORCE, "").strip().lower() not in ("1", "true", "yes")
+    return bool(os.environ.get("DISABLE_AUTOUPDATER")) and os.environ.get(FORCE, "").strip().lower() not in ("1", "true", "yes", "on")
 
 
 def plugins() -> Path:
@@ -248,8 +248,11 @@ def loaded_late(now: str) -> list[str]:
 def fetch(claude: str, market: str) -> str:
     """Has Claude Code refresh this one marketplace and waits for it, so `midway update` reads what it offers now. Gives
     what to say where the refresh failed or was stopped, or ""; the update then reads the copy it has."""
-    done = subprocess.Popen([claude, "plugin", "marketplace", "update", market], stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        done = subprocess.Popen([claude, "plugin", "marketplace", "update", market], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    except OSError as e:
+        return f"The {market} marketplace did not refresh (`claude` could not start: {plain(e.strerror or 'no reason given')[:100]}), so this reads the copy fetched before."
     try:
         said = (done.communicate(timeout=FETCH_LIMIT)[0] or "").strip()
     except subprocess.TimeoutExpired:
@@ -273,9 +276,10 @@ def main(skip: bool):
                  "its checkout with git, a project's install in that project, or install Midway with `claude plugin install "
                  "midway@<marketplace> --scope user`.")
     market, scope, now = mine["marketplace"], mine.get("scope") or "user", running()
-    claude = os.environ.get("MIDWAY_CLAUDE") or shutil.which("claude")
-    if not skip and claude and Path(claude).is_file():
-        fetched = fetch(claude, market)
+    claude, started = os.environ.get("MIDWAY_CLAUDE") or shutil.which("claude"), time.monotonic()
+    if not skip:
+        fetched = fetch(claude, market) if claude and Path(claude).is_file() else \
+            f"The {market} marketplace did not refresh (Claude Code's `claude` command is not on this PATH), so this reads the copy fetched before."
         if fetched:
             print(fetched)
     found = offered(market)
@@ -293,11 +297,14 @@ def main(skip: bool):
     if not claude or not Path(claude).is_file():
         sys.exit(f"Claude Code's `claude` command is not on this PATH: run {by_hand}.")
     # Never -y or --accept-command: a command the marketplace declares is shown to the user and accepted by them only.
-    done = subprocess.Popen([claude, "plugin", "update", plugin, "--scope", scope], stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
-    stopped = False
     try:
-        said = (done.communicate(timeout=UPDATE_LIMIT)[0] or "").strip()
+        done = subprocess.Popen([claude, "plugin", "update", plugin, "--scope", scope], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    except OSError as e:
+        sys.exit(f"Claude Code's `claude` command could not start ({plain(e.strerror or 'no reason given')[:100]}): run {by_hand}.")
+    stopped = False
+    try:  # what the refresh left of the limit, so the whole command ends inside a session's two minutes
+        said = (done.communicate(timeout=max(1.0, UPDATE_LIMIT - (time.monotonic() - started)))[0] or "").strip()
     except subprocess.TimeoutExpired:
         os.killpg(done.pid, signal.SIGKILL)  # `claude` and whatever it started, so nothing goes on unseen
         done.wait()
