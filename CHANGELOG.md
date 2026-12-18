@@ -18,6 +18,7 @@ From its review:
 - An ask that names no head is a new round too, once the reviewer has reviewed one; a review ask queued while the reviewer worked, or in a brief that also says to stand by, counts as one it reviewed; and the check holds with the readiness gate switched off. A refused message that asks for no review goes through begun with "No review needed".
 - A bot's command reported as run in other words ("posted @bot review") asks no reviewer for a review either, two reviewers sharing a title are read in a fixed order, and a message naming no commit reads a transcript only when it asks for a review.
 - A change's session that starts a later round's reviewers sends home their ids, which home adds to the thread's note, so its watch follows them as it does those home starts.
+- A head made ready asks the clear once, however often `midway ready` runs for it, before or after the session clears; `stage_clear` 0 still switches the merge's clear off; `midway memory close` has home archive a session's reviewers each in a response of its own; and home orders no clear from a session that went on for a reason the ask allows.
 
 ## 0.15.2
 

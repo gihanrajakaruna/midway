@@ -40,7 +40,7 @@ def limit(review: bool = False) -> int | None:
     """Tokens past which the stage asks the clear (0: always), or None where the install switched it off."""
     key, default = ("review_clear", REVIEW) if review else ("stage_clear", LIMIT)
     given = settings().get(key, default)
-    if given is False or given is None:
+    if given is False or (not review and given == 0):  # stage_clear 0 has always switched the merge's clear off
         return None
     return max(0, int(given)) if isinstance(given, (int, float)) and given is not True else default
 
@@ -60,6 +60,9 @@ def ended(what: str, review: bool = False) -> None:
         for old in FOLDER.glob("*.json"):
             if time.time() - old.stat().st_mtime > KEPT:
                 old.unlink()
+        seen = homewatch.read(file(host))
+        if review and seen.get("review") and seen.get("record") and seen.get("what") == what:
+            return  # this stage was asked about already, here or before a clear: `midway ready` run again for its head asks nothing more
         file(host).write_text(json.dumps({"session": session, "host": host, "what": what, "review": review}), encoding="utf-8")
     except OSError:  # the stage has ended whatever can be noted
         pass

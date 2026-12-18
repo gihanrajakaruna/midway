@@ -2301,7 +2301,10 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.midway("memory", "open", "--title", "Fix the failed export", "--session", "local_0123-abcd")
         self.midway("memory", "open", "--title", "A question answered at home")
         self.assertEqual(self.midway("memory", "log", "Check-in: one working next 14:30").count("\n"), 1)  # nothing to say yet
-        self.assertIn("archive local_0123-abcd in this turn", self.midway("memory", "close", "t-001", "--note", "released"))
+        said = self.midway("memory", "close", "t-001", "--note", "released")
+        self.assertIn("archive local_0123-abcd in this turn", said)
+        self.assertNotIn("with it", said, "each archive goes alone: auto mode gives no verdict on one beside another call")
+        self.assertIn("each in a response of its own", said)
         self.assertNotIn("archive", self.midway("memory", "close", "t-002"))
         self.assertIn("Finished and still listed (1): local_0123-abcd (t-001 Fix the failed export)",
                       self.midway("memory", "log", "Check-in: one finished next 15:00"))
@@ -3325,6 +3328,8 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertIn("40,000", said, "a head made ready for review asks the clear whatever the size: each round of fixes starts fresh")
         self.assertIn("next round of fixes starts fresh", said)
         self.assertEqual(self.finish(40000, session="cc-work"), "", "asked once")
+        ended(review=True)
+        self.assertEqual(self.finish(40000, session="cc-work"), "", "the same head asks once, however often ready runs for it")
         ended()
         self.assertEqual(self.finish(40000, session="cc-work"), "", "a merge still asks only past stage_clear")
         self.settings(stage_clear=220000, review_clear=False)
@@ -3333,6 +3338,12 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.settings(stage_clear=220000, review_clear=100000)
         ended(review=True)
         self.assertEqual(self.finish(90000, session="cc-work"), "", "an install can set a size for it")
+        ended(review=True)
+        self.assertIn("150,000", self.finish(150000, session="cc-work"), "and past it the clear is asked")
+        for off in (0, False):
+            self.settings(stage_clear=off)
+            ended()
+            self.assertEqual(self.finish(300000, session="cc-work"), "", f"stage_clear {off} still switches the merge's clear off")
 
     def test_a_merge_ends_a_stage_only_once_it_is_merged(self):
         host = self.merge_request_host({"head_pipeline": {"status": "running"}, "has_conflicts": False, "detailed_merge_status": "mergeable"})
@@ -3652,6 +3663,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         (host / "mr.json").write_text(json.dumps({**json.loads((host / "mr.json").read_text()), "head_pipeline": {"status": "success", "sha": head}}))
         self.assertIn("ready for review", self.midway("ready", "example/app", "7", "--sha", head, env=mine))
         self.assertIn(f"Asking for review of example/app 7 at {head[:10]}", stage.read_text())
+        self.assertTrue(json.loads(stage.read_text()).get("review"), "a head made ready asks the clear at any size")
 
     def test_the_review_gate_reads_which_request_is_asked_about_however_it_is_named(self):
         host, head = self.merge_request_host({}), "a1" + "a" * 38
