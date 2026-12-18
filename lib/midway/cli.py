@@ -630,8 +630,8 @@ def remember(args):
         print(f"Settled as archived: {', '.join(settled)}." if settled else "Every thread's session is still listed, or settled already.")
     elif args.memory == "close":
         closed = memory.update(args.id, state=memory.CLOSED, note=args.note, dropped=args.dropped)
-        print(f"{args.id} closed." + (f" Its session is finished: archive {closed['session']} in this turn, alone in its response, and "
-                                      "its reviewer sessions with it (sessions skill)." if closed.get("archive") == "due" else ""))
+        print(f"{args.id} closed." + (f" Its session is finished: archive {closed['session']} in this turn, alone in its response, then "
+                                      "its reviewer sessions, each in a response of its own (sessions skill)." if closed.get("archive") == "due" else ""))
     elif args.memory == "log":
         print(memory.log(args.text, args.thread))
         try:  # a check-in marks its session as home, and is told the refusals since the last one, finished sessions still

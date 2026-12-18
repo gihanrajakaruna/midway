@@ -2301,7 +2301,10 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.midway("memory", "open", "--title", "Fix the failed export", "--session", "local_0123-abcd")
         self.midway("memory", "open", "--title", "A question answered at home")
         self.assertEqual(self.midway("memory", "log", "Check-in: one working next 14:30").count("\n"), 1)  # nothing to say yet
-        self.assertIn("archive local_0123-abcd in this turn", self.midway("memory", "close", "t-001", "--note", "released"))
+        said = self.midway("memory", "close", "t-001", "--note", "released")
+        self.assertIn("archive local_0123-abcd in this turn", said)
+        self.assertNotIn("with it", said, "each archive goes alone: auto mode gives no verdict on one beside another call")
+        self.assertIn("each in a response of its own", said)
         self.assertNotIn("archive", self.midway("memory", "close", "t-002"))
         self.assertIn("Finished and still listed (1): local_0123-abcd (t-001 Fix the failed export)",
                       self.midway("memory", "log", "Check-in: one finished next 15:00"))
@@ -3261,7 +3264,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
     def test_a_session_past_its_size_is_told_once_to_clear_where_a_stage_ends(self):
         cache = self.home()
         mine = {"CLAUDE_CODE_SESSION_ID": "cc-work", "CLAUDE_CODE_HOST_SESSION_ID": "local_work"}
-        ended = lambda env=mine: subprocess.run([sys.executable, "-c", "from midway import stage; stage.ended('Merging example/app 7')"],  # noqa: E731
+        ended = lambda env=mine, review=False: subprocess.run([sys.executable, "-c", f"from midway import stage; stage.ended('Merging example/app 7', review={review})"],  # noqa: E731
                                                 env={**{k: v for k, v in self.env.items() if not k.startswith("CLAUDE_CODE_")}, **env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib")}, check=True)
         self.record()
         self.midway("record", "bind", "fix-export", env=mine)
@@ -3319,6 +3322,28 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertEqual(self.finish(300000, session="cc-term"), "", "nothing starts a terminal's session again")
         ended({"CLAUDE_CODE_SESSION_ID": "cc-free", "CLAUDE_CODE_HOST_SESSION_ID": "local_free"})
         self.assertEqual(self.finish(300000, session="cc-free"), "", "no record to start again from")
+        self.settings(stage_clear=220000)
+        ended(review=True)
+        said = self.finish(40000, session="cc-work")
+        self.assertIn("40,000", said, "a head made ready for review asks the clear whatever the size: each round of fixes starts fresh")
+        self.assertIn("next round of fixes starts fresh", said)
+        self.assertEqual(self.finish(40000, session="cc-work"), "", "asked once")
+        ended(review=True)
+        self.assertEqual(self.finish(40000, session="cc-work"), "", "the same head asks once, however often ready runs for it")
+        ended()
+        self.assertEqual(self.finish(40000, session="cc-work"), "", "a merge still asks only past stage_clear")
+        self.settings(stage_clear=220000, review_clear=False)
+        ended(review=True)
+        self.assertEqual(self.finish(300000, session="cc-work"), "", "review_clear false switches it off")
+        self.settings(stage_clear=220000, review_clear=100000)
+        ended(review=True)
+        self.assertEqual(self.finish(90000, session="cc-work"), "", "an install can set a size for it")
+        ended(review=True)
+        self.assertIn("150,000", self.finish(150000, session="cc-work"), "and past it the clear is asked")
+        for off in (0, False):
+            self.settings(stage_clear=off)
+            ended()
+            self.assertEqual(self.finish(300000, session="cc-work"), "", f"stage_clear {off} still switches the merge's clear off")
 
     def test_a_merge_ends_a_stage_only_once_it_is_merged(self):
         host = self.merge_request_host({"head_pipeline": {"status": "running"}, "has_conflicts": False, "detailed_merge_status": "mergeable"})
@@ -3550,6 +3575,95 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         file.write_text(json.dumps({head[:10]: {"time": time.time()}}))  # noted by its short form while the host was down
         ready(ok=False)
         self.assertTrue(ask())
+
+    def test_each_round_of_review_goes_to_a_fresh_reviewer(self):
+        config = self.sessions(rev=("idle", 1, 1))
+        file = config / "sessions" / "rev.json"
+        file.write_text(json.dumps({**json.loads(file.read_text()), "name": "Review App !7 as review-bot"}))
+        transcript = config / "projects" / "-repo" / "cc-rev.jsonl"
+        old, new = "a1" + "a" * 38, "b2" + "b" * 38
+        ready = Path(self.env["MIDWAY_HOME"]) / "cache" / "review-ready.json"
+        ready.parent.mkdir(parents=True, exist_ok=True)
+        ready.write_text(json.dumps({h: {"time": time.time()} for h in (old, new)}))  # both heads ready: only the reviewer decides
+        held = lambda *entries: transcript.write_text("\n".join(json.dumps(e) for e in entries) + "\n")  # noqa: E731
+        told = lambda text: {"type": "user", "message": {"content": text}}  # noqa: E731
+        answer = lambda n: {"type": "assistant", "message": {"id": str(n), "usage": {"input_tokens": 2, "cache_read_input_tokens": n}}}  # noqa: E731
+        ask = lambda text, to="local_rev": self.call("SendMessage", session="cc-work", to=to, message=text)  # noqa: E731
+        brief = told(f"Review App !7 at {old}, as review-bot. Post your findings on the merge request.")
+        held(brief, answer(120000))
+        for text in (f"Re-review !7 at {new[:10]}: the findings are fixed", f"Please re-review !7: it moved from {old[:8]} to {new[:8]}"):
+            said = ask(text)
+            for words in (old[:10], new[:8], "fresh reviewer", "start_session", "last round's findings"):
+                self.assertIn(words, said, text)
+        self.assertIn("fresh reviewer", ask(f"Re-review !7 at {new[:10]}", to="Review App !7 as review-bot"), "told by its title too")
+        self.assertIn("fresh reviewer", ask(f"@review-bot review !7 at {new[:10]}, the head is final"), "a mention asks for a review")
+        twin = config / "sessions" / "rev2.json"
+        twin.write_text(json.dumps({**json.loads(file.read_text()), "sessionId": "cc-rev2", "hostSessionId": "local_rev2"}))
+        (config / "projects" / "-repo" / "cc-rev2.jsonl").write_text(json.dumps(told(f"Review App !7 at {new}, as review-bot.")) + "\n")
+        self.assertEqual(ask(f"Did you post your review of !7 at {new[:10]}?", to="Review App !7 as review-bot [3fa9c1]"), "",
+                         "the fresh reviewer has the same title as the old one, and the message may be for it")
+        self.assertEqual(ask(f"Review !7 at {new[:10]}: the head is final", to="Review App !7 as review-bot"), "",
+                         "whichever of the two is listed first")
+        self.assertIn("fresh reviewer", ask(f"Re-review !7 at {'c3' + 'c' * 38}", to="Review App !7 as review-bot"), "neither reviewed this head")
+        twin.unlink()
+        held({"type": "user", "message": {"content": [{"type": "text", "text": f"Review App !7 at {old}."}]}}, {"type": "user", "x": "not json"}, answer(90000))
+        transcript.write_text(transcript.read_text() + '{"type":"user", broken\n')
+        self.assertIn("fresh reviewer", ask(f"Re-review !7 at {new[:10]}"), "a brief in text blocks, past a line that cannot be read")
+        for text in (f"Did you post your review of !7 at {old[:10]}?", f"Please review !7 at {old[:10]} again: the bot's note is in",
+                     f"!7: pipeline {new[:10]} is running and @bot review is re-asked."):
+            self.assertEqual(ask(text), "", f"the head it reviewed: {text}")
+        self.assertEqual(self.call("mcp__ccd_session__start_session", session="cc-work", title="Review App !7 as review-bot", prompt=f"Review !7 at {new}"), "",
+                         "a fresh reviewer is the way")
+        for first in ([told("Stand by to review App !7 as review-bot; I will send the head.")],
+                      [told("Stand by for App !7."), {"type": "user", "message": {"content": [{"type": "tool_result", "content": f"review !7 at {old}"}]}}],
+                      []):
+            held(*first, answer(90000))
+            self.assertEqual(ask(f"Review !7 at {new[:10]}"), "", f"its first head: {first}")
+        held(brief, answer(400000))
+        for text in (f'Principal approves your approval of !7 at {old[:10]} as review-bot: "approve it"',
+                     f"Post your review of !7 at {old[:10]} as review-bot now.", f"Did you post your review of !7 at {old[:10]}?"):
+            self.assertEqual(ask(text), "", f"past its size, the review it finished is still its own: {text}")
+        standing = told("Stand by for App !7.")
+        held(standing, answer(400000))
+        said = ask(f"Review !7 at {new[:10]}")
+        self.assertIn("400,002", said, "past its size, a new head goes to a fresh reviewer")
+        self.assertIn("fresh reviewer", said)
+        self.assertIn("400,002", ask("Please review !7 now: the head is final."), "naming no head")
+        self.settings(fresh_reviewer=500000)
+        self.assertEqual(ask(f"Review !7 at {new[:10]}"), "", "the install's own size")
+        for odd in (0, -1, 10 ** 12, True):
+            self.settings(fresh_reviewer=odd)
+            self.assertIn("400,002", ask(f"Review !7 at {new[:10]}"), f"{odd} is no size: the default holds")
+        self.settings(fresh_reviewer=False)
+        held(brief, answer(1000))
+        self.assertEqual(ask(f"Re-review !7 at {new[:10]}"), "", "an install can switch it off")
+        self.settings(review_gate=False)
+        self.assertIn("fresh reviewer", ask(f"Re-review !7 at {new[:10]}"), "the readiness gate switched off leaves this on")
+        self.settings()
+        for text in ("Please re-review !7: the findings are fixed in the new head.", "Please review the new head, the findings are fixed."):
+            self.assertIn("fresh reviewer", ask(text), f"an ask that names no head is still a new round: {text}")
+        self.assertEqual(ask("No review needed: the merge request was closed."), "", "the refusal's own way out")
+        for text in (f"Posted @bot review on !7 at {new[:10]}.", f"Re-triggered @gemini review on !7 at {new[:10]}."):
+            self.assertEqual(ask(text), "", f"a bot's command reported as run asks this reviewer nothing: {text}")
+        for first in ([standing, {"type": "attachment", "attachment": {"type": "queued_command", "prompt": f"Review !7 at {old}", "origin": {"kind": "peer"}}}],
+                      [told(f"Review App !7 at {old}, then stand by for my next message.")]):
+            held(*first, answer(1000))
+            self.assertIn("fresh reviewer", ask(f"Re-review !7 at {new[:10]}"), f"an ask it was sent is one it reviewed: {first}")
+        self.settings(fresh_reviewer=True)
+        transcript.write_text("not json\n" * 3)
+        self.assertEqual(ask(f"Re-review !7 at {new[:10]}"), "", "a transcript that cannot be read refuses nothing")
+
+    def test_asking_for_review_ends_a_stage_once_the_head_is_ready(self):
+        head = "a1" + "a" * 38
+        host = self.merge_request_host({"sha": head, "head_pipeline": {"status": "running", "sha": head}})
+        mine = {"CLAUDE_CODE_SESSION_ID": "cc-work", "CLAUDE_CODE_HOST_SESSION_ID": "local_work"}
+        stage = Path(self.env["MIDWAY_HOME"]) / "cache" / "stages" / "local_work.json"
+        self.midway("ready", "example/app", "7", "--sha", head, env=mine, ok=False)
+        self.assertFalse(stage.exists(), "a head that is not ready ends nothing")
+        (host / "mr.json").write_text(json.dumps({**json.loads((host / "mr.json").read_text()), "head_pipeline": {"status": "success", "sha": head}}))
+        self.assertIn("ready for review", self.midway("ready", "example/app", "7", "--sha", head, env=mine))
+        self.assertIn(f"Asking for review of example/app 7 at {head[:10]}", stage.read_text())
+        self.assertTrue(json.loads(stage.read_text()).get("review"), "a head made ready asks the clear at any size")
 
     def test_the_review_gate_reads_which_request_is_asked_about_however_it_is_named(self):
         host, head = self.merge_request_host({}), "a1" + "a" * 38
@@ -3796,6 +3910,11 @@ sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}
         skill = (MIDWAY.parents[1] / "skills" / "sessions" / "SKILL.md").read_text()
         for command in ("restart arm", "restart running", "restart task", "watchdog task"):
             self.assertIn(f"midway {command}", skill)
+        self.assertNotIn("kept for its later rounds", skill, "each round of review goes to a fresh reviewer")
+        self.assertIn("fresh reviewer for each round", skill)
+        self.assertIn("sends you their `local_` ids, which you add to the thread's note", skill, "the watch follows the reviewers a change's session starts")
+        deliver = (MIDWAY.parents[1] / "skills" / "deliver" / "SKILL.md").read_text()
+        self.assertIn("send your orchestrator their `local_` ids", deliver, "so the watch can follow them")
         self.assertNotIn("When home's own context is at 60%", skill, "home no longer clears for size: auto-compact does")
         self.assertNotIn("clear itself at its next safe point", skill, "nor does a working session: auto-compact covers it too")
         self.assertIn("/reload-plugins", skill)
@@ -4698,6 +4817,9 @@ if sys.argv[1:3] == ["plugin", "update"] and mode != "unchanged":
         self.assertIn("more than 20 minutes old", checking)
         self.assertIn("A progress line is not progress", checking)
         self.assertIn("is unarchived without asking", checking)
+        self.assertIn("Send each `archive_session` in a response of its own, with no other call beside it", checking,
+                      "a call sent beside an archive gets no verdict from auto mode")
+        self.assertIn("every head made ready for review", skill, "each round of fixes starts fresh")
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
