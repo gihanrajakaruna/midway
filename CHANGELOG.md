@@ -2,6 +2,13 @@
 
 Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor version may change interfaces.
 
+## 0.16.2
+
+`midway update` offers what the marketplace has now.
+
+- It read the marketplace's copy as the last background refresh left it, and in the Claude desktop app no background refresh runs: the app turns Claude Code's updater off (DISABLE_AUTOUPDATER) for the copy it runs, and Midway follows that switch. So `midway update` said 0.15.2 was the newest while 0.16.1 was released. It now has Claude Code refresh the marketplace first and waits for it (45 seconds at most); a refresh that fails or is stopped is said, and the copy it has is read.
+- The background refresh at session start also runs where Claude Code's updater is off but FORCE_AUTOUPDATE_PLUGINS is set, as Claude Code's own plugin updates do.
+
 ## 0.16.1
 
 A follow-up to a reviewer about the head it reviewed goes through without naming the merge request, as the refusal says.

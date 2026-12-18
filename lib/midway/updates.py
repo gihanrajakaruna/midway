@@ -5,7 +5,10 @@ turns on auto-update for that marketplace, and says nothing meanwhile, so an ins
 good. Session start reads, from the files Claude Code keeps, which marketplace Midway was installed from and the version
 that marketplace's copy offers, and says so when it is newer. At most once a day it has Claude Code refresh that one
 marketplace in the background (`claude plugin marketplace update <name>`, the fetch auto-update would make), so a later
-session start sees what it fetched; session start never waits for it, and nothing else goes over the network. Nothing
+session start sees what it fetched; session start never waits for it. Where Claude Code's own update switches are off
+(the desktop app turns its updater off for the copy it runs) it does not, unless FORCE_AUTOUPDATE_PLUGINS asks for plugin
+updates all the same, as it does for Claude Code. `midway update`, which the principal asks for, has the marketplace
+refreshed first and waits for it, so it offers what the marketplace has now, not what the last refresh saw. Nothing
 in the marketplace's copy is run: its plugin.json and CHANGELOG.md are read as text. `midway update` takes the update
 through `claude plugin update`, from the same marketplace and scope only, and never accepts a command the marketplace
 declares (that stays the user's to accept in a terminal). Loading the new version is Claude Code's: `/reload-plugins`,
@@ -40,9 +43,17 @@ def seconds(name: str, default: int) -> int:
 
 REFRESH_LIMIT = seconds("MIDWAY_REFRESH_LIMIT", 300)  # seconds a background refresh may take
 UPDATE_LIMIT = seconds("MIDWAY_UPDATE_LIMIT", 110)  # within the two minutes a session's command gets
+FETCH_LIMIT = seconds("MIDWAY_FETCH_LIMIT", 45)  # seconds `midway update` waits for the marketplace's refresh
 LARGEST = 512 * 1024  # bytes read from any file in the marketplace's copy
 FILLERS = {0x115F, 0x1160, 0x3164, 0xFFA0}  # letters by category, yet shown as nothing
-OFF = ("DISABLE_UPDATES", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")  # Claude Code's own switches
+FORCE = "FORCE_AUTOUPDATE_PLUGINS"  # Claude Code's: plugins update though its own updater is off
+
+
+def off() -> bool:
+    """Claude Code's own switches keep the background refresh from running."""
+    if os.environ.get("DISABLE_UPDATES") or os.environ.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"):
+        return True
+    return bool(os.environ.get("DISABLE_AUTOUPDATER")) and os.environ.get(FORCE, "").strip().lower() not in ("1", "true", "yes")
 
 
 def plugins() -> Path:
@@ -159,7 +170,7 @@ def checking() -> bool:
 def refresh(marketplace: str):
     """Have Claude Code refresh the marketplace, at most once a day, in the background: session start never waits for
     it, and an offline machine, a missing `claude` or a failed fetch only means no news until a later day."""
-    if any(os.environ.get(name) for name in OFF):
+    if off():
         return
     try:
         if STAMP.exists() and time.time() - STAMP.stat().st_mtime < DAY:
@@ -234,6 +245,27 @@ def loaded_late(now: str) -> list[str]:
             "the sessions skill's section on clearing for a new version says).\n"]
 
 
+def fetch(claude: str, market: str) -> str:
+    """Has Claude Code refresh this one marketplace and waits for it, so `midway update` reads what it offers now. Gives
+    what to say where the refresh failed or was stopped, or ""; the update then reads the copy it has."""
+    done = subprocess.Popen([claude, "plugin", "marketplace", "update", market], stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        said = (done.communicate(timeout=FETCH_LIMIT)[0] or "").strip()
+    except subprocess.TimeoutExpired:
+        os.killpg(done.pid, signal.SIGKILL)  # `claude` and the git it started
+        done.wait()
+        return f"The {market} marketplace did not refresh in {FETCH_LIMIT} seconds, so this reads the copy fetched before."
+    if done.returncode != 0:
+        return f"The {market} marketplace did not refresh ({plain(said.splitlines()[-1] if said else 'no reason given')[:200]}), so this reads the copy fetched before."
+    try:
+        STAMP.parent.mkdir(parents=True, exist_ok=True)
+        STAMP.touch()  # today's refresh is done
+    except OSError:
+        pass
+    return ""
+
+
 def main(skip: bool):
     mine = this_install()
     if not mine:
@@ -241,6 +273,11 @@ def main(skip: bool):
                  "its checkout with git, a project's install in that project, or install Midway with `claude plugin install "
                  "midway@<marketplace> --scope user`.")
     market, scope, now = mine["marketplace"], mine.get("scope") or "user", running()
+    claude = os.environ.get("MIDWAY_CLAUDE") or shutil.which("claude")
+    if not skip and claude and Path(claude).is_file():
+        fetched = fetch(claude, market)
+        if fetched:
+            print(fetched)
     found = offered(market)
     if skip:
         if not found:
@@ -251,7 +288,6 @@ def main(skip: bool):
     if found and version(now) and version(found[0]) <= version(now):
         print(f"Midway {now} is the newest the {market} marketplace offers.")
         return
-    claude = os.environ.get("MIDWAY_CLAUDE") or shutil.which("claude")
     plugin = f"midway@{market}"
     by_hand = f"`claude plugin update {plugin} --scope {scope}` in a terminal, or /plugin, Installed"
     if not claude or not Path(claude).is_file():
