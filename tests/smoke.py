@@ -3261,7 +3261,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
     def test_a_session_past_its_size_is_told_once_to_clear_where_a_stage_ends(self):
         cache = self.home()
         mine = {"CLAUDE_CODE_SESSION_ID": "cc-work", "CLAUDE_CODE_HOST_SESSION_ID": "local_work"}
-        ended = lambda env=mine: subprocess.run([sys.executable, "-c", "from midway import stage; stage.ended('Merging example/app 7')"],  # noqa: E731
+        ended = lambda env=mine, review=False: subprocess.run([sys.executable, "-c", f"from midway import stage; stage.ended('Merging example/app 7', review={review})"],  # noqa: E731
                                                 env={**{k: v for k, v in self.env.items() if not k.startswith("CLAUDE_CODE_")}, **env, "PYTHONPATH": str(MIDWAY.parents[1] / "lib")}, check=True)
         self.record()
         self.midway("record", "bind", "fix-export", env=mine)
@@ -3319,6 +3319,20 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertEqual(self.finish(300000, session="cc-term"), "", "nothing starts a terminal's session again")
         ended({"CLAUDE_CODE_SESSION_ID": "cc-free", "CLAUDE_CODE_HOST_SESSION_ID": "local_free"})
         self.assertEqual(self.finish(300000, session="cc-free"), "", "no record to start again from")
+        self.settings(stage_clear=220000)
+        ended(review=True)
+        said = self.finish(40000, session="cc-work")
+        self.assertIn("40,000", said, "a head made ready for review asks the clear whatever the size: each round of fixes starts fresh")
+        self.assertIn("next round of fixes starts fresh", said)
+        self.assertEqual(self.finish(40000, session="cc-work"), "", "asked once")
+        ended()
+        self.assertEqual(self.finish(40000, session="cc-work"), "", "a merge still asks only past stage_clear")
+        self.settings(stage_clear=220000, review_clear=False)
+        ended(review=True)
+        self.assertEqual(self.finish(300000, session="cc-work"), "", "review_clear false switches it off")
+        self.settings(stage_clear=220000, review_clear=100000)
+        ended(review=True)
+        self.assertEqual(self.finish(90000, session="cc-work"), "", "an install can set a size for it")
 
     def test_a_merge_ends_a_stage_only_once_it_is_merged(self):
         host = self.merge_request_host({"head_pipeline": {"status": "running"}, "has_conflicts": False, "detailed_merge_status": "mergeable"})
@@ -4768,6 +4782,9 @@ if sys.argv[1:3] == ["plugin", "update"] and mode != "unchanged":
         self.assertIn("more than 20 minutes old", checking)
         self.assertIn("A progress line is not progress", checking)
         self.assertIn("is unarchived without asking", checking)
+        self.assertIn("Send each `archive_session` in a response of its own, with no other call beside it", checking,
+                      "a call sent beside an archive gets no verdict from auto mode")
+        self.assertIn("every head made ready for review", skill, "each round of fixes starts fresh")
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

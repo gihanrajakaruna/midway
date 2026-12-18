@@ -6,7 +6,9 @@ that session's next end of turn, if its context is past the limit and a run reco
 turn once and says how to clear. It never asks twice for one stage, nor while the record's contract is red, nor where nothing
 would start the session again: an open thread must be its own and a home watch must be looking. Only the clear the session
 then makes itself counts, so one made later, for another reason, starts nothing. Session start binds a session that cleared to its record again and names it, so it knows its work whatever reaches it
-first; and since it wakes nobody, the home watch (homewatch.py) tells home to start it when nothing has. Settings "stage_clear": 220000 (tokens; false switches it off). Standard library only, as the hook loads it.
+first; and since it wakes nobody, the home watch (homewatch.py) tells home to start it when nothing has. Settings "review_clear": 0
+(tokens past which a head made ready for review asks the clear: 0 is every head, so each round of fixes starts fresh; false
+switches it off) and "stage_clear": 220000 (the same for a merge or a closed change). Standard library only, as the hook loads it.
 """
 from __future__ import annotations
 
@@ -20,27 +22,36 @@ from .home import HOME, settings
 
 FOLDER = HOME / "cache" / "stages"
 LIMIT = 220000
+REVIEW = 0  # a head made ready for review: each round of fixes starts fresh, whatever the session's size
 KEPT = 30 * 86400  # seconds a note is kept
 
-CLEAR = ("Midway: {what} ends a stage, and this session holds {now:,} tokens, which every further call reads again. What comes next "
-         "is cheaper, and no less safe, from the run record. If work is left here: 1. `midway record add {record} state -` with the heads, links, "
+CLEAR = ("Midway: {what} ends a stage, and this session holds {now:,} tokens, which every further call reads again. {why} If work is left here: 1. `midway record add {record} state -` with the heads, links, "
          "approvals and open instructions (the principal's in their exact words), what you wait for and the next step. 2. `clear_session` on \"self\", then "
          "end the turn with your report; you are then started again with the record named. A clear stops this session's background commands, so "
          "wait in this turn for one that still matters first: a turn that ends without the clear lets the ask go. If nothing is left to do here, a deploy is under way, an approval the principal gave in this session is still to be used, the principal is talking to you in this session, or the "
          "clear is refused, just end the turn: you are asked once.")
 
 
-def limit() -> int:
-    given = settings().get("stage_clear", LIMIT)
-    return int(given) if isinstance(given, (int, float)) and given is not True else LIMIT
+WHY = {False: "What comes next is cheaper, and no less safe, from the run record.",
+       True: "The next round of fixes starts fresh, from the run record."}
+
+
+def limit(review: bool = False) -> int | None:
+    """Tokens past which the stage asks the clear (0: always), or None where the install switched it off."""
+    key, default = ("review_clear", REVIEW) if review else ("stage_clear", LIMIT)
+    given = settings().get(key, default)
+    if given is False or given is None:
+        return None
+    return max(0, int(given)) if isinstance(given, (int, float)) and given is not True else default
 
 
 def file(host: str):
     return FOLDER / f"{re.sub(r'[^A-Za-z0-9_-]', '_', host)[:120]}.json"
 
 
-def ended(what: str) -> None:
-    """This shell's session ended a stage of its work. Only a session of the desktop app can be cleared and started again."""
+def ended(what: str, review: bool = False) -> None:
+    """This shell's session ended a stage of its work (`review`: it made a head ready for review). Only a session of the desktop
+    app can be cleared and started again."""
     session, host = os.environ.get("CLAUDE_CODE_SESSION_ID"), os.environ.get("CLAUDE_CODE_HOST_SESSION_ID")
     if not session or not host:
         return
@@ -49,7 +60,7 @@ def ended(what: str) -> None:
         for old in FOLDER.glob("*.json"):
             if time.time() - old.stat().st_mtime > KEPT:
                 old.unlink()
-        file(host).write_text(json.dumps({"session": session, "host": host, "what": what}), encoding="utf-8")
+        file(host).write_text(json.dumps({"session": session, "host": host, "what": what, "review": review}), encoding="utf-8")
     except OSError:  # the stage has ended whatever can be noted
         pass
 
@@ -66,11 +77,12 @@ def hold(event: dict, record: str) -> str:
                 noted.write_text(json.dumps({**seen, "spent": True}), encoding="utf-8")
             continue
         now = homewatch.context(str(event.get("transcript_path") or ""))
-        if not limit() or not record or now <= limit() or not restarted(str(seen.get("host") or "")):
+        cap, review = limit(bool(seen.get("review"))), bool(seen.get("review"))
+        if cap is None or not record or not now or now <= cap or not restarted(str(seen.get("host") or "")):
             noted.unlink()
             return ""
         noted.write_text(json.dumps({**seen, "record": record}), encoding="utf-8")
-        return CLEAR.format(what=seen.get("what") or "This", now=now, record=record)
+        return CLEAR.format(what=seen.get("what") or "This", now=now, record=record, why=WHY[review])
     return ""
 
 

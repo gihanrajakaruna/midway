@@ -163,7 +163,7 @@ def ready(project: str, iid: str, sha: str, why: str | None):
     if problems:
         memory.log(f"Review of {project} {iid} at {head[:10]} asked for as an exception ({'; '.join(problems)}): {why}")
     callguard.passed(head, why or ("not read: " + "; ".join(unread) if unread else "gates held"), host, project, iid)
-    stage.ended(f"Asking for review of {project} {iid} at {head[:10]}")  # what the session read to build this head is done with
+    stage.ended(f"Asking for review of {project} {iid} at {head[:10]}", review=True)  # what the session read to build this head is done with
     print(f"{project} {iid} at {head[:10]}: " + (f"an exception, logged ({'; '.join(problems)})." if problems else
                                                 "ready for review" + (", as far as it could be read" if unread else "") + ". Ask every reviewer for this head now (a fresh one where a reviewer has reviewed an earlier head), and answer all their findings in one new head."))
 
