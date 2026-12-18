@@ -3591,6 +3591,8 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         (config / "projects" / "-repo" / "cc-rev2.jsonl").write_text(json.dumps(told(f"Review App !7 at {new}, as review-bot.")) + "\n")
         self.assertEqual(ask(f"Did you post your review of !7 at {new[:10]}?", to="Review App !7 as review-bot [3fa9c1]"), "",
                          "the fresh reviewer has the same title as the old one, and the message may be for it")
+        self.assertEqual(ask(f"Review !7 at {new[:10]}: the head is final", to="Review App !7 as review-bot"), "",
+                         "whichever of the two is listed first")
         self.assertIn("fresh reviewer", ask(f"Re-review !7 at {'c3' + 'c' * 38}", to="Review App !7 as review-bot"), "neither reviewed this head")
         twin.unlink()
         held({"type": "user", "message": {"content": [{"type": "text", "text": f"Review App !7 at {old}."}]}}, {"type": "user", "x": "not json"}, answer(90000))
@@ -3607,17 +3609,35 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
             held(*first, answer(90000))
             self.assertEqual(ask(f"Review !7 at {new[:10]}"), "", f"its first head: {first}")
         held(brief, answer(400000))
-        said = ask(f"Did you post your review of !7 at {old[:10]}?")
-        self.assertIn("400,002", said, "past its size, even for the head it reviewed")
+        for text in (f'Principal approves your approval of !7 at {old[:10]} as review-bot: "approve it"',
+                     f"Post your review of !7 at {old[:10]} as review-bot now.", f"Did you post your review of !7 at {old[:10]}?"):
+            self.assertEqual(ask(text), "", f"past its size, the review it finished is still its own: {text}")
+        standing = told("Stand by for App !7.")
+        held(standing, answer(400000))
+        said = ask(f"Review !7 at {new[:10]}")
+        self.assertIn("400,002", said, "past its size, a new head goes to a fresh reviewer")
         self.assertIn("fresh reviewer", said)
+        self.assertIn("400,002", ask("Please review !7 now: the head is final."), "naming no head")
         self.settings(fresh_reviewer=500000)
-        self.assertEqual(ask(f"Did you post your review of !7 at {old[:10]}?"), "", "the install's own size")
-        self.assertIn("fresh reviewer", ask(f"Re-review !7 at {new[:10]}"))
-        for odd in (0, -1, 10 ** 12):
+        self.assertEqual(ask(f"Review !7 at {new[:10]}"), "", "the install's own size")
+        for odd in (0, -1, 10 ** 12, True):
             self.settings(fresh_reviewer=odd)
-            self.assertIn("400,002", ask(f"Did you post your review of !7 at {old[:10]}?"), f"{odd} is no size: the default holds")
+            self.assertIn("400,002", ask(f"Review !7 at {new[:10]}"), f"{odd} is no size: the default holds")
         self.settings(fresh_reviewer=False)
+        held(brief, answer(1000))
         self.assertEqual(ask(f"Re-review !7 at {new[:10]}"), "", "an install can switch it off")
+        self.settings(review_gate=False)
+        self.assertIn("fresh reviewer", ask(f"Re-review !7 at {new[:10]}"), "the readiness gate switched off leaves this on")
+        self.settings()
+        for text in ("Please re-review !7: the findings are fixed in the new head.", "Please review the new head, the findings are fixed."):
+            self.assertIn("fresh reviewer", ask(text), f"an ask that names no head is still a new round: {text}")
+        self.assertEqual(ask("No review needed: the merge request was closed."), "", "the refusal's own way out")
+        for text in (f"Posted @bot review on !7 at {new[:10]}.", f"Re-triggered @gemini review on !7 at {new[:10]}."):
+            self.assertEqual(ask(text), "", f"a bot's command reported as run asks this reviewer nothing: {text}")
+        for first in ([standing, {"type": "attachment", "attachment": {"type": "queued_command", "prompt": f"Review !7 at {old}", "origin": {"kind": "peer"}}}],
+                      [told(f"Review App !7 at {old}, then stand by for my next message.")]):
+            held(*first, answer(1000))
+            self.assertIn("fresh reviewer", ask(f"Re-review !7 at {new[:10]}"), f"an ask it was sent is one it reviewed: {first}")
         self.settings(fresh_reviewer=True)
         transcript.write_text("not json\n" * 3)
         self.assertEqual(ask(f"Re-review !7 at {new[:10]}"), "", "a transcript that cannot be read refuses nothing")

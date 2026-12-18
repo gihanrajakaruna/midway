@@ -6,11 +6,17 @@ Midway follows [semantic versioning](https://semver.org/). Until 1.0, a minor ve
 
 Each round of review goes to a fresh reviewer, and the change's session clears where it asks for one.
 
-- A reviewer kept for later rounds read all of its earlier rounds again at every call. Midway now refuses a message that asks a reviewer's session about a head its earlier review asks did not name, and any review ask to one past 350,000 tokens (settings `fresh_reviewer`: a number of tokens, or false to switch it off). The refusal says how to start a fresh one and what to brief it with. A question about the head it reviewed still goes to it. Over 102 real review asks of 10 to 18 December, it would have refused 73, one of them wrongly (a reviewer past the size, asked to confirm its head).
+- A reviewer kept for later rounds read all of its earlier rounds again at every call. Midway now refuses a message that asks a reviewer's session about a head its earlier review asks did not name, and any review ask to one past 350,000 tokens (settings `fresh_reviewer`: a number of tokens, or false to switch it off). The refusal says how to start a fresh one and what to brief it with. A question about the head it reviewed still goes to it. Over 102 real review asks of 10 to 18 December, it would have refused 73, one of them wrongly (a reviewer past the size, asked to confirm its head, which now goes through).
 - A review bot's command that a message reports as asked ("@bot review is re-asked") no longer counts as asking a reviewer's session for a review; a mention that asks one ("@reviewer review !7 at …") still does.
 - `midway ready` now ends a stage, as a merge does: at every head it makes ready for review, the change's session is asked once, at the end of that turn, to write its state to its run record, clear and carry on from it, so each round of fixes starts fresh. Settings `review_clear` (0 tokens, so every head; a number of tokens asks only past it; false switches it off). A merge and a closed change still ask only past `stage_clear` (220,000).
 - The sessions skill has each `archive_session` sent in a response of its own, with the session's label: a call sent beside an archive gets no verdict from auto mode (94 of 201 such calls from 10 to 18 December), which Midway logged as "Classifier unavailable".
 - The sessions and deliver skills say the change's session starts each later round's reviewers itself, in the turn its own CI watch's end begins: the app starts a session in a turn the session's own background task began, never in one another session's message began.
+
+From its review:
+
+- A message about the head a reviewer reviewed, naming only heads it reviewed, goes through at any size, so passing on the principal's approval, or having it post its review, is never refused and its finished review never thrown away.
+- An ask that names no head is a new round too, once the reviewer has reviewed one; a review ask queued while the reviewer worked, or in a brief that also says to stand by, counts as one it reviewed; and the check holds with the readiness gate switched off. A refused message that asks for no review goes through begun with "No review needed".
+- A bot's command reported as run in other words ("posted @bot review") asks no reviewer for a review either, two reviewers sharing a title are read in a fixed order, and a message naming no commit reads a transcript only when it asks for a review.
 
 ## 0.15.2
 
