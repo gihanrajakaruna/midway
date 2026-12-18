@@ -11,6 +11,12 @@ Each round of review goes to a fresh reviewer, and the change's session clears w
 - `midway ready` now ends a stage, as a merge does: a change's session past settings `stage_clear` tokens is asked once, at the end of that turn, to clear and carry on from its run record.
 - The sessions and deliver skills say the change's session starts each later round's reviewers itself, in the turn its own CI watch's end begins: the app starts a session in a turn the session's own background task began, never in one another session's message began.
 
+## 0.15.2
+
+The check-in watchdog's check is no longer refused by auto mode.
+
+- Its prompt had each run archive the earlier runs and run `midway watchdog check` together. Auto mode gives no verdict on a command sent in the same response as an archive, so the check was refused in 87 of 89 runs that did that, and the run had to send it again. The check now comes first, in a response of its own, and every shell command and archive is sent alone; any call that comes back with no verdict, as an archive often does once, is sent again once with the input its reply quotes. The run tidies up its earlier runs at whichever step it ends. A watchdog task made before this is listed as stale, and home updates it.
+
 ## 0.15.1
 
 `midway routines` no longer calls a desktop task present from its folder alone.
