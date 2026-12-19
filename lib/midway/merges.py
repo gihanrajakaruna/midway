@@ -135,7 +135,7 @@ def ready(project: str, iid: str, sha: str, why: str | None):
     result settings review_gate.results names is in: {"name", "note": a pattern in a note made since the head came, which may
     hold {sha} where the note names the head it read} or {"name", "status": a pattern in a commit status's name}, with
     "projects", a pattern, where only some projects have it. A gate that cannot be read is said and holds nothing up."""
-    from . import callguard, memory, stage
+    from . import callguard, memory, stage, starts
     if not re.fullmatch(r"[0-9a-f]{8,40}", sha):
         sys.exit("Give the head's commit, at least its first 8 characters.")
     given = (callguard.gate() or {}).get("results")
@@ -159,13 +159,18 @@ def ready(project: str, iid: str, sha: str, why: str | None):
         print(f"Not checked, since it could not be read: {u}.")
     if problems and not why:
         callguard.failed(sha)
-        sys.exit(f"Not ready for review: {'; '.join(problems)}. Ask once these are settled, or give a reason: --except \"<why>\".")
+        coming = starts.after_ready(project, iid, head, passed=False)
+        sys.exit(f"Not ready for review: {'; '.join(problems)}. Ask once these are settled, or give a reason: --except \"<why>\"."
+                 + (f"\n{coming}" if coming else ""))
     if problems:
         memory.log(f"Review of {project} {iid} at {head[:10]} asked for as an exception ({'; '.join(problems)}): {why}")
     callguard.passed(head, why or ("not read: " + "; ".join(unread) if unread else "gates held"), host, project, iid)
     stage.ended(f"Asking for review of {project} {iid} at {head[:10]}", review=True)  # what the session read to build this head is done with
     print(f"{project} {iid} at {head[:10]}: " + (f"an exception, logged ({'; '.join(problems)})." if problems else
-                                                "ready for review" + (", as far as it could be read" if unread else "") + ". Ask every reviewer for this head now (a fresh one where a reviewer has reviewed an earlier head), and answer all their findings in one new head."))
+                                                "ready for review" + (", as far as it could be read" if unread else "") + ". Ask for review of this head now, from every reviewer at once and only those that have reviewed no earlier head, and answer all their findings in one new head."))
+    coming = starts.after_ready(project, iid, head, passed=True)
+    if coming:
+        print(coming)
 
 
 def result_in(wanted: dict, found: list[dict], sha: str, since: str) -> str:
@@ -237,9 +242,20 @@ def ready_github(project: str, number: str, sha: str, wanted: list[dict]) -> tup
     return head, problems + ([f"it is {behind} commits behind its target"] if behind else []), unread
 
 
+def still_open(project: str, iid: str) -> bool | None:
+    """Whether the merge request is still open; None where the code host cannot say."""
+    try:
+        if provider() == "github":
+            return str(pull(project, iid).get("state") or "").upper() == "OPEN"
+        return str(api(f"projects/{quote(project, safe='')}/merge_requests/{iid}").get("state") or "") == "opened"
+    except (SystemExit, Exception):  # noqa: BLE001 - unread is no answer
+        return None
+
+
 def merge(project: str, iid: str, sha: str):
     (merge_github if provider() == "github" else merge_gitlab)(project, iid, sha)
-    from . import stage
+    from . import stage, starts
+    starts.settle_merged(project, iid)
     stage.ended(f"Merging {project} {iid}")
 
 

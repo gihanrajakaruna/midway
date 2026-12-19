@@ -5,8 +5,9 @@ The guide and the sessions skill say so, but words read at session start lose to
 every session that quick things stay where they are and that a follow-up gets a button. So hooks/rule-hook, in the session
 marked as home and nowhere else, asks this module:
 
-- on each message of the principal's (UserPromptSubmit), for a short reminder to put beside it. Notes from sessions,
-  wake-ups and check-ins carry none. When the sessions skill home loaded is not the one Midway has now (a compaction puts
+- on each message of the principal's (UserPromptSubmit), for a short reminder to put beside it, with the starts that are due
+  (starts.py). A session's report carries only those starts, since right after the principal's turn the app may start a
+  session there too; other notes, wake-ups and check-ins carry none. When the sessions skill home loaded is not the one Midway has now (a compaction puts
   the first copy back, however old), the reminder says to load it again;
 - before a call (PreToolUse), whether to refuse it:
   - a command that checks the whole ontology (`midway know add`, `validate` and the like: a minute or more), always, unless
@@ -17,8 +18,9 @@ marked as home and nowhere else, asks this module:
   Made again, the same call goes through, and so does the rest of that turn's work: home may be checking a session's
   report, may have been told to do it there, or may need the decision. The check cannot tell; home can, once it is asked.
   - polling (a wake-up, a cron job, the loop skill), always: the home watch (homewatch.py) costs nothing while it waits.
-- at the end of a turn (Stop), whether to hold it: while work is open and no home watch runs, and once home's context is past
-  its limit, until it has handed over to be cleared. Each gives way after HOLDS, so home is never stuck. Where home went
+- at the end of a turn (Stop), whether to hold it: while a start is due (starts.py) in the principal's turn, the one turn
+  where the app starts sessions; when its last words ask the principal to reply "go"; while work is open and no home watch
+  runs; and once home's context is past its limit, until it has handed over to be cleared. Each gives way after HOLDS, so home is never stuck. Where home went
   ahead after a refusal, that goes in the orchestrator's log, so whether the check holds can be read there.
 
 Standard library only, and Python 3.9, as the rule hook is. Settings `"home_check": false` turns it off. The rule hook runs
@@ -37,7 +39,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import homewatch, memory
+from . import homewatch, memory, starts
 from .home import HOME, ROOT, settings
 
 MARK = HOME / "cache" / "home-session.json"  # written by homesession.mark
@@ -55,6 +57,7 @@ QUIET = 300  # seconds with no call after which a turn with no Stop is taken to 
 NOTES = re.compile(r"Another Claude session sent a message:\s*<|Your response above was cut off|# /[a-z]"
                    r"|# Autonomous loop|<<autonomous-loop|<(cross-session-message|agent-message|task-notification|side-sessions-event|ci-monitor-event|command-)")
 TYPED = re.compile(r"/([a-z][\w:-]*)(?:\s|$)")  # a command the principal typed, which runs where they typed it
+REPORT = re.compile(r"you started \(local_[^)]*\)[^\n]{0,40}? finished a turn|^\s*<side-sessions-event>")  # a session's report
 REMINDERS = re.compile(r"<system-reminder>.*?</system-reminder>|<artifact-content-authored-by-others/>", re.S)  # the app's own
 
 EDITS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
@@ -64,7 +67,7 @@ MONITOR = "production-monitor"  # the one agent the skills have home dispatch it
 APPS_OWN = re.compile(r"mcp__(ccd_|scheduled-tasks__|visualize__)")  # the desktop app's session tools, home's to use
 CARDS = re.compile(r"AskUserQuestion|mcp__ccd_turn__wrap_up|mcp__ccd_session__(start_session|spawn_task)")
 OWN_COMMANDS = {"know", "memory", "record", "decide", "decisions", "status", "tool", "repo", "change", "restart", "watchdog",
-                "routines", "ready", "update", "home", "limits", "permissions", "root"}  # as the sessions skill's Home section names them
+                "routines", "ready", "update", "home", "limits", "permissions", "root", "starts"}  # as the sessions skill's Home section names them
 OWN_FOLDERS = ("memory", "records", "restart", "cache")  # in the Midway home: home's log and threads, records, hand-over
 NEUTRAL = {"date", "echo", "printf", "true", "sleep", "cd", "pwd", "wait", "test", "[", "[[", "for", "done", "fi", "}"}
 FILTERS = {"head", "tail", "cut", "wc", "grep", "sort", "uniq", "tr", "cat", "sed", "jq"}  # own on another command's output
@@ -112,6 +115,10 @@ FULL = ("Midway, home: your context holds {now:,} tokens and its limit is {limit
         "lost by clearing: hand over now, in this turn. 1. Find the restart task in `list_scheduled_tasks`. Where it is not there, make it again (sessions skill, Routines, step 3), first moving any folder of its to `restart/lost-tasks/<id>-<date and time>` in the Midway home; a move the home check refuses, make again word for word. 2. `midway restart handover`, with what only you know on stdin, writes "
         "{handover} (sessions skill, Home's context). 3. `midway restart arm`, and give the time it prints to the restart task as its fireAt; read it back. "
         "4. `clear_session` on \"self\", and end the turn with no other step. If any other step is refused, run `midway restart running`, say so and end the turn.")
+ENDED = {"full": "over its limit", "starts": "with starts still due", "go": "asking the principal to reply \"go\""}  # by hold
+GO = ("Midway, home: your reply asks the principal to reply \"go\", and nothing waits on a go: "
+      "a start the app refused is kept as due (`midway starts`) and you are held to it at their next message, whatever it says. Say in "
+      "one line what is blocked and that it starts at their next message, ask nothing, and end your turn.")
 
 
 def _read(path: Path) -> dict:
@@ -192,9 +199,10 @@ def prompt(event: dict) -> str:
             state["spoke"] = time.time()
     note(stops)
     if not theirs:
-        return ""
+        return starts.for_home(note_turn=True) if REPORT.search(str(event.get("prompt") or "")) else starts.sends()
     loaded = _read(SKILL)
-    return REMINDER + ("" if loaded.get("session") == session and loaded.get("skill") == skill_now() else RELOAD)
+    due = starts.for_home()
+    return REMINDER + ("" if loaded.get("session") == session and loaded.get("skill") == skill_now() else RELOAD) + (f"\n\n{due}" if due else "")
 
 
 def noted(session: str) -> None:
@@ -433,8 +441,7 @@ def end(event: dict) -> str:
         state.update(principal=False, stops={}, holds={})  # the next turn is held again
     note(stops)
     for kind in spent:
-        memory.log("Home check: home ended its turn " + ("over its limit" if kind == "full" else "with no home watch running")
-                   + f", after being held {HOLDS} times.")
+        memory.log("Home check: home ended its turn " + ENDED.get(kind, "with no home watch running") + f", after being held {HOLDS} times.")
     return ""
 
 
@@ -469,6 +476,12 @@ def starting(state: dict) -> bool:
 def holding(event: dict, state: dict) -> list[tuple[str, str]]:
     """Why home's turn may not end yet, the first to settle first, each with its kind."""
     limit, now, out = homewatch.limits(), time.time(), []
+    if state.get("principal"):
+        left = starts.unstarted(float(state.get("spoke") or 0))
+        if left:
+            out.append((starts.held_text(left), "starts"))
+    if starts.asks_go(starts.last_said(str(event.get("transcript_path") or ""))):
+        out.append((GO, "go"))
     if limit["context"]:
         holds = homewatch.context(str(event.get("transcript_path") or ""))
         talking = now - float(state.get("spoke") or 0) < limit["talking"] * 60

@@ -171,6 +171,10 @@ def handover(own: str) -> str:
     from .org import SECRET  # it finds where a secret starts: what follows it, to the next space or the key's end, goes too
     whole = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY[A-Z ]*-----.*?(?:-----END [A-Z ]*PRIVATE KEY[A-Z ]*-----|\Z)|(?:" + SECRET.pattern + r")[^\s\"'`<>]*", re.S)
     parts = [whole.sub("[a secret, left out]", p) for p in parts]
+    from . import starts  # a start put off to the principal's next message is kept as due, so the next home is held to it
+    flagged = starts.flag(own)
+    if flagged:
+        print(flagged)
     ignore = HOME / ".gitignore"
     try:
         if (HOME / ".git").exists():
