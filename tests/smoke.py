@@ -3689,7 +3689,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertIn("s-1", listed)
         self.assertIn("s-2", listed)
         self.assertNotIn("Other", listed)
-        self.assertIn(f"as review-bot", json.loads(self.midway("starts", "show", "s-1"))["prompt"], "the whole call, to make again")
+        self.assertIn("as review-bot", json.loads(self.midway("starts", "show", "s-1"))["prompt"], "the whole call, to make again")
         # the session that was refused is held once at its end of turn until it has pushed the principal
         held = self.rule_hook({"hook_event_name": "Stop", "session_id": "cc-work"})
         self.assertEqual(held.get("decision"), "block")
