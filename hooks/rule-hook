@@ -24,7 +24,8 @@ run record keeps its gates in records/<name>.d/state.json (lib/midway/records.py
 - Stop, after a merge, a closed change record or a head made ready for review: a session past its size is told once to clear and start again from its run
   record (lib/midway/stage.py).
 - PreToolUse on a helper, a message or a new session: what the call may spend (lib/midway/callguard.py).
-- Starts the desktop app refuses (lib/midway/starts.py): a refused `start_session` (PostToolUseFailure) is kept as due for home
+- Starts the desktop app refuses (lib/midway/starts.py): a refused `start_session` (PostToolUseFailure, or a result in the app's
+  refusal's words) is kept as due for home
   and the session is told to push the principal once, and held once at its end of turn until it has; a start that goes
   through (PostToolUse) settles what it starts; a session `midway ready` named standing-by reviewers to is held until it has
   sent them the head (PostToolUse on its messages); a push, message or question asking the principal to reply "go", or a
@@ -284,14 +285,17 @@ def starts(event: dict, kind: str) -> str:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
         from midway import starts as due
         session = str(event.get("session_id") or "")
+        home_session = str(read(CACHE / "home-session.json", {}).get("session") or "")
         if kind == "PostToolUse" and tool == "start_session":
-            due.started(event)
+            return due.started(event, record_for(session))
         elif kind == "PostToolUse" and tool in ("SendMessage", "send_message"):
             due.sent(event)
         elif kind == "PostToolUseFailure" and tool == "start_session":
             return due.refused(event, record_for(session))
+        elif kind == "PreToolUse" and tool == "start_session" and session and session == home_session:
+            due.trying(event)
         elif kind == "PreToolUse" and tool in GOES:
-            return due.guard(event, str(read(CACHE / "home-session.json", {}).get("session") or ""))
+            return due.guard(event, home_session)
         elif kind == "Stop" and not event.get("agent_id"):
             return due.unpushed(session) or due.unsent(session)
     except Exception:  # noqa: BLE001 - a fault in it leaves the session as it was
@@ -315,7 +319,9 @@ def main() -> None:
     if kind == "PreToolUse" and not said_home:
         said_home = starts(event, kind) or spend(event)
     if kind == "PostToolUse":
-        starts(event, kind)
+        kept = starts(event, kind)  # a refusal that came back as the call's result
+        if kept:
+            context(kind, kept)
         return
     if kind == "PreToolUse" and said_home:
         return print(json.dumps({"hookSpecificOutput": {"hookEventName": kind, "permissionDecision": "deny", "permissionDecisionReason": said_home}}))

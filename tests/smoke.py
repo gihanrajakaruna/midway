@@ -2404,6 +2404,8 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         for event in ("PreToolUse", "UserPromptSubmit", "Stop", "PermissionDenied", "PostToolUseFailure"):
             wired = [entry.get("matcher", "") for entry in hooks[event] for h in entry["hooks"] if h["command"].endswith("/hooks/rule-hook\"")]
             self.assertEqual(wired, [""], f"the rule hook runs on every {event}")
+        self.assertEqual([entry.get("matcher") for entry in hooks["PostToolUse"] for h in entry["hooks"] if h["command"].endswith("/hooks/rule-hook\"")],
+                         [".*start_session|SendMessage|.*send_message"], "a start that goes through settles what it starts, a message what it sends")
         self.assertTrue(os.access(root / "hooks" / "rule-hook", os.X_OK))
         self.assertTrue((root / "hooks" / "rule-hook").read_text().startswith("#!/usr/bin/env python3\n"))
         for path in [root / "context" / "guide.md", root / "CLAUDE.md", root / "README.md", *(root / "skills").glob("*/*.md")]:
@@ -3593,8 +3595,9 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         held(brief, answer(120000))
         for text in (f"Re-review !7 at {new[:10]}: the findings are fixed", f"Please re-review !7: it moved from {old[:8]} to {new[:8]}"):
             said = ask(text)
-            for words in (old[:10], new[:8], "fresh reviewer", "start_session", "last round's findings"):
+            for words in (old[:10], new[:8], "fresh reviewer", "start_session", "last round's findings", "midway ready", "never starts one"):
                 self.assertIn(words, said, text)
+            self.assertNotIn("Start one with start_session", said, "a change's session is never told to start a reviewer")
         self.assertIn("fresh reviewer", ask(f"Re-review !7 at {new[:10]}", to="Review App !7 as review-bot"), "told by its title too")
         self.assertIn("fresh reviewer", ask(f"@review-bot review !7 at {new[:10]}, the head is final"), "a mention asks for a review")
         twin = config / "sessions" / "rev2.json"
@@ -3696,10 +3699,10 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertIn("Push them ONE notification", held["reason"])
         self.assertIn("could not start \"Review app !96 at 1680b1a0 (review-bot)\", \"Review app !96 at 1680b1a0 (dev-bot)\"", held["reason"])
         # it may not hand the start to home's next message, nor ask anyone to reply go
-        defer = "!96 is ready for review. The app refused the reviewers: please start them at Gihan's next message."
+        defer = "!96 is ready for review. The app refused the reviewers: please start them at Alex's next message."
         self.assertIn("kept as due", self.call("SendMessage", session="cc-work", to="local_home", message=defer))
         self.assertEqual(self.call("SendMessage", session="cc-work", to="local_home", message=defer), "", "made again, it goes through")
-        for text in ('Reply "go" to Morgan to start the reviewers.', "Unified !96 is still waiting for you to reply \"go\", Gihan.",
+        for text in ('Reply "go" to Morgan to start the reviewers.', "Unified !96 is still waiting for you to reply \"go\", Alex.",
                      "reply go and I'll start them", "Waiting for your go."):
             self.assertIn("reply \"go\"", self.call("PushNotification", session="cc-work", message=text), text)
             self.assertIn("reply \"go\"", self.call("mcp__ccd_turn__wrap_up", session="cc-home", recap=text), text)
@@ -3736,7 +3739,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         transcript = config / "projects" / "-repo" / "cc-home.jsonl"
         transcript.write_text(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": 'Reply "go" and I\'ll start them.'}]}}) + "\n")
         stop = {"hook_event_name": "Stop", "session_id": "cc-home", "transcript_path": str(transcript)}
-        self.assertIn("rule against being asked", self.rule_hook(stop).get("reason", ""))
+        self.assertIn("nothing waits on a go", self.rule_hook(stop).get("reason", ""))
         transcript.write_text(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "Both reviewers are started."}]}}) + "\n")
         self.assertEqual(self.rule_hook(stop), {})
         self.assertTrue((cache / "starts-due.json").exists())
@@ -3805,21 +3808,116 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
     def test_a_note_or_hand_over_that_puts_a_start_off_to_the_principals_next_message_is_flagged(self):
         self.home()
         said = self.midway("memory", "open", "--title", "Unified close-out", "--note",
-                           "18 Dec 17:15: AT GIHAN'S NEXT MESSAGE start fresh !96 reviewers for head 1680b1a03d86")
+                           "18 Dec 17:15: AT ALEX'S NEXT MESSAGE start fresh !96 reviewers for head 1680b1a03d86")
         self.assertIn("Flagged as s-1", said)
         self.assertNotIn("Flagged", self.midway("memory", "update", "t-001", "--note", "Reviewers started for !96; waiting on their verdicts."))
         self.midway("memory", "open", "--title", "Another")
-        for text in ("When you send a message, I'll first start its two reviewers.", "Start them once Gihan replies.",
+        for text in ("When you send a message, I'll first start its two reviewers.", "Start them once Alex replies.",
                      "Reply go and I will start the verifier."):
             self.assertIn("Flagged", self.midway("memory", "update", "t-002", "--note", text), text)
         for text in ("Started both reviewers at 17:40.", "The next message from the pipeline starts the deploy job."):
             self.assertNotIn("Flagged", self.midway("memory", "update", "t-002", "--note", text), text)
-        self.midway("memory", "update", "t-001", "--note", "AT GIHAN'S NEXT MESSAGE start fresh !96 reviewers for head 1680b1a03d86")
+        self.midway("memory", "update", "t-001", "--note", "AT ALEX'S NEXT MESSAGE start fresh !96 reviewers for head 1680b1a03d86")
         self.assertIn("start fresh !96 reviewers", self.say("What's open?"))
         self.start("cc-home", "Review app !96 at 1680b1a0 (review-bot)", "Review example/app !96 at 1680b1a03d86 as review-bot.")
         listed = self.midway("starts")
         self.assertNotIn("start fresh !96", listed, "a start naming its merge request settles the note")
         self.assertIn("merge request !96 is heading to review", listed)
+
+    def test_due_starts_keep_only_what_an_install_needs_and_home_reads_each_call_before_making_it(self):
+        head = "a1" + "a" * 38
+        host = self.merge_request_host({"sha": head, "head_pipeline": {"status": "success", "sha": head}})
+        (host / "versions.json").write_text(json.dumps([{"head_commit_sha": head, "created_at": "2026-01-02T10:00:00Z"}]))
+        mine = {"CLAUDE_CODE_SESSION_ID": "cc-work", "CLAUDE_CODE_HOST_SESSION_ID": "local_work"}
+        cache = Path(self.env["MIDWAY_HOME"]) / "cache"
+        ready = lambda: self.midway("ready", "example/app", "7", "--sha", head, env=mine)  # noqa: E731
+        # nothing is kept, and no file is written, where no home could make a start
+        self.assertNotIn("No fresh reviewer", ready(), "no home session is marked")
+        self.assertEqual(self.call("PushNotification", session="cc-work", message="The deploy finished."), "")
+        self.assertEqual(self.rule_hook({"hook_event_name": "Stop", "session_id": "cc-work"}), {})
+        self.assertFalse((cache / "starts-due.json").exists(), "a ledger with nothing due is never written")
+        self.home()
+        self.settings(review_gate=False)
+        self.assertNotIn("No fresh reviewer", ready(), "the readiness gate switched off")
+        self.settings()
+        said = ready()
+        self.assertIn("No fresh reviewer stands by", said)
+        self.assertNotIn("Ask every reviewer", said, "the printed line no longer says to start a fresh one")
+        self.assertIn("No start is due", self.midway("starts", "drop", "s-1", "--why", "test") and self.midway("starts"))
+        # only a reviewer's start settles reviewers due, and the install's own reviewer titles count
+        self.config = self.sessions(work=("busy", 1, 1), rev=("idle", 1, 1))
+        self.midway("ready", "example/app", "7", "--sha", "b" * 40, env=mine, ok=False)
+        self.start("cc-home", "Verify: app !7", "Verify run record x for example/app !7.")
+        self.assertIn("heading to review", self.midway("starts"), "a verifier is no reviewer")
+        self.settings(review_gate={"reviewers": r"Approve\b"})
+        self.start("cc-home", "Approve app !7 (review-bot)", "Stand by to review example/app !7 as review-bot.", ident="local_rev")
+        self.assertIn("local_rev", (cache / "reviewers.json").read_text(), "noted by the install's own pattern")
+        self.assertIn("No start is due", self.midway("starts"))
+        self.settings()
+        # two sessions refused with the same title keep two entries; a start with one brief settles that one
+        self.start("cc-a", "Review app !7 (review-bot)", "Review example/app !7 when it is ready.", refused=True)
+        self.start("cc-b", "Review app !7 (review-bot)", "Review example/app !8 when it is ready.", refused=True)
+        listed = self.midway("starts")
+        self.assertIn("s-3", listed)
+        self.assertIn("s-4", listed)
+        self.start("cc-home", "Review app !7 (review-bot)", "Review example/app !8 when it is ready.")
+        self.assertNotIn("s-4", self.midway("starts"))
+        self.assertIn("s-3", self.midway("starts"))
+        # a merge or a close made anywhere settles what was due for its merge request, refused starts included
+        self.assertIn("Reviewers stand by for it", ready(), "the one standing by takes this head; the next round's are due")
+        (host / "mr.json").write_text(json.dumps({**json.loads((host / "mr.json").read_text()), "state": "merged"}))
+        self.assertIn("Settled", self.midway("starts"))
+        self.assertIn("No start is due", self.midway("starts"))
+        # a subagent's refusal is not kept; a kept brief has no secret in it and says where it was cut
+        self.assertEqual(self.rule_hook({"hook_event_name": "PostToolUseFailure", "session_id": "cc-a", "agent_id": "ag-1",
+                                         "tool_name": "mcp__ccd_session__start_session", "tool_input": {"title": "Sub", "prompt": "x"},
+                                         "error": self.REFUSAL}), {}, "a subagent's start is its session's")
+        secret = "glpat-" + "x" * 20
+        kept = re.search(r"as (s-\d+)", self.start("cc-a", "Fix app", f"Use {secret} to read it.\n" + "y" * 25000, refused=True)).group(1)
+        shown = self.midway("starts", "show", kept)
+        self.assertNotIn(secret, shown)
+        self.assertIn("a secret, left out", shown)
+        self.assertIn("first 20,000 characters", shown)
+        # a session bound to a record that is gone is still told what to do, and no record is made
+        (cache / "record-bindings.json").write_text(json.dumps({"cc-c": "gone"}))
+        self.assertIn("Push the principal ONE notification", self.start("cc-c", "Verify: gone", "Verify run record gone.", refused=True))
+        self.assertFalse((Path(self.env["MIDWAY_HOME"]) / "records" / "gone.md").exists())
+        # a refusal that comes back as the call's result is kept
+        out = self.rule_hook({"hook_event_name": "PostToolUse", "session_id": "cc-d", "tool_name": "mcp__ccd_session__start_session",
+                              "tool_input": {"title": "Review app !9 (dev-bot)", "prompt": "Review example/app !9."},
+                              "tool_response": [{"type": "text", "text": self.REFUSAL}]})
+        self.assertIn("kept the whole call as s-", (out.get("hookSpecificOutput") or {}).get("additionalContext", ""))
+        # a push before the end of turn lets it end; the next refusal holds it again
+        self.assertEqual(self.call("PushNotification", session="cc-d", message="Midway: a reviewer could not start."), "")
+        self.assertEqual(self.rule_hook({"hook_event_name": "Stop", "session_id": "cc-d"}), {}, "pushed before its first end of turn")
+        # home is told to read each call before it makes it; a wake-up's turn is not held; the log says why a hold gave way
+        said = self.say("What's due?")
+        self.assertIn("read each (`midway starts show <id>`)", said)
+        self.assertIn("make only a start for work you sent out or follow", said)
+        stop = {"hook_event_name": "Stop", "session_id": "cc-home"}
+        self.assertEqual(self.rule_hook(stop).get("decision"), "block")
+        self.assertEqual(self.rule_hook(stop).get("decision"), "block")
+        self.assertEqual(self.rule_hook(stop), {}, "twice at most")
+        self.assertIn("with starts still due", "".join(p.read_text() for p in (Path(self.env["MIDWAY_HOME"]) / "memory" / "log").glob("*.md")))
+        self.say("<task-notification>x</task-notification>")
+        self.assertEqual(self.rule_hook(stop), {}, "a wake-up's turn is not held to what is due")
+        # home's start counts as tried from its call, whether or not the hook on its end runs
+        self.say("Start them.")
+        for e in json.loads((cache / "starts-due.json").read_text())["due"]:
+            self.call("mcp__ccd_session__start_session", title=e.get("title") or "Review app !7 (review-bot)", prompt="x", initiation="user_asked")
+        self.assertEqual(self.rule_hook(stop), {}, "every due start was made in this turn")
+        # the go refusal: plain words pass, a real ask is refused once and goes through made again, a question is checked too
+        for text in ("Waiting on the Go build to finish.", "Waiting for the go-ahead from the release manager.",
+                     "No need to reply \"go\": reviewers start at your next message.", "Nobody is asked to reply \"go\"."):
+            self.assertEqual(self.call("PushNotification", session="cc-work", message=text), "", text)
+        ask = "Reply \"go\" to start the reviewers."
+        self.assertIn("nothing waits on a go", self.call("AskUserQuestion", session="cc-work", questions=[{"question": ask}]))
+        self.assertEqual(self.call("AskUserQuestion", session="cc-work", questions=[{"question": ask}]), "", "made again, it goes through")
+        # a hand-over that puts a start off is flagged; the deliver skill says not to start reviewers
+        said = self.midway("restart", "handover", stdin="At Alex's next message, start the !7 reviewers.", env={"CLAUDE_CODE_SESSION_ID": "cc-home"})
+        self.assertIn("Flagged as", said)
+        deliver = (Path(__file__).resolve().parents[1] / "skills" / "deliver" / "SKILL.md").read_text()
+        self.assertNotIn("can start the fresh reviewers", deliver)
 
     def test_asking_for_review_ends_a_stage_once_the_head_is_ready(self):
         head = "a1" + "a" * 38

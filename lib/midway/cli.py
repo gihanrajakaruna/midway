@@ -681,6 +681,14 @@ def secret(args):
 def starts_command(args) -> None:
     from . import starts
     if args.action == "list":
+        from . import memory, merges  # a merge or a close made anywhere settles what was due for its merge request
+        for project, iid in sorted({(str(e["project"]), str(e["iid"])) for e in starts.due()
+                                    if e.get("kind") in ("review", "standby") and e.get("project") and e.get("iid")}):
+            if merges.still_open(project, iid) is False:
+                gone = starts.settle_merged(project, iid)
+                if gone:
+                    memory.log(f"Starts due {', '.join(e['id'] for e in gone)} settled: {project} {iid} is merged or closed")
+                    print(f"Settled {', '.join(e['id'] for e in gone)}: {project} {iid} is merged or closed.")
         found = starts.due()
         print("\n".join(f"- {e['id']} ({e.get('when', '')}): {starts.describe(e)}" for e in found) or "No start is due.")
         return

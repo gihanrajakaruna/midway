@@ -167,8 +167,10 @@ def ready(project: str, iid: str, sha: str, why: str | None):
     callguard.passed(head, why or ("not read: " + "; ".join(unread) if unread else "gates held"), host, project, iid)
     stage.ended(f"Asking for review of {project} {iid} at {head[:10]}", review=True)  # what the session read to build this head is done with
     print(f"{project} {iid} at {head[:10]}: " + (f"an exception, logged ({'; '.join(problems)})." if problems else
-                                                "ready for review" + (", as far as it could be read" if unread else "") + ". Ask every reviewer for this head now (a fresh one where a reviewer has reviewed an earlier head), and answer all their findings in one new head."))
-    print(starts.after_ready(project, iid, head, passed=True))
+                                                "ready for review" + (", as far as it could be read" if unread else "") + ". Ask for review of this head now, from every reviewer at once and only those that have reviewed no earlier head, and answer all their findings in one new head."))
+    coming = starts.after_ready(project, iid, head, passed=True)
+    if coming:
+        print(coming)
 
 
 def result_in(wanted: dict, found: list[dict], sha: str, since: str) -> str:
@@ -238,6 +240,16 @@ def ready_github(project: str, number: str, sha: str, wanted: list[dict]) -> tup
         behind = 0
         unread.append(f"whether it is behind its target ({str(e)[:120]})")
     return head, problems + ([f"it is {behind} commits behind its target"] if behind else []), unread
+
+
+def still_open(project: str, iid: str) -> bool | None:
+    """Whether the merge request is still open; None where the code host cannot say."""
+    try:
+        if provider() == "github":
+            return str(pull(project, iid).get("state") or "").upper() == "OPEN"
+        return str(api(f"projects/{quote(project, safe='')}/merge_requests/{iid}").get("state") or "") == "opened"
+    except (SystemExit, Exception):  # noqa: BLE001 - unread is no answer
+        return None
 
 
 def merge(project: str, iid: str, sha: str):

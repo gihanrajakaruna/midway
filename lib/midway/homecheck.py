@@ -115,7 +115,8 @@ FULL = ("Midway, home: your context holds {now:,} tokens and its limit is {limit
         "lost by clearing: hand over now, in this turn. 1. Find the restart task in `list_scheduled_tasks`. Where it is not there, make it again (sessions skill, Routines, step 3), first moving any folder of its to `restart/lost-tasks/<id>-<date and time>` in the Midway home; a move the home check refuses, make again word for word. 2. `midway restart handover`, with what only you know on stdin, writes "
         "{handover} (sessions skill, Home's context). 3. `midway restart arm`, and give the time it prints to the restart task as its fireAt; read it back. "
         "4. `clear_session` on \"self\", and end the turn with no other step. If any other step is refused, run `midway restart running`, say so and end the turn.")
-GO = ("Midway, home: your reply asks the principal to reply \"go\", and they have a rule against being asked for one. Nothing waits on it: "
+ENDED = {"full": "over its limit", "starts": "with starts still due", "go": "asking the principal to reply \"go\""}  # by hold
+GO = ("Midway, home: your reply asks the principal to reply \"go\", and nothing waits on a go: "
       "a start the app refused is kept as due (`midway starts`) and you are held to it at their next message, whatever it says. Say in "
       "one line what is blocked and that it starts at their next message, ask nothing, and end your turn.")
 
@@ -440,8 +441,7 @@ def end(event: dict) -> str:
         state.update(principal=False, stops={}, holds={})  # the next turn is held again
     note(stops)
     for kind in spent:
-        memory.log("Home check: home ended its turn " + ("over its limit" if kind == "full" else "with no home watch running")
-                   + f", after being held {HOLDS} times.")
+        memory.log("Home check: home ended its turn " + ENDED.get(kind, "with no home watch running") + f", after being held {HOLDS} times.")
     return ""
 
 
