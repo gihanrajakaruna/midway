@@ -40,12 +40,15 @@ REVIEWERS = HOME / "cache" / "reviewers.json"  # {local id: {"title", "iids", "t
 SAID = HOME / "cache" / "starts-said.json"  # {session: [digest]}: a deferral refused once, which goes through made again
 KEPT_DAYS = 7
 PROMPT = 20000  # characters of a refused start's brief that are kept
+JUST_STARTED = 300  # seconds a reviewer just started stands by before Claude Code's notes of its sessions list it
+SEND_HOLDS = 2  # ends of turn a change's session is held for a head it has not sent
 
 # the app's refusal of a start in a turn the principal's words did not begin
 REFUSAL = re.compile(r"only on the user['’]s own words|this turn runs an automated event|another session['’]s message", re.I)
 REVIEWER = re.compile(r"(re-?)?review(er|ing)?\b", re.I)  # a reviewer's title, as callguard.REVIEWERS
 NUMBER = re.compile(r"(?:(?<!\bissue )(?<!\bticket )[!#]|/(?:merge_requests|pull)/|\b(?:MR|PR|merge request|pull request)\s*[!#]?)(\d+)\b", re.I)
 COMMIT = re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,40}\b")
+SESSION_ID = re.compile(r"\b(?:local_)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b")  # an id, whose parts are no commits
 # a start put off to the principal's next message
 WHO = r"(?:\w+['’]s|the principal['’]s|his|her|their|your)"
 DEFERS = re.compile(r"\b(?:at|on|with|after|until|in|by)\s+(?:the\s+)?(?:" + WHO + r"\s+)?next\s+(?:message|turn|reply|prompt|word)s?\b|"
@@ -55,7 +58,7 @@ STARTING = re.compile(r"\bstart", re.I)
 # a request that the principal reply "go"
 GO = re.compile(r"\b(?:reply|replies|replying|respond|answer|say|send|type|text)\s+(?:with\s+|me\s+)?"
                 r"(?:[\"“'‘*]+go[\"”'’*]+|go(?=\s*(?:[.,;:!?)]|$|\s+(?:to|and|so|if|when|here|now)\b)))|"
-                r"\b(?:waiting|wait) (?:for|on) (?:your|a|the) [\"“'‘]?go\b(?!\s+(?:through|live))", re.I)
+                r"\b(?:waiting|wait) (?:for|on) (?:your|a|the) [\"“'‘]?go\b(?![-\w])(?!\s+(?:through|live|ahead))", re.I)
 
 PUSH = ("Midway: {title} could not start {what}: the app starts a session only in a turn your own words begin. It starts at your "
         "next message to your orchestrator, whatever that says; nothing to reply.")
@@ -118,7 +121,8 @@ def add(kind: str, by: str = "", **fields) -> dict:
             if e.get("kind") != kind:
                 continue
             if (kind == "start" and e.get("title") == fields.get("title")) or \
-                    (kind in ("review", "standby") and str(e.get("iid")) == str(fields.get("iid")) and e.get("project") == fields.get("project")) or \
+                    (kind in ("review", "standby", "send") and str(e.get("iid")) == str(fields.get("iid"))
+                     and (not e.get("project") or not fields.get("project") or e.get("project") == fields.get("project"))) or \
                     (kind == "note" and e.get("thread") and e.get("thread") == fields.get("thread")):
                 e.update({k: v for k, v in fields.items() if v not in (None, "")}, at=time.time(), when=f"{datetime.now():%Y-%m-%d %H:%M}")
                 if by:
@@ -149,16 +153,23 @@ def settle_merged(project: str, iid: str) -> None:
                                                       and e.get("project") == project)]
 
 
+def request(e: dict) -> str:
+    return f"{e['project']} {e.get('iid')}" if e.get("project") else f"merge request !{e.get('iid')}"
+
+
 def describe(e: dict) -> str:
     kind = e.get("kind")
     if kind == "start":
         return f"start_session \"{e.get('title') or '?'}\", refused in {e.get('from') or 'a session'}'s turn; `midway starts show {e['id']}` prints the call to make"
     if kind == "review":
-        return (f"fresh reviewers for {e.get('project')} {e.get('iid')} at {str(e.get('head') or '')[:10]}: `midway ready` passed and no reviewer "
+        return (f"fresh reviewers for {request(e)} at {str(e.get('head') or '')[:10]}: `midway ready` passed and no reviewer "
                 "stood by; start one for each review account, briefed with this head")
     if kind == "standby":
-        return (f"{e.get('project')} {e.get('iid')} is heading to review and no fresh reviewer stands by for its next head: start one for each "
+        return (f"{request(e)} is heading to review and no fresh reviewer stands by for its next head: start one for each "
                 "review account, briefed with the merge request, the review account and the run record, to stand by for the head (name no head)")
+    if kind == "send":
+        return (f"the head {str(e.get('head') or '')[:10]} of {request(e)} is still to be sent to the reviewers standing by: "
+                + ", ".join(e.get("to") or []) + " (SendMessage, which goes through in any turn)")
     return f"a start put off to the principal's next message, in {e.get('thread') or 'a note'}: \"{str(e.get('text') or '')[:200]}\""
 
 
@@ -177,31 +188,42 @@ def _names(text: str, iid, project: str = "") -> bool:
 
 
 def started(event: dict) -> None:
-    """A start went through: it settles the kept call of the same title, and the reviewers due for a merge request it names (one
-    briefed with the due head settles those; any other, the standing-by ones). A reviewer's start is noted for `midway ready`."""
+    """A start went through. A reviewer's start is noted for `midway ready` first. Then it settles the kept call of the same title,
+    the reviewers due for a head it is briefed with, and the standing-by reviewers due for a merge request it names with no head
+    at all. A reviewer briefed with a head takes that head, so the next round's standing-by reviewers are due unless some stand by."""
     args = event.get("tool_input") if isinstance(event.get("tool_input"), dict) else {}
     said = json.dumps(event.get("tool_response") or "")
     found = re.search(r"\blocal_[\w-]+", said)
     title, text = str(args.get("title") or ""), _words(args)
+    plain = SESSION_ID.sub("", text)
+    headed = bool(COMMIT.search(plain))
+    reviewer = bool(REVIEWER.match(title))
+    if found and reviewer:  # noted by its local_ id, as Claude Code's notes of its sessions have it
+        noted = _read(REVIEWERS)
+        noted[found.group(0)] = {"title": title, "iids": sorted({m.group(1) for m in NUMBER.finditer(text)}), "text": text[:4000],
+                                 "headed": headed, "at": time.time()}
+        _write(REVIEWERS, dict(sorted(noted.items(), key=lambda x: x[1].get("at", 0))[-200:]))
+    next_round = []  # (project, iid) whose reviewers this start gave a head
     with ledger() as data:
         kept = []
         for e in data["due"]:
-            kind = e.get("kind")
+            kind, project = e.get("kind"), str(e.get("project") or "")
             if kind == "start" and e.get("title") == title:
                 continue
-            if kind == "review" and _names(text, e.get("iid"), str(e.get("project") or "")) and str(e.get("head") or "")[:8] in text.lower():
+            if kind == "review" and _names(text, e.get("iid"), project) and str(e.get("head") or "")[:8] in plain.lower():
+                next_round.append((project, str(e.get("iid"))))
                 continue
-            if kind == "standby" and _names(text, e.get("iid"), str(e.get("project") or "")) and not any(
-                    o.get("kind") == "review" and o.get("iid") == e.get("iid") and str(o.get("head") or "")[:8] in text.lower() for o in data["due"]):
+            if kind == "standby" and not headed and _names(text, e.get("iid"), project):
                 continue
             if kind == "note" and any(_names(text, n) for n in {m.group(1) for m in NUMBER.finditer(str(e.get("text") or ""))}):
                 continue
             kept.append(e)
         data["due"] = kept
-    if found and REVIEWER.match(title):  # noted by its local_ id, as Claude Code's notes of its sessions have it
-        noted = _read(REVIEWERS)
-        noted[found.group(0)] = {"title": title, "iids": sorted({m.group(1) for m in NUMBER.finditer(text)}), "text": text[:4000], "at": time.time()}
-        _write(REVIEWERS, dict(sorted(noted.items(), key=lambda x: x[1].get("at", 0))[-200:]))
+    if reviewer and headed:
+        next_round += [("", n) for n in {m.group(1) for m in NUMBER.finditer(text)} if all(n != i for _, i in next_round)]
+    for project, iid in next_round:
+        if not standing(project, iid):
+            add("standby", by="", project=project, iid=iid)
 
 
 def refused(event: dict, record: str = "") -> str:
@@ -258,11 +280,51 @@ def pushed(session: str) -> None:
                 e["pushed"] = time.time()
 
 
+def sent(event: dict) -> None:
+    """A message went through: one naming a head that is to be sent, to a reviewer it is for, counts as sent to that reviewer."""
+    args = event.get("tool_input") if isinstance(event.get("tool_input"), dict) else {}
+    to, message = str(args.get("to") or args.get("session_id") or ""), str(args.get("message") or "").lower()
+    if not to or not message:
+        return
+    with ledger() as data:
+        kept = []
+        for e in data["due"]:
+            if e.get("kind") == "send" and str(e.get("head") or "")[:8] in message:
+                ids, titles = list(e.get("to") or []), list(e.get("titles") or [])
+                left = [(i, t) for i, t in zip(ids, titles + [""] * len(ids)) if to not in (i, t) and not (t and to.startswith(t))]
+                if not left:
+                    continue
+                e["to"], e["titles"] = [i for i, _ in left], [t for _, t in left]
+            kept.append(e)
+        data["due"] = kept
+
+
+def unsent(session: str) -> str:
+    """Why this session's end of turn is held: `midway ready` named reviewers standing by for its head, and not every one has it.
+    Held SEND_HOLDS times at most; what is left then is home's, which may send it in any turn."""
+    with ledger() as data:
+        mine = [e for e in data["due"] if e.get("kind") == "send" and session and e.get("by") == session and int(e.get("holds") or 0) < SEND_HOLDS]
+        for e in mine:
+            e["holds"] = int(e.get("holds") or 0) + 1
+    if not mine:
+        return ""
+    return ("Midway: `midway ready` passed and reviewers stand by, and they do not have the head yet: "
+            + "; ".join(f"send {str(e.get('head'))[:10]} of {e.get('project')} {e.get('iid')} to " + ", ".join(e.get("to") or []) for e in mine)
+            + ". Send each one the head now with SendMessage, to its local_ id, all in one response, then end your turn.")
+
+
+def sends() -> str:
+    """The heads still to be sent, for home in any turn, since a message needs no turn of the principal's."""
+    left = [e for e in due() if e.get("kind") == "send" and int(e.get("holds") or 0) >= SEND_HOLDS]
+    return ("Midway, home: a change's session did not send its head to the reviewers standing by; send it yourself now (a message "
+            "goes through in any turn):\n" + "\n".join(f"- {e['id']}: {describe(e)}" for e in left)) if left else ""
+
+
 # ----- what home is told and held to -----
 
 def for_home(note_turn: bool = False) -> str:
     """What is due, for home's turn: the principal's (where a start goes through) or one a session's report begins (where it may)."""
-    found = due()
+    found = [e for e in due() if not mine_yet(e)]
     if not found:
         return ""
     where = ("A session's report began this turn: right after the principal's own turn the app may start a session here, so make each "
@@ -276,7 +338,12 @@ def for_home(note_turn: bool = False) -> str:
 
 def unstarted(since: float) -> list[dict]:
     """What is due and was not tried in home since the principal's message."""
-    return [e for e in due() if float(e.get("tried") or 0) < since]
+    return [e for e in due() if float(e.get("tried") or 0) < since and not mine_yet(e)]
+
+
+def mine_yet(e: dict) -> bool:
+    """A head the change's session is still being held to send: not home's yet."""
+    return e.get("kind") == "send" and int(e.get("holds") or 0) < SEND_HOLDS
 
 
 def held_text(entries: list[dict]) -> str:
@@ -363,10 +430,13 @@ def standing(project: str, iid: str) -> list[tuple[str, str]]:
     live = homewatch.sessions()
     out = []
     for ident, r in _read(REVIEWERS).items():
-        if not isinstance(r, dict) or str(iid) not in (r.get("iids") or []) or not _names(str(r.get("text") or ""), iid, project):
-            continue
+        if not isinstance(r, dict) or r.get("headed") or str(iid) not in (r.get("iids") or []) or not _names(str(r.get("text") or ""), iid, project):
+            continue  # one briefed with a head takes that head, though its transcript may not hold the brief yet
         s = live.get(ident)
-        if s and s.get("transcript") and not callguard.reviewed(s["transcript"]):
+        if s and s.get("transcript"):
+            if not callguard.reviewed(s["transcript"]):
+                out.append((ident, str(r.get("title") or ident)))
+        elif not r.get("headed") and time.time() - float(r.get("at") or 0) < JUST_STARTED:  # Claude Code has not noted it yet
             out.append((ident, str(r.get("title") or ident)))
     return out
 
@@ -383,8 +453,10 @@ def after_ready(project: str, iid: str, head: str, passed: bool) -> str:
                 "starts them, to stand by, at the principal's next message. Do not message home about it.")
     if waiting:
         add("standby", by=by, project=project, iid=str(iid))  # these take this head: the next round's are due
+        add("send", by=by, project=project, iid=str(iid), head=head, to=[i for i, _ in waiting], titles=[t for _, t in waiting])
         return ("Reviewers stand by for it: " + ", ".join(f"{t} ({i})" for i, t in waiting)
-                + ". Send each of them this head now with SendMessage, all in one response; a message goes through in any turn.")
+                + f". Send each of them this head ({head[:10]}) now with SendMessage, to its local_ id, all in one response; a message goes "
+                "through in any turn. Midway holds your end of turn until each has it.")
     push = (f"Midway: {project} {iid} at {head[:10]} is ready for review, and its reviewers can start only in a turn your own words "
             "begin. They start at your next message to your orchestrator, whatever it says; nothing to reply.")
     entry = add("review", by=by, project=project, iid=str(iid), head=head, push=push if by else "")

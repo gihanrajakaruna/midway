@@ -26,7 +26,8 @@ run record keeps its gates in records/<name>.d/state.json (lib/midway/records.py
 - PreToolUse on a helper, a message or a new session: what the call may spend (lib/midway/callguard.py).
 - Starts the desktop app refuses (lib/midway/starts.py): a refused `start_session` (PostToolUseFailure) is kept as due for home
   and the session is told to push the principal once, and held once at its end of turn until it has; a start that goes
-  through (PostToolUse) settles what it starts; a push, message or question asking the principal to reply "go", or a
+  through (PostToolUse) settles what it starts; a session `midway ready` named standing-by reviewers to is held until it has
+  sent them the head (PostToolUse on its messages); a push, message or question asking the principal to reply "go", or a
   session's message putting a start off to their next message, is refused.
 
 It fails open: an event or file it cannot read changes nothing for the session.
@@ -285,12 +286,14 @@ def starts(event: dict, kind: str) -> str:
         session = str(event.get("session_id") or "")
         if kind == "PostToolUse" and tool == "start_session":
             due.started(event)
+        elif kind == "PostToolUse" and tool in ("SendMessage", "send_message"):
+            due.sent(event)
         elif kind == "PostToolUseFailure" and tool == "start_session":
             return due.refused(event, record_for(session))
         elif kind == "PreToolUse" and tool in GOES:
             return due.guard(event, str(read(CACHE / "home-session.json", {}).get("session") or ""))
         elif kind == "Stop" and not event.get("agent_id"):
-            return due.unpushed(session)
+            return due.unpushed(session) or due.unsent(session)
     except Exception:  # noqa: BLE001 - a fault in it leaves the session as it was
         pass
     return ""

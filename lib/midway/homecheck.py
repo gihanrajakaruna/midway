@@ -198,7 +198,7 @@ def prompt(event: dict) -> str:
             state["spoke"] = time.time()
     note(stops)
     if not theirs:
-        return starts.for_home(note_turn=True) if REPORT.search(str(event.get("prompt") or "")) else ""
+        return starts.for_home(note_turn=True) if REPORT.search(str(event.get("prompt") or "")) else starts.sends()
     loaded = _read(SKILL)
     due = starts.for_home()
     return REMINDER + ("" if loaded.get("session") == session and loaded.get("skill") == skill_now() else RELOAD) + (f"\n\n{due}" if due else "")

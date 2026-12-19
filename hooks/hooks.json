@@ -82,7 +82,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": ".*start_session",
+        "matcher": ".*start_session|SendMessage|.*send_message",
         "hooks": [
           {
             "type": "command",
