@@ -621,10 +621,18 @@ def session_context(o, synced: str = "", update: list[str] | None = None, folder
 
 def remember(args):
     from . import memory
+    from . import starts
     if args.memory == "open":
-        print(f"{memory.open_thread(args.title, session=args.session, note=args.note, record=args.record)['id']} opened.")
+        thread = memory.open_thread(args.title, session=args.session, note=args.note, record=args.record)
+        print(f"{thread['id']} opened.")
+        flagged = starts.flag(args.note or "", thread["id"])
+        if flagged:
+            print(flagged)
     elif args.memory == "update":
         print(memory.one_line(memory.update(args.id, state=args.state, session=args.session, note=args.note, record=args.record)))
+        flagged = starts.flag(args.note or "", args.id)
+        if flagged:
+            print(flagged)
     elif args.memory == "sweep":
         settled = memory.sweep(set(args.live))
         print(f"Settled as archived: {', '.join(settled)}." if settled else "Every thread's session is still listed, or settled already.")
@@ -668,6 +676,25 @@ def secret(args):
         print(f"Stored {name} in the keychain.")
     else:
         print("set" if keyring.get_password("midway", name) else "not set")
+
+
+def starts_command(args) -> None:
+    from . import starts
+    if args.action == "list":
+        found = starts.due()
+        print("\n".join(f"- {e['id']} ({e.get('when', '')}): {starts.describe(e)}" for e in found) or "No start is due.")
+        return
+    if not args.id:
+        sys.exit(f"Give the entry's id: midway starts {args.action} s-<n>.")
+    if args.action == "show":
+        entry = next((e for e in starts.due() if e.get("id") == args.id), None)
+        if not entry:
+            sys.exit(f"No start {args.id} is due: `midway starts` lists them.")
+        print(json.dumps(entry.get("call") or {k: v for k, v in entry.items() if k not in ("at", "held", "pushed", "tried")}, indent=2, ensure_ascii=False))
+        return
+    if not args.why:
+        sys.exit("Say why it is no longer needed: --why \"<why>\".")
+    print(f"Dropped {args.id}." if starts.drop(args.id, args.why) else f"No start {args.id} is due.")
 
 
 def main():
@@ -886,6 +913,12 @@ def main():
     rd.add_argument("--sha", required=True, help="the commit to be reviewed")
     rd.add_argument("--except", dest="why", metavar="WHY", help="ask for the review anyway, for this reason, which is logged")
     rd.set_defaults(fn=lambda a: __import__("midway.merges", fromlist=["ready"]).ready(a.project, a.iid, a.sha, a.why))
+    st = sub.add_parser("starts", help="the sessions due to start that the desktop app refused where they were asked for, which home "
+                                       "makes in the principal's next turn")
+    st.add_argument("action", nargs="?", choices=["list", "show", "drop"], default="list")
+    st.add_argument("id", nargs="?", help="for show and drop: the entry's id, such as s-3")
+    st.add_argument("--why", help="for drop: why the start is no longer needed, which is logged")
+    st.set_defaults(fn=starts_command)
     m = sub.add_parser("merge", help="merge a clean merge request (GitLab) or pull request (GitHub) as the principal")
     m.add_argument("project", help="group/project on GitLab, owner/repo on GitHub")
     m.add_argument("iid", help="the merge request's iid, or the pull request's number")

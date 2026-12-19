@@ -2691,7 +2691,7 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         self.assertNotIn("Four failed rounds", deliver)
         sessions = skills["sessions"]
         for words in ("midway record verifier", "midway decide", "midway status", "midway memory sweep --live",
-                      "midway repo --folders", "checked:", "session says", "same response", "go-ahead", "Reply go"):
+                      "midway repo --folders", "checked:", "session says", "same response", "go-ahead", "midway starts drop"):
             self.assertIn(words, sessions)
         knowledge = skills["knowledge"]
         for words in ("mw:trigger", "mw:enforcedBy", "every-prompt"):
@@ -3656,6 +3656,138 @@ id:rule-plain a mw:Convention ; rdfs:label "Plain" ; mw:statement "An always rul
         transcript.write_text("not json\n" * 3)
         self.assertEqual(ask(f"Re-review !7 at {new[:10]}"), "", "a transcript that cannot be read refuses nothing")
 
+    # ----- starts the desktop app refuses: kept as due, made in the principal's turn, never a "reply go" -----
+
+    REFUSAL = ("Start sessions only on the user's own words to you here; this turn runs an automated event, another session's message, "
+               "or the task another session gave you. Propose the session instead (initiation \"own_initiative\"), or start it once the user asks you here.")
+
+    def start(self, session: str, title: str, prompt: str, refused: bool = False, ident: str = "local_0a1b2c3d-57fe-4234-935d-633c13ef2407") -> str:
+        """A start_session call's end, as the hook sees it: the context it adds to a refusal ("" for none)."""
+        event = {"session_id": session, "tool_name": "mcp__ccd_session__start_session",
+                 "tool_input": {"initiation": "user_asked", "title": title, "prompt": prompt, "cwd": "/repo", "model": "claude-opus-5-5"}}
+        if refused:
+            out = self.rule_hook({**event, "hook_event_name": "PostToolUseFailure", "error": self.REFUSAL})
+            return (out.get("hookSpecificOutput") or {}).get("additionalContext", "")
+        self.rule_hook({**event, "hook_event_name": "PostToolUse", "tool_response": [{"type": "text", "text": f"Started session \"{title}\" (session_id: {ident}, name: x)."}]})
+        return ""
+
+    def test_a_start_the_app_refuses_is_kept_for_home_pushed_once_and_never_waits_on_a_go(self):
+        cache = self.home()
+        config = self.sessions(work=("busy", 1, 1))
+        file = config / "sessions" / "work.json"
+        file.write_text(json.dumps({**json.loads(file.read_text()), "name": "Unified API close-out"}))
+        head = "1680b1a0" + "3" * 32
+        said = self.start("cc-work", "Review app !96 at 1680b1a0 (review-bot)", f"Review example/app !96 at {head} as review-bot.", refused=True)
+        for words in ("kept the whole call as s-1", "Push the principal ONE notification", "Do not message home", "Unified API close-out could not start",
+                      "nothing to reply", "End your turn"):
+            self.assertIn(words, said)
+        self.assertIn("same one push", self.start("cc-work", "Review app !96 at 1680b1a0 (dev-bot)", f"Review example/app !96 at {head} as dev-bot.", refused=True))
+        self.assertEqual(self.rule_hook({"hook_event_name": "PostToolUseFailure", "session_id": "cc-work", "tool_name": "mcp__ccd_session__start_session",
+                                         "tool_input": {"title": "Other"}, "error": "The folder /repo is not trusted"}), {},
+                         "a start that failed for another reason is not kept")
+        listed = self.midway("starts")
+        self.assertIn("s-1", listed)
+        self.assertIn("s-2", listed)
+        self.assertNotIn("Other", listed)
+        self.assertIn(f"as review-bot", json.loads(self.midway("starts", "show", "s-1"))["prompt"], "the whole call, to make again")
+        # the session that was refused is held once at its end of turn until it has pushed the principal
+        held = self.rule_hook({"hook_event_name": "Stop", "session_id": "cc-work"})
+        self.assertEqual(held.get("decision"), "block")
+        self.assertIn("Push them ONE notification", held["reason"])
+        self.assertIn("could not start \"Review app !96 at 1680b1a0 (review-bot)\", \"Review app !96 at 1680b1a0 (dev-bot)\"", held["reason"])
+        # it may not hand the start to home's next message, nor ask anyone to reply go
+        defer = "!96 is ready for review. The app refused the reviewers: please start them at Gihan's next message."
+        self.assertIn("kept as due", self.call("SendMessage", session="cc-work", to="local_home", message=defer))
+        self.assertEqual(self.call("SendMessage", session="cc-work", to="local_home", message=defer), "", "made again, it goes through")
+        for text in ('Reply "go" to Morgan to start the reviewers.', "Unified !96 is still waiting for you to reply \"go\", Gihan.",
+                     "reply go and I'll start them", "Waiting for your go."):
+            self.assertIn("reply \"go\"", self.call("PushNotification", session="cc-work", message=text), text)
+            self.assertIn("reply \"go\"", self.call("mcp__ccd_turn__wrap_up", session="cc-home", recap=text), text)
+        for text in ("The deploy can go ahead at 15:00.", "Reviews go through once the head is ready.", "I'll reply once it goes live."):
+            self.assertEqual(self.call("SendMessage", session="cc-work", to="local_home", message=text), "", text)
+        self.assertEqual(self.call("PushNotification", session="cc-work", message="Midway: Unified API close-out could not start two reviewers."), "")
+        self.assertEqual(self.rule_hook({"hook_event_name": "Stop", "session_id": "cc-work"}), {}, "pushed: its turn ends")
+        # home: at the principal's message the starts are put first, and its turn is held until each is made
+        said = self.say("Get all the reviews done today.")
+        for words in ("before any tool call", "2 starts due", "s-1", "s-2", "principal's turn", "midway starts show s-1"):
+            self.assertIn(words, said)
+        held = self.rule_hook({"hook_event_name": "Stop", "session_id": "cc-home"})
+        self.assertEqual(held.get("decision"), "block")
+        self.assertIn("still due", held["reason"])
+        self.start("cc-home", "Review app !96 at 1680b1a0 (review-bot)", f"Review example/app !96 at {head} as review-bot.")
+        self.start("cc-home", "Review app !96 at 1680b1a0 (dev-bot)", f"Review example/app !96 at {head} as dev-bot.")
+        self.assertIn("No start is due", self.midway("starts"))
+        self.ended()
+        # a session's report right after the principal's turn may start one too, and is told so; a wake-up is told nothing
+        self.start("cc-work", "Verify: App", "Verify run record x.", refused=True)
+        self.assertIn("may start a session here", self.say("<system-reminder>\nThe session \"Unified API close-out\" you started (local_work) finished a turn (PR #96).\n</system-reminder>"))
+        self.assertEqual(self.say("<task-notification>x</task-notification>"), "")
+        self.say("Thanks.")
+        self.assertIn("--why", self.midway("starts", "drop", "s-3", ok=False), "a drop says why")
+        self.assertIn("Dropped s-3", self.midway("starts", "drop", "s-3", "--why", "the principal verified it themselves"))
+        self.assertIn("Start due s-3 dropped", "".join(p.read_text() for p in (Path(self.env["MIDWAY_HOME"]) / "memory" / "log").glob("*.md")))
+        self.ended()
+        # home's own words asking for a go hold its turn, a few times at most
+        transcript = config / "projects" / "-repo" / "cc-home.jsonl"
+        transcript.write_text(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": 'Reply "go" and I\'ll start them.'}]}}) + "\n")
+        stop = {"hook_event_name": "Stop", "session_id": "cc-home", "transcript_path": str(transcript)}
+        self.assertIn("rule against being asked", self.rule_hook(stop).get("reason", ""))
+        transcript.write_text(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "Both reviewers are started."}]}}) + "\n")
+        self.assertEqual(self.rule_hook(stop), {})
+        self.assertTrue((cache / "starts-due.json").exists())
+
+    def test_midway_ready_sends_the_head_to_reviewers_standing_by_and_keeps_the_next_rounds_due(self):
+        head, new = "a1" + "a" * 38, "b2" + "b" * 38
+        host = self.merge_request_host({"sha": head, "head_pipeline": {"status": "success", "sha": head}})
+        (host / "versions.json").write_text(json.dumps([{"head_commit_sha": head, "created_at": "2026-01-02T10:00:00Z"}]))
+        self.home()
+        config = self.sessions(work=("busy", 1, 1), rev=("idle", 1, 1), stand=("idle", 1, 1))
+        mine = {"CLAUDE_CODE_SESSION_ID": "cc-work", "CLAUDE_CODE_HOST_SESSION_ID": "local_work"}
+        ready = lambda sha=head, ok=True: self.midway("ready", "example/app", "7", "--sha", sha, env=mine, ok=ok)  # noqa: E731
+        said = ready()
+        for words in ("ready for review", "No fresh reviewer stands by for example/app 7", "s-1", "Do not message home", "nothing to reply"):
+            self.assertIn(words, said)
+        self.assertIn(f"fresh reviewers for example/app 7 at {head[:10]}", self.midway("starts"))
+        self.assertEqual(self.rule_hook({"hook_event_name": "Stop", "session_id": "cc-work"}).get("decision"), "block", "the principal is pushed")
+        self.assertIn("fresh reviewers for example/app 7", self.say("Where is !7?"))
+        # home starts them with the head, which settles it; once they have that head in their brief they no longer stand by
+        self.start("cc-home", "Review app !7 (review-bot)", f"Review example/app !7 at {head} as review-bot.", ident="local_rev")
+        (config / "projects" / "-repo" / "cc-rev.jsonl").write_text(json.dumps({"type": "user", "message": {"content": f"Review example/app !7 at {head} as review-bot."}}) + "\n")
+        self.assertIn("No start is due", self.midway("starts"))
+        self.ended()
+        # a head not ready yet is heading to review: standing-by reviewers are due
+        (host / "mr.json").write_text(json.dumps({**json.loads((host / "mr.json").read_text()), "sha": new, "head_pipeline": {"status": "running", "sha": new}}))
+        said = ready(new, ok=False)
+        self.assertIn("pipeline is running", said)
+        self.assertIn("heading to review", said)
+        self.assertIn("is heading to review and no fresh reviewer stands by", self.say("Any news?"))
+        self.start("cc-home", "Review app !7 next head (review-bot)", "Stand by to review example/app !7 as review-bot; the change's session sends the head.", ident="local_stand")
+        self.assertIn("No start is due", self.midway("starts"))
+        self.ended()
+        # once it is ready, the change's session sends the head to the one standing by, and the round after is due
+        (host / "mr.json").write_text(json.dumps({**json.loads((host / "mr.json").read_text()), "head_pipeline": {"status": "success", "sha": new}}))
+        said = ready(new)
+        self.assertIn("Reviewers stand by for it: Review app !7 next head (review-bot) (local_stand)", said)
+        self.assertNotIn("local_rev", said, "a reviewer briefed with an earlier head is not fresh")
+        self.assertIn("SendMessage", said)
+        self.assertIn("heading to review", self.midway("starts"), "the next round's reviewers are due")
+        self.assertEqual(self.rule_hook({"hook_event_name": "Stop", "session_id": "cc-work"}), {}, "nothing blocked: no push is asked")
+
+    def test_a_note_or_hand_over_that_puts_a_start_off_to_the_principals_next_message_is_flagged(self):
+        self.home()
+        said = self.midway("memory", "open", "--title", "Unified close-out", "--note",
+                           "18 Dec 17:15: AT GIHAN'S NEXT MESSAGE start fresh !96 reviewers for head 1680b1a03d86")
+        self.assertIn("Flagged as s-1", said)
+        self.assertNotIn("Flagged", self.midway("memory", "update", "t-001", "--note", "Reviewers started for !96; waiting on their verdicts."))
+        for text in ("When you send a message, I'll first start its two reviewers.", "Start them once Gihan replies.",
+                     "Reply go and I will start the verifier."):
+            self.assertIn("Flagged", self.midway("memory", "update", "t-001", "--note", text), text)
+        for text in ("Started both reviewers at 17:40.", "The next message from the pipeline starts the deploy job."):
+            self.assertNotIn("Flagged", self.midway("memory", "update", "t-001", "--note", text), text)
+        self.assertIn("principal's next message", self.say("What's open?"))
+        self.start("cc-home", "Review app !96 at 1680b1a0 (review-bot)", "Review example/app !96 at 1680b1a03d86 as review-bot.")
+        self.assertNotIn("!96", self.midway("starts"), "a start naming its merge request settles the note")
+
     def test_asking_for_review_ends_a_stage_once_the_head_is_ready(self):
         head = "a1" + "a" * 38
         host = self.merge_request_host({"sha": head, "head_pipeline": {"status": "running", "sha": head}})
@@ -3915,9 +4047,10 @@ sys.exit("502") if "/compare/" in " ".join(sys.argv) else print(open({str(pr)!r}
             self.assertIn(f"midway {command}", skill)
         self.assertNotIn("kept for its later rounds", skill, "each round of review goes to a fresh reviewer")
         self.assertIn("fresh reviewer for each round", skill)
-        self.assertIn("sends you their `local_` ids, which you add to the thread's note", skill, "the watch follows the reviewers a change's session starts")
+        self.assertIn("Add each reviewer's `local_` id to the thread's note", skill, "the watch follows the reviewers home starts")
+        self.assertNotIn("Reply go", skill, "the principal is never asked for a go")
         deliver = (MIDWAY.parents[1] / "skills" / "deliver" / "SKILL.md").read_text()
-        self.assertIn("send your orchestrator their `local_` ids", deliver, "so the watch can follow them")
+        self.assertIn("do not message the orchestrator about it, nor call `start_session`", deliver, "a change's session never starts its reviewers")
         self.assertNotIn("When home's own context is at 60%", skill, "home no longer clears for size: auto-compact does")
         self.assertNotIn("clear itself at its next safe point", skill, "nor does a working session: auto-compact covers it too")
         self.assertIn("/reload-plugins", skill)

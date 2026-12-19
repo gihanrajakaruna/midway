@@ -24,6 +24,10 @@ run record keeps its gates in records/<name>.d/state.json (lib/midway/records.py
 - Stop, after a merge, a closed change record or a head made ready for review: a session past its size is told once to clear and start again from its run
   record (lib/midway/stage.py).
 - PreToolUse on a helper, a message or a new session: what the call may spend (lib/midway/callguard.py).
+- Starts the desktop app refuses (lib/midway/starts.py): a refused `start_session` (PostToolUseFailure) is kept as due for home
+  and the session is told to push the principal once, and held once at its end of turn until it has; a start that goes
+  through (PostToolUse) settles what it starts; a push, message or question asking the principal to reply "go", or a
+  session's message putting a start off to their next message, is refused.
 
 It fails open: an event or file it cannot read changes nothing for the session.
 """
@@ -264,13 +268,41 @@ def cleared(event: dict) -> str:
         return ""
 
 
+GOES = ("PushNotification", "SendMessage", "send_message", "wrap_up", "AskUserQuestion")  # what starts.guard reads
+
+
+def starts(event: dict, kind: str) -> str:
+    """What lib/midway/starts.py says of this event: the context for a refused start, the reason to refuse a call or hold an end
+    of turn; "" for nothing. Loaded only for the calls it reads."""
+    tool = str(event.get("tool_name") or "").rsplit("__", 1)[-1]
+    if kind != "Stop" and tool not in GOES + ("start_session",):
+        return ""
+    if kind == "Stop" and not (CACHE / "starts-due.json").exists():
+        return ""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+        from midway import starts as due
+        session = str(event.get("session_id") or "")
+        if kind == "PostToolUse" and tool == "start_session":
+            due.started(event)
+        elif kind == "PostToolUseFailure" and tool == "start_session":
+            return due.refused(event, record_for(session))
+        elif kind == "PreToolUse" and tool in GOES:
+            return due.guard(event, str(read(CACHE / "home-session.json", {}).get("session") or ""))
+        elif kind == "Stop" and not event.get("agent_id"):
+            return due.unpushed(session)
+    except Exception:  # noqa: BLE001 - a fault in it leaves the session as it was
+        pass
+    return ""
+
+
 def main() -> None:
     event = json.loads(sys.stdin.read() or "{}")
     kind = str(event.get("hook_event_name") or "")
     if kind == "Stop":
         if not stop(event):  # a turn the run record holds goes on, so home's is not over
             held_home = home(event, kind)
-            held_home = held_home or cleared(event)
+            held_home = held_home or starts(event, kind) or cleared(event)
             if held_home:
                 print(json.dumps({"decision": "block", "reason": held_home}))
         return
@@ -278,7 +310,10 @@ def main() -> None:
         cleared(event)  # the clear a session was asked for, or what came before it
     said_home = home(event, kind) if kind in ("UserPromptSubmit", "PreToolUse") else ""
     if kind == "PreToolUse" and not said_home:
-        said_home = spend(event)
+        said_home = starts(event, kind) or spend(event)
+    if kind == "PostToolUse":
+        starts(event, kind)
+        return
     if kind == "PreToolUse" and said_home:
         return print(json.dumps({"hookSpecificOutput": {"hookEventName": kind, "permissionDecision": "deny", "permissionDecisionReason": said_home}}))
     compiled = read(RULES, {})
@@ -302,9 +337,10 @@ def main() -> None:
         refused(event)
         home(event, kind)
     elif kind == "PostToolUseFailure":
+        kept = starts(event, kind)
         rules = fresh(session, triggered(compiled, "failure", str(event.get("tool_name") or "")), minutes)
-        if rules:
-            context(kind, said(rules, "Midway: your principal's rules for a failed or refused call."))
+        if rules or kept:
+            context(kind, "\n\n".join(t for t in (kept, said(rules, "Midway: your principal's rules for a failed or refused call.") if rules else "") if t))
 
 
 if __name__ == "__main__":

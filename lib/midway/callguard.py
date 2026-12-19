@@ -69,10 +69,11 @@ HELPER = ("Midway: this helper would run on this session's own model. Make the s
           "probe an environment; \"opus\" for a review, a design, security work or finding a cause. For a wide code search or a "
           "pipeline, midway:explorer and midway:pipeline-watcher already run on a cheap one.")
 STALE = ("Midway: {why}. Each round of review goes to a fresh reviewer, since one that carries earlier rounds reads them all again "
-         "at every call. Start one with start_session (initiation \"user_asked\", the same title and model), briefed with the merge "
-         "request's link, the head to review, the last round's findings (the merge request's notes), what changed since the head last "
-         "reviewed, and the gates; then say in your report that this reviewer is no longer needed. The app starts it in a turn your "
-         "own background task's end began (the CI watch after your push), not in one another session's message began: there, ask your orchestrator. A message about the head it reviewed, naming only that head, still goes to this reviewer at any size. "
+         "at every call. Send the head to a reviewer standing by, which `midway ready` names; where none does, it keeps one due for your "
+         "orchestrator, who starts it with start_session (the same title and model), briefed with the merge request's link, the head to "
+         "review, the last round's findings (the merge request's notes), what changed since the head last reviewed, and the gates. The app "
+         "refuses a start in any turn the principal's own words did not begin, so a session the orchestrator briefed never starts one. "
+         "Say in your report that this reviewer is no longer needed. A message about the head it reviewed, naming only that head, still goes to this reviewer at any size. "
          "If this asks for no review, begin it with \"No review needed\" and it goes through.")
 NOT_READY = ("Midway: a review is asked for once, when the head is final, since each one reads the whole change. Nothing says that {sha} "
              "is: run `midway ready <project> {iid} --sha {sha}`, which reads its pipeline, the automatic reviews and scans, and "

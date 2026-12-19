@@ -1,5 +1,5 @@
 {
-  "description": "Midway: every session starts with the orchestrator's guide, the ontology's summary and its open threads; a compaction is told what a hand-over keeps, and is followed by the sessions working on open threads; a plugin command the principal types opens a thread in its memory; the principal's rules are put beside what a session does when they apply (a standing rule with every prompt, a triggered one beside the matching call, prompt or failure), the home session is reminded to answer first, and is stopped when it starts on work itself or puts a card to the principal; a refusal by auto mode is kept for the next check-in, and a session bound to a run record cannot end its turn while its contract is red; an observability or time-series read wider than the install allows is refused; a session started at the workspace root, or in a repository's shared checkout, is told so at its start, and switching a shared checkout off its default branch is refused.",
+  "description": "Midway: every session starts with the orchestrator's guide, the ontology's summary and its open threads; a compaction is told what a hand-over keeps, and is followed by the sessions working on open threads; a plugin command the principal types opens a thread in its memory; the principal's rules are put beside what a session does when they apply (a standing rule with every prompt, a triggered one beside the matching call, prompt or failure), the home session is reminded to answer first, and is stopped when it starts on work itself or puts a card to the principal; a refusal by auto mode is kept for the next check-in, and a session bound to a run record cannot end its turn while its contract is red; an observability or time-series read wider than the install allows is refused; a session started at the workspace root, or in a repository's shared checkout, is told so at its start, and switching a shared checkout off its default branch is refused; a session start the desktop app refuses is kept as due for home, which is held to make it in the principal's next turn, and nobody is asked to reply \"go\".",
   "hooks": {
     "SessionStart": [
       {
@@ -76,6 +76,18 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/midway\" compact-hook before || true",
             "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": ".*start_session",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/rule-hook\"",
+            "timeout": 5
           }
         ]
       }
